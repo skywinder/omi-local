@@ -322,7 +322,7 @@ final class NextCV1: NSObject, FlutterPlugin, FlutterStreamHandler, CBCentralMan
   }
 
   func centralManager(_ manager: CBCentralManager, willRestoreState dict: [String: Any]) {
-    guard central === manager, case let .link(wanted) = intent, saved == wanted,
+    guard central === manager, peer == nil, case let .link(wanted) = intent, saved == wanted,
           let peers = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] else { return }
     restoration.remember(peers, selected: wanted) { $0.identifier }
     if manager.state == .poweredOn { centralManagerDidUpdateState(manager) }
@@ -353,11 +353,7 @@ final class NextCV1: NSObject, FlutterPlugin, FlutterStreamHandler, CBCentralMan
       if let device = restoration.take() {
         peer = device
         device.delegate = self
-        switch device.state {
-        case .connected: centralManager(manager, didConnect: device)
-        case .connecting: break // iOS already owns the pending connection.
-        default: attach(device, manager)
-        }
+        resumeRestoredPeer(device, manager)
         return
       }
       if peer != nil { return }
@@ -386,6 +382,19 @@ final class NextCV1: NSObject, FlutterPlugin, FlutterStreamHandler, CBCentralMan
     case .scan: offer(device, name: advertisementData[CBAdvertisementDataLocalNameKey] as? String)
     case let .link(id) where id == device.identifier && peer == nil: attach(device, manager)
     default: break
+    }
+  }
+
+  private func resumeRestoredPeer(_ device: CBPeripheral, _ manager: CBCentralManager) {
+    switch device.state {
+    case .connected:
+      centralManager(manager, didConnect: device)
+    case .connecting:
+      // CoreBluetooth owns the restored attempt. Give it time to finish,
+      // then recover through the same path as a failed GATT discovery.
+      after(20) { $0.lost(true, reason: "timeout") }
+    default:
+      attach(device, manager)
     }
   }
 

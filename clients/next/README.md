@@ -7,6 +7,10 @@ Keychain. The existing app owns its pending phone recordings.
 
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
+On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending
+connection or stalled GATT discovery times out and returns to the saved-device
+reconnect flow. Explicit device disconnect cancels the outstanding attempt.
+
 The build starts from the complete Flutter app tree at the Git revision in
 [upstream.json](upstream.json). The self-hosted Flutter entry point is
 `lib/main_local_next.dart`. Upstream supplies the conversation wire model,
