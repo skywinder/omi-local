@@ -334,6 +334,20 @@ test('processing display handles old records and renders untrusted summaries as 
 });
 
 
+test('summary panel explains processing and failure until a summary exists', t => {
+  const ui = dom(t), summary = document.createElement('section');
+  renderProcessing(ui.root, summary, {processing: {summary: {status: 'pending'}}});
+  assert.equal(summary.hidden, false);
+  assert.match(summary.textContent, /after processing/);
+  renderProcessing(ui.root, summary, {processing: {stt: {status: 'failed'}, summary: {status: 'pending'}}});
+  assert.match(summary.textContent, /Transcription failed/);
+  renderProcessing(ui.root, summary, {processing: {summary: {status: 'failed'}}});
+  assert.match(summary.textContent, /Summary generation failed/);
+  renderProcessing(ui.root, summary, {summary: {overview: 'Saved'}, processing: {summary: {status: 'failed'}}});
+  assert.match(summary.textContent, /Saved/);
+});
+
+
 test('quick controls preserve an edited revision across a poll, and require reload after a conflict', async t => {
   const {root} = dom(t);
   root.closest = () => null;
