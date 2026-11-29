@@ -869,6 +869,40 @@ def test_summary_retries_one_overlong_reply_concisely(tmp_path, monkeypatch):
     assert len(prompts) == 2 and 'Rewrite concisely' in prompts[-1]
 
 
+def test_summary_retries_truncated_response_and_reuses_valid_checkpoint(tmp_path, monkeypatch):
+    from dev_harness import local_pipeline
+    requests = []
+    def respond(_client, _url, **kwargs):
+        requests.append(kwargs['json'])
+        if len(requests) == 1:
+            return {'choices': [{'finish_reason': 'length', 'message': {'content': '{'}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(
+            {'title': 'Synthetic', 'overview': 'Short result'})}}]}
+    monkeypatch.setattr(local_pipeline.transport, 'post_json', respond)
+    snapshot = {'settings': {'base_url': 'https://summary.example/v1', 'model': 'fixture'}}
+    args = (snapshot, '', 'Synthetic transcript', tmp_path, local_stt.atomic_json)
+    assert local_pipeline.summarize_text(*args)['overview'] == 'Short result'
+    assert local_pipeline.summarize_text(*args)['overview'] == 'Short result'
+    assert len(requests) == 2
+    assert requests[0]['messages'][1] == requests[1]['messages'][1]
+    assert 'Rewrite concisely' in requests[1]['messages'][0]['content']
+
+
+def test_summary_does_not_cache_a_second_overlong_response(tmp_path, monkeypatch):
+    from dev_harness import local_pipeline
+    calls = []
+    def respond(_client, _url, **kwargs):
+        calls.append(kwargs['json'])
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(
+            {'title': 'Synthetic', 'overview': 'x' * 4001})}}]}
+    monkeypatch.setattr(local_pipeline.transport, 'post_json', respond)
+    snapshot = {'settings': {'base_url': 'https://summary.example/v1', 'model': 'fixture'}}
+    with pytest.raises(local_pipeline.SummaryTooLong):
+        local_pipeline.summarize_text(snapshot, '', 'Synthetic transcript', tmp_path, local_stt.atomic_json)
+    assert len(calls) == 2
+    assert not list((tmp_path / 'summaries').glob('*.json'))
+
+
 @pytest.mark.parametrize('response', [
     {'segments': [{'start': -1, 'end': .5, 'speaker': 'one'}]},
     {'segments': [{'start': 0, 'end': 3, 'speaker': 'one'}]},

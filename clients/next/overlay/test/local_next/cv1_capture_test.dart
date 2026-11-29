@@ -36,10 +36,12 @@ class _Fixture {
     NextLivePreview? preview,
     Cv1ResumeSettings? resumeSettings,
     int? Function()? groupSilence,
+    DateTime Function()? clock,
   }) async {
     final files = await Directory.systemTemp.createTemp();
     journal = LocalAudioJournal(
       directory: files,
+      clock: clock,
       openJournal: openJournal,
       groupSilence: groupSilence,
       upload: (bytes, destination) async {
@@ -216,6 +218,31 @@ void main() {
     expect(f.uploads.every((part) => part.header['recording_id'] == recordingId), isTrue);
     expect(f.uploads[1].header['first_sample'], 320);
     expect(f.uploads[1].header['preroll_frames'], 0);
+  });
+
+  test('audio gap seals the conversation and keeps CV1 listening for the next frame', () async {
+    var now = DateTime.utc(2026, 1, 1);
+    final f = _Fixture();
+    await f.open(groupSilence: () => 15, clock: () => now);
+    final capture = f.capture;
+    capture.handle(const Cv1LinkReady(1, 20));
+    capture.start();
+    capture.handle(_audio(1, 10, 0, _padded));
+    capture.handle(_audio(1, 11, 0, _silence));
+    await f.journal.flushPendingWrites();
+    expect(capture.canFinish, isTrue);
+    now = now.add(const Duration(seconds: 16));
+    capture.rearmSilenceDeadline();
+    expect(capture.wantsAudio, isTrue);
+    expect(capture.canFinish, isFalse);
+    capture.handle(_audio(1, 12, 0, _silence));
+    capture.handle(_audio(1, 13, 0, _padded));
+    await f.journal.flushPendingWrites();
+    await capture.stop();
+    await f.journal.drain();
+    final parts = f.uploads.where((part) => part.header['kind'] == 'audio').toList();
+    expect(parts, hasLength(2));
+    expect(parts.first.header['recording_id'], isNot(parts.last.header['recording_id']));
   });
 
   test('Finish seals exactly one conversation and keeps the subscribed CV1 listening', () async {
