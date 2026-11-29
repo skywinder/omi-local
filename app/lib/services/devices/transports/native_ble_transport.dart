@@ -8,7 +8,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/logger.dart';
 import 'device_transport.dart';
 
-/// After reconnect, one CCCD re-subscribe is allowed if no audio bytes arrive.
+/// Allow one notification retry while a consumer waits for its first audio packet.
 const _captureAudioLivenessWindow = Duration(seconds: 4);
 const _captureAudioSilenceResubscribeLimit = 1;
 
@@ -95,6 +95,7 @@ class NativeBleTransport extends DeviceTransport {
       );
       _deviceReadyCompleter = null;
       _updateState(DeviceTransportState.connected);
+      _armAudioLivenessWatch();
     } catch (e) {
       Logger.debug('[NativeBleTransport] connect failed: $e');
       _deviceReadyCompleter = null;
@@ -174,10 +175,22 @@ class NativeBleTransport extends DeviceTransport {
   Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
 
-    if (!_streamControllers.containsKey(key)) {
-      _streamControllers[key] = StreamController<List<int>>.broadcast();
+    if (_streamControllers[key]?.isClosed != false) {
+      final omiAudio = characteristicUuid.toLowerCase() == audioDataStreamCharacteristicUuid;
+      _streamControllers[key] = StreamController<List<int>>.broadcast(
+        onListen: omiAudio
+            ? () {
+                _audioSilenceResubscribes = 0;
+                if (_hasCharacteristic(serviceUuid, characteristicUuid)) {
+                  unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid, force: true));
+                }
+                _armAudioLivenessWatch();
+              }
+            : null,
+        onCancel: omiAudio ? () => _audioLivenessTimer?.cancel() : null,
+      );
       _activeSubscriptionKeys.add(key);
-      if (_hasCharacteristic(serviceUuid, characteristicUuid)) {
+      if (!omiAudio && _hasCharacteristic(serviceUuid, characteristicUuid)) {
         unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
       }
     }
@@ -340,7 +353,7 @@ class NativeBleTransport extends DeviceTransport {
         if (parts.length == 2) {
           final controller = _streamControllers[key];
           if (controller == null || controller.isClosed) {
-            _streamControllers[key] = StreamController<List<int>>.broadcast();
+            getCharacteristicStream(parts[0], parts[1]);
           }
           if (_hasCharacteristic(parts[0], parts[1])) {
             unawaited(_subscribeCharacteristic(parts[0], parts[1]));
@@ -370,7 +383,9 @@ class NativeBleTransport extends DeviceTransport {
   bool get _hasAudioSubscription {
     return _activeSubscriptionKeys.any((key) {
       final parts = key.split(':');
-      return parts.length == 2 && isBleAudioCharacteristicUuid(parts[1]);
+      return parts.length == 2 &&
+          isBleAudioCharacteristicUuid(parts[1]) &&
+          (parts[1] != audioDataStreamCharacteristicUuid || (_streamControllers[key]?.hasListener ?? false));
     });
   }
 

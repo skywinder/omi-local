@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
+import 'package:omi/services/devices/models.dart';
 
 const _deviceId = 'omi-test-device';
 const _serviceUuid = '23ba7924-0000-1000-7450-346eac492e92';
@@ -34,13 +35,56 @@ void main() {
     hostApiChannelNames.clear();
   });
 
+  test('each new Omi audio consumer renews notifications without reconnecting', () async {
+    var requests = 0;
+    var setups = 0;
+    final services = [
+      BleService(uuid: omiServiceUuid, characteristicUuids: [audioDataStreamCharacteristicUuid]),
+    ];
+    setHostApiHandler('getBluetoothState', (_) async => ['on']);
+    setHostApiHandler('manageDevice', (_) async {
+      setups++;
+      BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    setHostApiHandler('subscribeCharacteristic', (_) async {
+      requests++;
+      return <Object?>[];
+    });
+    final transport = NativeBleTransport(_deviceId);
+    addTearDown(transport.dispose);
+    await transport.connect();
+    final audio = transport.getCharacteristicStream(omiServiceUuid, audioDataStreamCharacteristicUuid);
+    final first = audio.listen((_) {});
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 1);
+    final overlap = audio.listen((_) {});
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 1);
+    await first.cancel();
+    await overlap.cancel();
+    final received = <List<int>>[];
+    final second = audio.listen(received.add);
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 2);
+    BleBridge.instance.onCharacteristicValueUpdated(
+      _deviceId,
+      omiServiceUuid,
+      audioDataStreamCharacteristicUuid,
+      Uint8List.fromList([1, 2, 3]),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(received, [
+      [1, 2, 3],
+    ]);
+    expect(setups, 1);
+    await second.cancel();
+  });
+
   test('keeps button listener alive and resubscribes after reconnect', () async {
     final subscribeCalls = <List<Object?>>[];
     final services = [
-      BleService(
-        uuid: _serviceUuid,
-        characteristicUuids: [_characteristicUuid],
-      ),
+      BleService(uuid: _serviceUuid, characteristicUuids: [_characteristicUuid]),
     ];
 
     setHostApiHandler('manageDevice', (message) async {

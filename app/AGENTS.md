@@ -24,6 +24,9 @@ muted; transient BLE loss must invalidate the old subscription/state without
 changing that intent. A selected phone mic keeps ownership across BLE reconnect.
 Adapter-off/reset events invalidate the transport even without a peripheral
 disconnect callback; queued device-ready cannot restore it while the radio is off.
+For the legacy native Omi transport, each new audio-listener group renews the
+notification request and its bounded first-packet retry; concurrent listeners share
+the request, and the last cancellation stops the retry timer.
 On iOS radio-on, retry known peripherals through the existing native reconnect
 policy; preserve manual disconnect and rebuild notification subscriptions.
 A paired live-preview socket belongs to its durable recording. After BLE loss
