@@ -359,6 +359,24 @@ def test_parakeet_subwords_preserve_text_and_actual_speaker_boundaries():
         local_parakeet.timed_words([SimpleNamespace(text='bad', start=0, end=float('nan'))], 2)
 
 
+def test_parakeet_restores_punctuation_from_sentence_without_losing_timings():
+    sentence = SimpleNamespace(text='Hello there, friend.', tokens=[
+        SimpleNamespace(text=' Hello', start=0.0, end=0.3),
+        SimpleNamespace(text=' there', start=0.3, end=0.7),
+        SimpleNamespace(text=' friend,.', start=0.8, end=1.2),
+    ])
+    # A punctuation token sorted with another word must not change the words.
+    words = local_parakeet.sentence_words(sentence, 2)
+    assert [word['word'] for word in words] == ['Hello', 'there,', 'friend.']
+    assert [(word['start'], word['end']) for word in words] == [(0.0, 0.3), (0.3, 0.7), (0.8, 1.2)]
+    sentence.text = 'Hello someone, friend.'
+    with pytest.raises(ValueError, match='Subword text'):
+        local_parakeet.sentence_words(sentence, 2)
+    sentence.text = 'Hello there friend.'
+    with pytest.raises(ValueError, match='Subword text'):
+        local_parakeet.sentence_words(sentence, 2)
+
+
 @pytest.mark.parametrize('explicit', [False, True])
 def test_model_finds_ffmpeg_in_another_prefix_or_respects_override(tmp_path, monkeypatch, explicit):
     prefix = tmp_path / 'Other Brew' / 'ffmpeg@7'
