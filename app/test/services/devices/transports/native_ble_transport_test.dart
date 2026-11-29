@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
@@ -33,6 +34,60 @@ void main() {
       messenger.setMockMessageHandler(channelName, null);
     }
     hostApiChannelNames.clear();
+  });
+
+  testWidgets('foreground recovery replays only the original pending native handshake', (tester) async {
+    final services = [
+      BleService(uuid: omiServiceUuid, characteristicUuids: [audioDataStreamCharacteristicUuid]),
+    ];
+    var requests = 0;
+    setHostApiHandler('getBluetoothState', (_) async => ['on']);
+    setHostApiHandler('manageDevice', (_) async {
+      requests++;
+      if (requests == 2) BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    final transport = NativeBleTransport(_deviceId, recoverForegroundReadiness: true);
+    addTearDown(transport.dispose);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final first = transport.connect();
+    expect(transport.connect(), same(first));
+    await tester.pump();
+    expect(requests, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 15));
+    expect(requests, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 3));
+    await first;
+    expect(requests, 2);
+
+    await tester.pump(const Duration(seconds: 60));
+    expect(requests, 2, reason: 'Readiness cancels all future retries');
+  });
+
+  testWidgets('foreground readiness recovery stops at the retry budget and disposal cancels the waiter', (
+    tester,
+  ) async {
+    var requests = 0;
+    setHostApiHandler('getBluetoothState', (_) async => ['on']);
+    setHostApiHandler('manageDevice', (_) async {
+      requests++;
+      return <Object?>[];
+    });
+    final transport = NativeBleTransport(_deviceId, recoverForegroundReadiness: true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final done = expectLater(transport.connect(), throwsStateError);
+    await tester.pump();
+    for (final seconds in [3, 10, 30, 10]) {
+      await tester.pump(Duration(seconds: seconds));
+    }
+    expect(requests, 4);
+    await transport.dispose();
+    await done;
+    await tester.pump(const Duration(seconds: 60));
+    expect(requests, 4);
   });
 
   test('each new Omi audio consumer renews notifications without reconnecting', () async {

@@ -29,6 +29,9 @@ disconnect callback; queued device-ready cannot restore it while the radio is of
 For the legacy native Omi transport, each new audio-listener group renews the
 notification request and its bounded first-packet retry; concurrent listeners share
 the request, and the last cancellation stops the retry timer.
+An iOS CV1 handshake replays the same native request on a bounded foreground
+schedule. Restored peripherals wait for Bluetooth power; GATT discovery retries
+only unfinished work and never replays flash-drain or RSSI setup on readiness refresh.
 On iOS radio-on, retry known peripherals through the existing native reconnect
 policy; preserve manual disconnect and rebuild notification subscriptions.
 A paired live-preview socket belongs to its durable recording. After BLE loss
