@@ -24,7 +24,7 @@ def prepared(tmp_path, monkeypatch, request):
     def installed(which):
         events.append('check_' + which)
         if not ready[which]:
-            error = local_whisperkit.WhisperKitError if which == 'final' else local_live_install.LiveInstallError
+            error = setup.parakeet_install.InstallError if which == 'final' else local_live_install.LiveInstallError
             raise error('synthetic missing model')
         return repo / 'synthetic-binary'
 
@@ -38,12 +38,16 @@ def prepared(tmp_path, monkeypatch, request):
         ready[which] = True
 
     monkeypatch.setattr(setup.local_whisperkit, 'installed', lambda _: installed('final'))
+    monkeypatch.setattr(setup.parakeet_install, 'installed', lambda _: installed('final'))
     monkeypatch.setattr(setup.local_live_install, 'installed', lambda _: installed('live'))
     monkeypatch.setattr(setup.whisperkit_install, 'preflight', lambda _: events.append('preflight_final'))
+    monkeypatch.setattr(setup.parakeet_install, 'preflight', lambda _: events.append('preflight_final'))
     monkeypatch.setattr(setup.local_live_install, 'preflight', lambda _: events.append('preflight_live'))
     monkeypatch.setattr(setup.whisperkit_install, 'install', lambda _, **kwargs: install('final'))
+    monkeypatch.setattr(setup.parakeet_install, 'install', lambda _, **kwargs: install('final'))
     monkeypatch.setattr(setup.local_live_install, 'install', lambda _, **kwargs: install('live'))
     monkeypatch.setattr(setup.local_stt, 'check_model', lambda engine: events.append(('check_engine', engine.engine)))
+    monkeypatch.setattr(setup.local_provider_probe, 'probe', lambda *args, **kwargs: {'state': 'available'})
     return cfg, events, ready
 
 
@@ -65,7 +69,12 @@ def test_fresh_prepare_preflights_both_before_installing_and_defers_defaults(pre
         assert not (cfg.layout.state_root / name).exists()
     safety.read_and_validate_sentinel(cfg.layout.state_root, repo_root=cfg.repo_root, instance=cfg.instance)
     setup.configure_defaults(cfg)
-    assert json.loads((cfg.layout.state_root / 'stt-engine.json').read_text()) == setup.DEFAULT_ENGINE
+    assert json.loads((cfg.layout.state_root / 'stt-engine.json').read_text()) == setup.default_engine(cfg)
+    selected = json.loads((cfg.layout.state_root / 'stt-engine.json').read_text())
+    assert selected['engine'] == 'parakeet-mlx'
+    assert selected['model'] == 'mlx-community/parakeet-tdt-0.6b-v3'
+    assert selected['speaker_model'] == 'pyannote/speaker-diarization-community-1'
+    assert selected['speaker_count'] == 0
     assert json.loads((cfg.layout.state_root / 'stt-watch.json').read_text()) == {'enabled': True, 'excluded': []}
     assert json.loads((cfg.layout.state_root / 'live-preview.json').read_text()) == {'enabled': True}
 
@@ -73,7 +82,7 @@ def test_fresh_prepare_preflights_both_before_installing_and_defers_defaults(pre
 @pytest.mark.parametrize('stage', ['final', 'live'])
 def test_failed_preflight_does_not_install_or_create_state(prepared, monkeypatch, stage):
     cfg, events, ready = prepared
-    target = setup.whisperkit_install if stage == 'final' else setup.local_live_install
+    target = setup.parakeet_install if stage == 'final' else setup.local_live_install
     # OS/tool failures are normalized to fixed redacted setup diagnostics.
     monkeypatch.setattr(target, 'preflight', lambda _: (_ for _ in ()).throw(OSError('private synthetic path')))
     with pytest.raises(setup.TranscriptionSetupError) as error:
@@ -88,7 +97,7 @@ def test_attested_models_are_reused_without_preflight_lock_or_layout_mutation(pr
     cfg, events, ready = prepared
     ready.update(final=True, live=True)
     setup.prepare(cfg)
-    assert events == ['check_final', ('check_engine', 'whisperkit'), 'check_live']
+    assert events == ['check_final', ('check_engine', 'parakeet-mlx'), 'check_live']
     assert not cfg.layout.state_root.exists()
 
 
@@ -122,6 +131,22 @@ def test_explicit_disabled_choices_and_existing_queue_are_preserved(prepared):
     assert {path: path.read_bytes() for path in paths} == before
     assert events == []
     assert not (queue.parent / '.lock').exists()
+
+
+def test_existing_provider_registry_without_legacy_engine_is_preserved(prepared):
+    cfg, events, _ = prepared
+    create_layout(cfg)
+    old = {'id': 'existing-stt', 'name': 'Existing STT', 'stage': 'stt', 'kind': 'openai-compatible',
+           'settings': {'provider_url': 'http://127.0.0.1:12345/v1', 'model': 'existing'}}
+    write(cfg, 'providers.json', {'version': 1, 'revision': 1, 'profiles': [old],
+                                 'effective': {'stt': old, 'diarization': None, 'summary': None}})
+    write(cfg, 'live-preview.json', {'enabled': False})
+    before = (cfg.layout.state_root / 'providers.json').read_bytes()
+    setup.prepare(cfg)
+    setup.configure_defaults(cfg)
+    assert (cfg.layout.state_root / 'providers.json').read_bytes() == before
+    assert not (cfg.layout.state_root / 'stt-engine.json').exists()
+    assert events == [('check_engine', 'openai-compatible')]
 
 
 @pytest.mark.parametrize('engine', [
@@ -172,14 +197,14 @@ def test_legacy_ambient_live_endpoint_is_preserved_and_managed_install_skipped(p
     ready['final'] = True
     monkeypatch.setenv('OMI_LOCAL_LIVE_PREVIEW_URL', 'ws://127.0.0.1:18090/asr')
     setup.prepare(cfg)
-    assert events == ['check_final', ('check_engine', 'whisperkit')]
+    assert events == ['check_final', ('check_engine', 'parakeet-mlx')]
     assert not cfg.layout.state_root.exists()
     create_layout(cfg)
     setup.configure_defaults(cfg)
     monkeypatch.delenv('OMI_LOCAL_LIVE_PREVIEW_URL')
     assert local_live.settings(cfg) == {'enabled': True, 'url': 'ws://127.0.0.1:18090/asr'}
     setup.check_models(cfg)
-    assert events == ['check_final', ('check_engine', 'whisperkit'), ('check_engine', 'whisperkit')]
+    assert events == ['check_final', ('check_engine', 'parakeet-mlx'), ('check_engine', 'parakeet-mlx')]
 
 
 @pytest.mark.parametrize('provider', ['external', 'whisperlivekit'])
@@ -224,7 +249,7 @@ def test_check_models_is_read_only_and_uses_recommended_in_memory_profile(prepar
     cfg, events, ready = prepared
     ready['live'] = True
     setup.check_models(cfg)
-    assert events == [('check_engine', 'whisperkit'), 'check_live']
+    assert events == [('check_engine', 'parakeet-mlx'), 'check_live']
     assert not cfg.layout.state_root.exists()
 
 
@@ -252,6 +277,63 @@ def test_failed_second_install_never_activates_first_install_defaults(prepared, 
     assert ready == {'final': True, 'live': False}
     assert not any((cfg.layout.state_root / name).exists()
                    for name in ('stt-engine.json', 'stt-watch.json', 'live-preview.json'))
+
+
+def test_failed_managed_parakeet_install_does_not_enable_transcription(prepared, monkeypatch):
+    cfg, _, _ = prepared
+    monkeypatch.setattr(setup.parakeet_install, 'install', lambda *a, **kw:
+                        (_ for _ in ()).throw(setup.parakeet_install.InstallError('private diagnostic')))
+    with pytest.raises(setup.TranscriptionSetupError, match='Parakeet preparation stopped'):
+        setup.prepare(cfg)
+    assert not (cfg.layout.state_root / 'stt-engine.json').exists()
+    assert not (cfg.layout.state_root / 'stt-watch.json').exists()
+
+
+def test_managed_installer_checks_model_access_before_creating_environment(tmp_path, monkeypatch):
+    import huggingface_hub
+    installer = setup.parakeet_install
+    monkeypatch.setattr(installer.platform, 'system', lambda: 'Darwin')
+    monkeypatch.setattr(installer.platform, 'machine', lambda: 'arm64')
+    monkeypatch.setattr(installer.shutil, 'which', lambda _: '/synthetic/tool')
+    monkeypatch.setattr(installer.shutil, 'disk_usage', lambda _: SimpleNamespace(free=9 * 1024**3))
+    monkeypatch.setattr(huggingface_hub, 'get_token', lambda: None)
+    with pytest.raises(installer.InstallError, match='authenticate'):
+        installer.preflight(tmp_path)
+    assert not (tmp_path / '.local').exists()
+
+
+def test_managed_model_receipt_rejects_missing_or_changed_assets(tmp_path, monkeypatch):
+    import hashlib
+    installer = setup.parakeet_install
+    root = tmp_path / '.local/parakeet-managed'
+    (root / 'asr/bin').mkdir(parents=True)
+    (root / 'diarization/bin').mkdir(parents=True)
+    (root / 'asr/bin/python').touch()
+    (root / 'diarization/bin/python').touch()
+    (root / '.omi-parakeet-managed').write_text('omi-parakeet-managed-v1\n')
+    content = b'synthetic model'
+    monkeypatch.setattr(installer, 'ASSETS', {('example/model', 'revision', 'model.bin'):
+                                               (len(content), hashlib.sha256(content).hexdigest())})
+    cache = root / 'cache/models--example--model'
+    (cache / 'refs').mkdir(parents=True)
+    (cache / 'refs/main').write_text('revision')
+    model = cache / 'snapshots/revision/model.bin'
+    model.parent.mkdir(parents=True)
+    model.write_bytes(content)
+    (root / 'ready.json').write_text(json.dumps({'version': 1, 'fingerprint': installer.fingerprint()}))
+    assert installer.installed(tmp_path) == root
+    model.write_bytes(b'changed')
+    with pytest.raises(installer.InstallError):
+        installer.installed(tmp_path)
+
+
+def test_managed_installer_does_not_modify_unowned_environment(tmp_path):
+    root = tmp_path / '.local/parakeet-managed'
+    root.mkdir(parents=True)
+    (root / '.omi-parakeet-managed').write_text('not an omiloc environment')
+    with pytest.raises(setup.parakeet_install.InstallError, match='not owned'):
+        setup.parakeet_install.install(tmp_path, shared_lock=object())
+    assert sorted(path.name for path in root.iterdir()) == ['.omi-parakeet-managed']
 
 
 @pytest.mark.parametrize('target', ['state', 'lock'])

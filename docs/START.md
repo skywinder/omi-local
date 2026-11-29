@@ -13,7 +13,9 @@ macOS and Docker on Linux; use `--runtime` to select explicitly.
 
 You need macOS 14+, Xcode with Swift 6+, and Tailscale installed and connected.
 The Mac must stay awake while receiving audio. Initial preparation needs
-internet access and at least 4 GiB free for managed models.
+internet access and at least 8 GiB free for managed models. Before bootstrap,
+accept the [Community-1 model conditions](https://huggingface.co/pyannote/speaker-diarization-community-1)
+and authenticate Hugging Face on the Mac as described in [transcription setup](LOCAL_STT.md).
 
 ```bash
 git clone https://github.com/skywinder/omi-local.git omiloc
@@ -94,7 +96,7 @@ are separate stages; select their providers in [Settings](PROVIDERS.md).
 On iPhone, use **Local Mac → Transcription · Diarization** to select prepared
 local or remote profiles. `./omiloc providers` exposes the same registry through
 profile JSON; add `--runtime docker` for the Docker instance.
-For final-ASR migration, see [WhisperKit](WHISPERKIT_MIGRATION.md).
+For final transcription options, see [Transcribing recordings](LOCAL_STT.md).
 
 **Delete recording** removes audio, transcript and the linked conversation
 after confirmation. Wait for processing to finish first. A shared transcript

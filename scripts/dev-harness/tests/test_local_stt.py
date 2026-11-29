@@ -377,6 +377,28 @@ def test_parakeet_restores_punctuation_from_sentence_without_losing_timings():
         local_parakeet.sentence_words(sentence, 2)
 
 
+def test_parakeet_managed_cache_overrides_ambient_hub_cache(monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', '/synthetic/ambient')
+    engine = local_stt.EngineConfig(engine='parakeet-mlx', assets_path='/synthetic/managed')
+    assert local_stt.model_environment(engine)['HF_HUB_CACHE'] == '/synthetic/managed'
+    assert local_stt.model_environment(local_stt.EngineConfig())['HF_HUB_CACHE'] == '/synthetic/ambient'
+
+
+def test_parakeet_rejects_changed_managed_runtime_before_inference(tmp_path, monkeypatch):
+    runtime = tmp_path / 'parakeet-managed'
+    runtime.mkdir()
+    (runtime / '.omi-parakeet-managed').write_text('omi-parakeet-managed-v1\n')
+    python = runtime / 'python'
+    python.write_text('synthetic')
+    python.chmod(0o700)
+    monkeypatch.setattr(local_stt.shutil, 'which', lambda _: '/synthetic/ffmpeg')
+    monkeypatch.setattr(local_stt, 'ffmpeg_library_path', lambda _: '')
+    engine = local_stt.EngineConfig(engine='parakeet-mlx', python=str(python),
+                                    assets_path=str(runtime / 'cache'), runtime_revision='old')
+    with pytest.raises(local_stt.TranscriptionError, match='runtime changed'):
+        local_stt.check_model(engine)
+
+
 @pytest.mark.parametrize('explicit', [False, True])
 def test_model_finds_ffmpeg_in_another_prefix_or_respects_override(tmp_path, monkeypatch, explicit):
     prefix = tmp_path / 'Other Brew' / 'ffmpeg@7'

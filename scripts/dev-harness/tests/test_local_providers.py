@@ -560,6 +560,16 @@ def test_phone_request_guards_and_url_validation(cfg):
     assert not Registry(cfg).exists
 
 
+def test_phone_processing_hides_local_speaker_cache():
+    from dev_harness.local_provider_api import Processing
+    profile = {'stage': 'diarization', 'kind': 'pyannote', 'settings': {
+        'speaker_model': 'pyannote/speaker-diarization-community-1', 'speaker_cache': '/private/example'}}
+    state = {'profiles': [profile], 'effective': {'diarization': profile}}
+    public = Processing.public(state)
+    assert 'speaker_cache' not in public['profiles'][0]['settings']
+    assert 'speaker_cache' not in public['effective']['diarization']['settings']
+
+
 def test_phone_edits_text_profiles_and_can_restore_inherited_translation(cfg, monkeypatch):
     from dev_harness import local_provider_http
 

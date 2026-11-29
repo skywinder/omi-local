@@ -75,7 +75,7 @@ class Processing(Settings):
         ('summary', 'openai-compatible'): {'base_url', 'model', 'reasoning', 'model_source'},
         ('translation', 'openai-compatible'): {'base_url', 'model', 'reasoning'},
     }
-    PRIVATE_FIELDS = {'python', 'model_dir', 'library_path', 'assets_path', 'speaker_python'}
+    PRIVATE_FIELDS = {'python', 'model_dir', 'library_path', 'assets_path', 'speaker_python', 'speaker_cache'}
 
     def __init__(self, cfg, summary_jobs=None):
         super().__init__(cfg)

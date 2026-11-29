@@ -58,7 +58,7 @@ WhisperLiveKit/MLX; provider selection is described below.
 The following parameters apply to Parakeet. New tokens from each window are
 appended to accumulated text, and the app receives the updated complete draft.
 Low confidence in a new window does not erase earlier phrases.
-This text does not replace the final WhisperKit transcript.
+This text does not replace the final transcript.
 
 ## Preparation and startup
 

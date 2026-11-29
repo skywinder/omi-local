@@ -21,6 +21,25 @@ retains the published WAV. Extended-size RF64 supports a sample range beyond
 the RIFF limit. End-to-end import of a transcript that exceeds Firestore's
 document size and long RF64 playback on iPhone still need separate verification.
 
+## Default: Parakeet and Community-1
+
+On a fresh native Mac installation, finished recordings use Parakeet TDT v3 for
+transcription and pyannote Community-1 for speaker separation. `./omiloc bootstrap`
+prepares pinned model revisions and Python dependencies, then checks synthetic
+speech and diarization offline before enabling processing. Allow at least 8 GiB
+free. On [the Community-1 model page](https://huggingface.co/pyannote/speaker-diarization-community-1),
+accept its access conditions and authenticate Hugging Face on the Mac before
+bootstrap. The access token is used for model download, not audio processing.
+The first bootstrap installs the backend dependencies; if Hugging Face is not
+authenticated yet, run `backend/.venv/bin/huggingface-cli login` in your own
+terminal, then retry `./omiloc bootstrap`. Do not put a token in the repository.
+
+Speaker count defaults to automatic. Set a known count only for a recording whose
+participants are known. Model output needs human review; the selected pair is a
+working baseline, not a guarantee of accurate transcripts or speaker labels.
+Existing selections and disabled settings are retained. Docker keeps its own
+independent defaults and model storage.
+
 ## WhisperKit
 
 The selected profile is **large-v3-turbo**, the Core ML variant
@@ -30,9 +49,8 @@ The selected profile is **large-v3-turbo**, the Core ML variant
 Earlier experimental speed and quality reports were outdated and removed on
 September 9, 2026. This profile's quality and speed are being evaluated again.
 
-On a new Mac, `start.command` prepares WhisperKit, selects this profile, and
-enables processing for new recordings. Repeated startup preserves an existing
-engine or explicit disabled setting. To prepare WhisperKit separately:
+WhisperKit remains available as an alternative. Repeated startup preserves an
+existing engine or explicit disabled setting. To prepare WhisperKit separately:
 
 ```bash
 bash scripts/install-local-whisperkit.sh
@@ -105,7 +123,7 @@ the saved result. After restarting the Mac, run `start.command` again.
 
 ## Other prepared engines
 
-WhisperX and Parakeet remain available for older jobs and explicit selection.
+WhisperX remains available for older jobs and explicit selection.
 The earlier WhisperX installer is `bash scripts/install-local-stt.sh`; it prepares
 large-v3-turbo/ru/CPU/float32 without speaker separation in `.local/stt/`.
 Installing WhisperKit does not remove an earlier manual Python environment or its models.

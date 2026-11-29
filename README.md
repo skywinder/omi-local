@@ -61,7 +61,7 @@ inside the containers. Installing the iPhone app still requires a Mac with Xcode
 | Recording device | Omi CV1 |
 | Transport | Tailscale on the server and iPhone; optional ngrok |
 | iOS development | Flutter 3.47.4, CocoaPods, and an Apple account for signing |
-| Initial setup | Internet access for dependencies and models; at least 4 GiB of free space for model preparation |
+| Initial setup | Internet access, Hugging Face access to Community-1, and at least 8 GiB of free space for model preparation |
 
 The Mac must remain awake while receiving recordings. A free Apple Personal Team
 can be used for local signing; see [iPhone setup](docs/LOCAL_SETUP.md) for
@@ -83,8 +83,9 @@ You can also open `start.command` in Finder. The launcher runs the same
 `bootstrap`, `up`, and `open` commands:
 
 1. Installs missing Mac dependencies and checks prerequisites.
-2. Prepares and verifies WhisperKit for final transcription and Parakeet for live
-   preview. The first setup may take several minutes.
+2. Prepares Parakeet and pyannote Community-1 for final processing, and Parakeet
+   for live preview. Community-1 requires prior Hugging Face access; see
+   [transcription setup](docs/LOCAL_STT.md). The first setup may take several minutes.
 3. Discovers the connected Tailscale address and prepares the app key for your
    iPhone; existing ngrok settings remain supported.
 4. Starts the services and opens the audio library.

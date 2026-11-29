@@ -26,7 +26,7 @@ KINDS = {'live': {'external', 'whisperlivekit', 'parakeet-local'},
 ENGINE_FIELDS = {'provider_url', 'model', 'language', 'compute_type', 'batch_size', 'python',
                  'library_path', 'assets_path', 'runtime_revision', 'device', 'chunk_duration',
                  'overlap_duration', 'diarization_model'}
-SPEAKER_FIELDS = {'speaker_model', 'speaker_python', 'speaker_device', 'speaker_threads', 'speaker_count', 'speaker_revision'}
+SPEAKER_FIELDS = {'speaker_model', 'speaker_python', 'speaker_cache', 'speaker_device', 'speaker_threads', 'speaker_count', 'speaker_revision'}
 LIVE_FIELDS = {'url', 'python', 'model_dir', 'chunk_seconds', 'language', 'diarization'}
 NAME_LIMIT = 100
 DEFAULT_SUMMARY_TEMPLATE = {
