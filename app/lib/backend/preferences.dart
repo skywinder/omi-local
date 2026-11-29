@@ -325,6 +325,15 @@ class SharedPreferencesUtil {
 
   set deviceMuted(bool value) => saveBool('deviceMuted', value);
 
+  // A local Omi Stop survives engine relaunch and leaves the button available for Start.
+  bool get localDeviceCaptureStopped => getBool('localDeviceCaptureStopped');
+
+  Future<void> setLocalDeviceCaptureStopped(bool stopped) async {
+    if (!await saveBool('localDeviceCaptureStopped', stopped)) {
+      throw StateError('Could not save the Omi capture preference');
+    }
+  }
+
   // Transcribe Later: one-shot flag — when set, the native writer finalizes the
   // current file and starts a fresh one (manual "New recording" cut), then clears it.
   bool get batchCutRequested => getBool('batchCutRequested');

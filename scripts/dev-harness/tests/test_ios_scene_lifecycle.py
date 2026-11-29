@@ -39,6 +39,43 @@ def assert_scene_manifest(info):
     assert info['FlutterDeepLinkingEnabled'] is False
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='host Swift/Foundation required')
+def test_native_batch_respects_durable_omi_stop_before_flutter_attaches(tmp_path):
+    main = tmp_path / 'main.swift'
+    main.write_text(r'''import Foundation
+
+final class OmiBleManager {
+    static let shared = OmiBleManager()
+    var flutterApi: OmiBleManager? { nil }
+    func onBatchRecordingFinalized(fileName: String, completion: (Bool) -> Void) {}
+}
+
+let defaults = UserDefaults.standard
+let writer = OmiBatchAudioWriter.shared
+var config: [String: Any] = [
+    "flutter.batchModeEnabled": true,
+    "flutter.batchMuted": true,
+    "flutter.batchAudioDir": CommandLine.arguments[1],
+    "flutter.nativeBleStreamConfig": #"{"deviceId":"omi","serviceUuid":"s","characteristicUuid":"c"}"#
+]
+func receivesAudio() -> Bool {
+    defaults.setVolatileDomain(config, forName: UserDefaults.argumentDomain)
+    return writer.handle(peripheralUuid: "omi", serviceUuid: "s", characteristicUuid: "c", value: Data([0,0,0,1]))
+}
+precondition(receivesAudio())
+config["flutter.localDeviceCaptureStopped"] = true
+precondition(!receivesAudio())
+config["flutter.localDeviceCaptureStopped"] = false
+precondition(receivesAudio())
+''')
+    batch = APP / 'ios/Runner/Batch'
+    executable = tmp_path / 'batch-stop'
+    subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), str(main),
+                    str(batch / 'BaseBatchAudioWriter.swift'), str(batch / 'BatchAudioWriter.swift'),
+                    '-o', str(executable)], check=True, timeout=90)
+    subprocess.run([str(executable), str(tmp_path)], check=True, timeout=10)
+
+
 def test_scene_manifest_and_all_app_target_membership():
     for name in ('Info.plist', 'Info-Dev.plist'):
         assert_scene_manifest(plistlib.loads((APP / 'ios/Runner' / name).read_bytes()))

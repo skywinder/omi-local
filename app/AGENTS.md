@@ -22,6 +22,8 @@ finishes the phone session. Home entry/BLE reconnect must not take over phone au
 Local Omi starts automatically on device connection unless explicitly stopped or
 muted; transient BLE loss must invalidate the old subscription/state without
 changing that intent. A selected phone mic keeps ownership across BLE reconnect.
+Explicit legacy Omi Stop persists across relaunch and prevents native batch capture;
+only an explicit Start clears it. Reconnect and screen attachment must preserve it.
 Adapter-off/reset events invalidate the transport even without a peripheral
 disconnect callback; queued device-ready cannot restore it while the radio is off.
 For the legacy native Omi transport, each new audio-listener group renews the
