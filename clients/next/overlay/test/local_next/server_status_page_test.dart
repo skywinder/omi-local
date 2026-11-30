@@ -8,8 +8,9 @@ import 'package:omi/local_next/server_status_page.dart';
 import 'package:omi/services/local_runtime_status_model.dart';
 
 class _StatusPair extends PairedLibrary {
-  _StatusPair() : super('100.64.0.1', List.filled(43, 'A').join());
+  _StatusPair({this.inheritsSummary = false}) : super('100.64.0.1', List.filled(43, 'A').join());
 
+  final bool inheritsSummary;
   final pending = <Completer<LocalRuntimeStatus?>>[];
 
   @override
@@ -32,7 +33,15 @@ class _StatusPair extends PairedLibrary {
         'stage': 'summary',
         'name': 'Summary',
         'kind': 'openai-compatible',
-        'settings': {'model': 'text-model'},
+        'settings': {if (!inheritsSummary) 'model': 'text-model'},
+      },
+      'translation': {
+        'id': inheritsSummary ? 'summary' : 'translation',
+        'stage': 'translation',
+        'name': 'Translator',
+        'kind': 'openai-compatible',
+        if (inheritsSummary) 'inherited_from': 'summary',
+        'settings': {if (!inheritsSummary) 'model': 'separate-translator'},
       },
     },
   };
@@ -139,6 +148,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('No active audio stream'), findsOneWidget);
   });
+  for (final inherited in [true, false]) {
+    testWidgets('translation displays the applicable model and provider status (inherited: $inherited)', (
+      tester,
+    ) async {
+      final library = _StatusPair(inheritsSummary: inherited);
+      addTearDown(library.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: NextServerStatusPage(library: library, serverName: 'Test server'),
+        ),
+      );
+      library.pending.single.complete(
+        const LocalRuntimeStatus(
+          captureState: LocalCaptureState.idle,
+          audioSeconds: 0,
+          framesReceived: 0,
+          liveTranscriptState: LocalLiveTranscriptState.ready,
+          transcriptUpdates: 0,
+          stages: {'summary': LocalStageStatus(state: LocalStageState.ready, name: 'observed-text-model')},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final model = find.byKey(const ValueKey('next-server-stage-translation'));
+      final status = find.byKey(const ValueKey('next-server-status-translation'));
+      expect(tester.widget<Text>(model).data, inherited ? 'observed-text-model' : 'separate-translator');
+      expect(tester.widget<Icon>(status).icon, inherited ? Icons.check_circle : Icons.help_outline);
+      await tester.pump(const Duration(seconds: 5));
+      library.pending.last.complete(_idle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(status).icon, inherited ? Icons.error : Icons.help_outline);
+    });
+  }
+
   testWidgets('tapping a service opens its own processing settings', (tester) async {
     final library = _StatusPair();
     addTearDown(library.close);

@@ -16,6 +16,7 @@ import 'package:omi/local_next/recording_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/ui/components/omi_partial_notice.dart';
+import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/widgets/transcript.dart';
 
 const _firstId = '00000000-0000-4000-8000-000000000001';
@@ -553,7 +554,9 @@ void main() {
     );
     final library = _ArchiveLibrary((_) async => (rows: [row], consumed: 1, partial: false, more: false), row);
     await _show(tester, library);
-    expect(find.textContaining('iPhone Air · Phone microphone'), findsOneWidget);
+    final details = tester.widget<Text>(find.byKey(const ValueKey('archive-row-details'))).data!;
+    expect(details, endsWith('iPhone Air'));
+    expect(details, isNot(contains('Phone microphone')));
     expect(find.textContaining('HTTP 503'), findsOneWidget);
     final failureIcon = tester.widget<Icon>(find.byIcon(Icons.error_outline).last);
     expect(failureIcon.color, tester.widget<Text>(find.textContaining('HTTP 503')).style!.color);
@@ -578,14 +581,20 @@ void main() {
     addTearDown(library.close);
     await _show(tester, library);
     expect(find.text('💻'), findsOneWidget);
-    expect(find.text('💼'), findsOneWidget);
-    expect(find.byTooltip('Work'), findsOneWidget);
-    expect(find.textContaining('· Work'), findsNothing);
+    final category = find.byKey(const ValueKey('archive-row-category'));
+    expect(tester.widget<Text>(category).data, '💼 Work');
     final title = find.text('Work recording');
-    final date = find.byKey(const ValueKey('archive-row-date'));
-    final duration = find.byKey(const ValueKey('archive-row-duration'));
-    expect(tester.getTopLeft(date).dx, greaterThan(tester.getTopLeft(title).dx));
-    expect(tester.getTopLeft(duration).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
+    final timeLabel = find.byKey(const ValueKey('archive-row-time'));
+    final details = find.byKey(const ValueKey('archive-row-details'));
+    final dates = OmiDateFormat.of(tester.element(title));
+    expect(tester.widget<Text>(timeLabel).data, dates.time(time.toLocal()));
+    expect(find.text(dates.date(time.toLocal())), findsNothing);
+    expect(tester.widget<Text>(title).maxLines, 1);
+    expect(tester.widget<Text>(details).maxLines, 1);
+    expect(tester.widget<Text>(details).data, contains('Phone'));
+    expect(tester.getTopLeft(timeLabel).dx, greaterThan(tester.getTopLeft(title).dx));
+    expect(tester.getTopLeft(details).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
+    expect(tester.getCenter(details).dy, tester.getCenter(category).dy);
     await tester.tap(find.byKey(const ValueKey('archive-category')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'person');
@@ -598,7 +607,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(library.offsets, [0, 0, 1]);
     expect(find.text('Older personal recording'), findsOneWidget);
-    expect(find.text('👤'), findsOneWidget);
+    expect(tester.widget<Text>(category).data, '👤 Personal');
   });
 
   testWidgets('About shows the packaged release and source revision without a connected CV1', (tester) async {
@@ -646,7 +655,7 @@ void main() {
       [_firstId, _secondId],
     ]);
     expect(find.textContaining('Assigned 1 · Already categorized 1'), findsOneWidget);
-    expect(find.byTooltip('Technology'), findsOneWidget);
+    expect(find.text('💻 Technology'), findsOneWidget);
     expect(find.text('💾'), findsOneWidget);
   });
 

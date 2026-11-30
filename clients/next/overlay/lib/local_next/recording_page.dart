@@ -58,7 +58,7 @@ int recordingDuration(ServerConversation row) {
   return row.getDurationInSeconds();
 }
 
-String recordingInput(BuildContext context, ServerConversation row) {
+String recordingInput(BuildContext context, ServerConversation row, {bool compact = false}) {
   final origin = (row.externalIntegration?.localRecording ?? row.externalIntegration?.localTranscript)?['origin'];
   final model = origin is Map ? origin['phone_model'] : null;
   final platform = origin is Map ? origin['phone_platform'] : null;
@@ -69,6 +69,13 @@ String recordingInput(BuildContext context, ServerConversation row) {
           'android' => 'Android',
           _ => '',
         };
+  if (compact) {
+    return switch (row.source?.name) {
+      'omi' => 'CV1',
+      'phone' => phone.isEmpty ? context.l10n.phone : phone,
+      _ => phone,
+    };
+  }
   final input = switch (row.source?.name) {
     'omi' => 'CV1',
     'phone' => pairedSettingsLabel(context, 'nextPhoneInput'),

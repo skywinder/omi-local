@@ -141,6 +141,10 @@ so far. See [CV1 archive recovery](../../docs/WEARABLE_RECOVERY.md).
 Tap the connected server name above the archive to see service health in the
 server list. Each service row opens its processing settings and shows its model
 when known. The status icon reflects server checks; unknown or stale checks are neutral.
+When Live Translation uses the Summary provider, it shows the shared model and provider status.
+
+In the conversation list, day headers give the date. Each card shows the topic
+and time above its duration, recording input and category.
 
 In **Conversations → More options → About Omi Next**, check the installed app
 version, build number and Local Git commit. Version and build number come from

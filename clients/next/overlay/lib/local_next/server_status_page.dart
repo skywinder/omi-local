@@ -10,6 +10,8 @@ import 'processing.dart';
 import 'processing_page.dart';
 import 'settings_labels.dart';
 
+typedef _ServiceModels = ({Map<String, String> names, String? summaryProfile, bool translationInheritsSummary});
+
 class NextServerStatusPage extends StatelessWidget {
   const NextServerStatusPage({super.key, required this.library, required this.serverName});
 
@@ -38,7 +40,8 @@ class NextServerStatusPanel extends StatefulWidget {
 
 class _NextServerStatusPanelState extends State<NextServerStatusPanel> with WidgetsBindingObserver {
   LocalRuntimeStatus? _status;
-  Map<String, String> _models = const {};
+  static const _noModels = (names: <String, String>{}, summaryProfile: null, translationInheritsSummary: false);
+  _ServiceModels _models = _noModels;
   Object? _error;
   Timer? _timer;
   bool _visible = false, _foreground = false, _loading = false, _unsupported = false;
@@ -68,7 +71,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     super.didUpdateWidget(oldWidget);
     if (widget.library == oldWidget.library) return;
     _status = null;
-    _models = const {};
+    _models = _noModels;
     _error = null;
     _unsupported = false;
     _resetPoll();
@@ -94,7 +97,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     final generation = _generation;
     setState(() => _loading = true);
     try {
-      final modelRead = widget.library.readProcessing().then(_modelNames).catchError((Object _) => <String, String>{});
+      final modelRead = widget.library.readProcessing().then(_modelNames).catchError((Object _) => _noModels);
       final status = await widget.library.readRuntimeStatus();
       final models = await modelRead;
       if (_canRead && generation == _generation) {
@@ -109,7 +112,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       if (_canRead && generation == _generation) {
         setState(() {
           _status = null;
-          _models = const {};
+          _models = _noModels;
           _error = error;
           _unsupported = false;
         });
@@ -136,20 +139,13 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     super.dispose();
   }
 
-  Map<String, String> _modelNames(Map<String, dynamic> data) {
+  _ServiceModels _modelNames(Map<String, dynamic> data) {
     final effective = data['effective'];
-    if (effective is! Map) return {};
+    if (effective is! Map) return _noModels;
     final result = <String, String>{};
     for (final stage in ['live', 'stt', 'diarization', 'summary', 'translation']) {
       final profile = effective[stage];
       if (profile is! Map) continue;
-      final profileName = profile['name'];
-      if (profileName is String &&
-          profileName.trim().isNotEmpty &&
-          profileName.length <= 100 &&
-          !profileName.runes.any((r) => r < 32)) {
-        result['$stage-profile'] = profileName.trim();
-      }
       if (profile['settings'] is! Map) continue;
       final settings = profile['settings'] as Map;
       final value = settings[stage == 'diarization' ? 'speaker_model' : 'model'];
@@ -157,7 +153,14 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
         result[stage] = value.trim();
       }
     }
-    return result;
+    final summary = effective['summary'];
+    final translation = effective['translation'];
+    final summaryName = summary is Map ? summary['name'] : null;
+    return (
+      names: result,
+      summaryProfile: summaryName is String ? summaryName.trim() : null,
+      translationInheritsSummary: summary is Map && translation is Map && translation['inherited_from'] == 'summary',
+    );
   }
 
   void _openService(NextProcessingStage stage) {
@@ -237,6 +240,15 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       3 => l.processing,
       _ => l.unknown,
     };
+    final summary = status?.stages['summary'];
+    final observedSummary =
+        status?.stagesStale == false &&
+            summary?.state == LocalStageState.ready &&
+            _models.summaryProfile != null &&
+            summary?.name != _models.summaryProfile
+        ? summary?.name
+        : null;
+    final summaryModel = observedSummary ?? _models.names['summary'];
     return Column(
       children: [
         ListTile(
@@ -273,7 +285,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
           'live',
           l.liveTranscript,
           NextProcessingStage.live,
-          _models['live'],
+          _models.names['live'],
           liveState,
           live == LocalLiveTranscriptState.disabled ? l.off : stateLabel(liveState),
         ),
@@ -293,7 +305,9 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
         ])
           Builder(
             builder: (context) {
-              final provider = status?.stages[key];
+              final shared = stage == NextProcessingStage.translation && _models.translationInheritsSummary;
+              final specificProvider = status?.stages[key];
+              final provider = specificProvider ?? (shared ? summary : null);
               final state = status?.stagesStale == true
                   ? 0
                   : switch (provider?.state) {
@@ -301,10 +315,6 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
                       LocalStageState.unavailable || LocalStageState.misconfigured => 2,
                       _ => 0,
                     };
-              final profileName = _models['$key-profile'];
-              final observed = key == 'summary' && state == 1 && profileName != null && provider?.name != profileName
-                  ? provider?.name
-                  : null;
               final description = status?.stagesStale == true
                   ? l.unknown
                   : switch (provider?.state) {
@@ -312,7 +322,11 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
                       LocalStageState.misconfigured => pairedSettingsLabel(context, 'providerMisconfigured'),
                       _ => stateLabel(state),
                     };
-              return row(key, label, stage, observed ?? _models[key], state, description);
+              final model = stage == NextProcessingStage.summary || shared ? summaryModel : _models.names[key];
+              final tooltip = shared && specificProvider == null
+                  ? "${pairedSettingsLabel(context, 'serverTranslationUsesSummary')} · $description"
+                  : description;
+              return row(key, label, stage, model, state, tooltip);
             },
           ),
       ],
