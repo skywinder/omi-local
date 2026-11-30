@@ -486,5 +486,6 @@ The paired owner can play a finalized WAV through
 `GET /v1/local/conversations/{conversation_id}/audio` when the profile advertises
 `local_audio_playback_version: 1`. Single HTTP byte ranges support seeking.
 Imported audio must match the owner's saved transcript digest. A pending recording
-must still appear in the owner's library and carry its paired upload receipt.
+must still appear in the owner's library and have a matching paired upload receipt
+or a finalized group identity derived from its recording ID and start sample.
 Older listen recordings become eligible after transcript import.
