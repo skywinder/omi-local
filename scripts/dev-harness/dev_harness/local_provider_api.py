@@ -41,7 +41,7 @@ class Settings:
             raise
         except (httpx.HTTPError, ValueError):
             message = ('Save unconfirmed. Refresh settings and check the value.'
-                       if next_session else 'Cannot reach the Live service. Check that it is running.')
+                       if body is not None else 'Cannot reach the Live service. Check that it is running.')
             raise SettingsError(message, status=503) from None
 
     def dispatch(self, method, path, body):
@@ -109,6 +109,10 @@ class Processing(Settings):
     def read(self):
         return self.public(self.registry.read())
 
+    def live_tuning(self, body=None):
+        result = super().live_tuning(body)
+        return {**result, 'supports_live_updates': True}
+
     def recording_chat_provider(self):
         return chat_provider(self.registry)
 
@@ -139,7 +143,10 @@ class Processing(Settings):
         if method == 'POST' and operation == 'task-suggestions':
             return suggest_tasks(self.registry, body)
         if method == 'POST' and operation == 'live-tuning':
-            return self.live_tuning_next_session(body)
+            # Older paired clients still send a next-stream speaker edit.
+            if set(body) == {'revision', 'max_speakers'}:
+                return self.live_tuning_next_session(body)
+            return self.live_tuning(body)
         if method == 'POST' and operation in {'save', 'probe', 'models'}:
             profile = body.get('profile')
             if not self.can_edit(profile):

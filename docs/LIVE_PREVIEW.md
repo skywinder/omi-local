@@ -218,14 +218,15 @@ once per state, which the backend delivers to the phone as
 `service_status` with `provider: "local_live_translation"`, and it re-sends the
 latest snapshot with `translations` filled in when a batch completes.
 
-### Live speaker limit
+### Live transcription settings
 
 On a paired phone, `GET /v1/local/processing/live-tuning` reads the selected
-Live provider's capability and saved revision. `POST` to that route accepts
-the revision and a `max_speakers` value from 1 to 4. The server forwards both
-operations to the loopback library and relay. Saving changes the configuration
-for new recognition streams. A conflict or ambiguous response requires a new
-read before retrying.
+Live provider's saved settings and revision. A supporting server advertises
+`supports_live_updates`. The current app posts that revision with
+`settings` and `changed_fields`, using the same relay update as the web.
+An older request with only `revision` and `max_speakers` still saves the
+speaker limit for new streams. Resolve conflicts and uncertain writes by
+reading settings before retrying.
 
 An external provider advertises the `live_tuning` capability at version 1 in
 its health response and stream configuration. At stream startup the relay sends

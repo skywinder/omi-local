@@ -54,8 +54,7 @@ export function mountLiveTuning(details, request = settingsRequest) {
   }
   mode.onchange = () => { changed.add('preview_mode'); apply(); };
   inputs.preview_mode = mode; label.append(mode); fields.append(label);
-  const hint = element('p',
-    'Changes save automatically. Web edits go to active streams; changing the speaker limit in the app updates the same server setting for new streams.');
+  const hint = element('p', 'Changes save automatically.');
   hint.className = 'live-tuning-hint';
   const retry = element('button', 'Retry loading settings');
   retry.type = 'button';

@@ -1031,11 +1031,13 @@ class LocalNextCaptureControls extends StatelessWidget {
                     ),
                     ListTile(
                       leading: const Icon(Icons.groups_outlined),
-                      title: Text(pairedSettingsLabel(context, 'liveSpeakerLimit')),
+                      title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => showModalBottomSheet<void>(
                         context: context,
-                        builder: (_) => NextLiveTuningSheet(library: library),
+                        isScrollControlled: true,
+                        builder: (_) =>
+                            NextLiveTuningSheet(library: library, preview: inputs.isRecording ? inputs.preview : null),
                       ),
                     ),
                   ],

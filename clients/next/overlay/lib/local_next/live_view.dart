@@ -316,10 +316,12 @@ class _LivePageState extends State<_LivePage> {
 
   Future<int?> _readSpeakerLimit() async => (await widget.view.library?.readLiveTuning())?.speakers;
 
-  Future<void> _openSpeakerSettings(BuildContext context, PairedLibrary library) async {
+  Future<void> _openLiveTuning(BuildContext context, PairedLibrary library) async {
     await showModalBottomSheet<void>(
       context: context,
-      builder: (_) => NextLiveTuningSheet(library: library),
+      isScrollControlled: true,
+      builder: (_) =>
+          NextLiveTuningSheet(library: library, preview: widget.view.isRecording() ? widget.view.preview : null),
     );
     if (!mounted) return;
     final configured = _readSpeakerLimit();
@@ -348,9 +350,9 @@ class _LivePageState extends State<_LivePage> {
               if (view.library case final library?)
                 ListTile(
                   leading: const Icon(Icons.groups_outlined),
-                  title: Text(pairedSettingsLabel(context, 'liveSpeakerLimit')),
+                  title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _openSpeakerSettings(context, library),
+                  onTap: () => _openLiveTuning(context, library),
                 ),
               if (view.captureSettings case final settings?) settings(context),
               Expanded(child: _translationSettings()),
@@ -410,7 +412,7 @@ class _LivePageState extends State<_LivePage> {
                 };
                 return InkWell(
                   key: const ValueKey('next-live-speaker-control'),
-                  onTap: view.library == null ? null : () => _openSpeakerSettings(context, view.library!),
+                  onTap: view.library == null ? null : () => _openLiveTuning(context, view.library!),
                   child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: described),
                 );
               },

@@ -1,3 +1,12 @@
+typedef NextLiveTuning = ({
+  int revision,
+  int speakers,
+  double bufferSeconds,
+  bool includeDrafts,
+  bool supportsLiveUpdates,
+  int activeStreams,
+});
+
 enum NextProcessingFailure implements Exception {
   unavailable,
   unauthorized,

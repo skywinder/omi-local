@@ -68,19 +68,35 @@ class _TuningPair extends PairedLibrary {
   _TuningPair() : super('100.64.0.1', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
 
   var revision = 4, speakers = 2;
-  final writes = <(int, int)>[];
+  var buffer = 1.5;
+  var drafts = true;
+  final writes = <(int, int, double, bool)>[];
 
   @override
-  Future<({int revision, int speakers})?> readLiveTuning() async => (revision: revision, speakers: speakers);
+  Future<NextLiveTuning?> readLiveTuning() async => (
+    revision: revision,
+    speakers: speakers,
+    bufferSeconds: buffer,
+    includeDrafts: drafts,
+    supportsLiveUpdates: true,
+    activeStreams: 1,
+  );
 
   @override
-  Future<({int revision, int speakers})> setLiveSpeakerLimit(int expected, int value) async {
-    writes.add((expected, value));
-    expect(expected, revision);
+  Future<NextLiveTuning> saveLiveTuning(
+    NextLiveTuning current, {
+    required int speakers,
+    required double bufferSeconds,
+    required bool includeDrafts,
+  }) async {
+    writes.add((current.revision, speakers, bufferSeconds, includeDrafts));
+    expect(current.revision, revision);
     revision++;
-    speakers = value;
+    this.speakers = speakers;
+    buffer = bufferSeconds;
+    drafts = includeDrafts;
     if (writes.length == 1) throw NextProcessingFailure.indeterminate;
-    return (revision: revision, speakers: speakers);
+    return (await readLiveTuning())!;
   }
 }
 
@@ -410,18 +426,36 @@ void main() {
     await select('3');
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(library.writes, [(4, 3)]);
+    expect(library.writes, [(4, 3, 1.5, true)]);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await tester.tap(find.text('Refresh'));
     await tester.pumpAndSettle();
     await select('4');
+    final buffer = find.byKey(const ValueKey('next-live-buffer'));
+    final drafts = find.byKey(const ValueKey('next-live-drafts-visible'));
+    expect(tester.widget<Slider>(buffer).value, 1.5);
+    expect(tester.widget<SwitchListTile>(drafts).value, isTrue);
+    await tester.tapAt(tester.getCenter(buffer));
+    await tester.tap(drafts);
+    await tester.pumpAndSettle();
+    final editedBuffer = tester.widget<Slider>(buffer).value;
+    expect(editedBuffer, isNot(1.5));
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(library.writes, [(4, 3), (5, 4)]);
-    expect(find.text('Saved for the next recognition stream.'), findsOneWidget);
+    expect(library.writes, [(4, 3, 1.5, true), (5, 4, editedBuffer, false)]);
+    expect(find.text('Saved. Waiting for the current stream to confirm…'), findsOneWidget);
+    socket.send({
+      'type': 'service_status',
+      'provider': 'local_live_tuning',
+      'status': 'applied',
+      'revision': 6,
+      'max_speakers': 4,
+    });
+    await tester.pump();
+    expect(find.text('Applied to this stream.'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('Speaker limit: 2'), findsOneWidget);
+    expect(find.text('Speaker limit: 4'), findsOneWidget);
     preview.end('fixture');
     await tester.pump();
     expect(find.text('Speaker limit: 4 (configured)'), findsOneWidget);

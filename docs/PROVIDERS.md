@@ -268,12 +268,12 @@ the time of their first segment. Drafts have a dashed marker. During capture,
 the archive sidebar links back to these inputs. The service badges distinguish a
 fresh readiness report from an expired or missing observation.
 
-**Live transcription settings** opens with the Live tab. Audio buffer, speaker limit,
-and draft visibility save when you finish editing a field. The web library saves
-that field to the server profile and asks active streams to apply it. The paired
-app changes the same profile's speaker limit for new streams. It does not expose
-the audio buffer. The latest accepted edit is the saved value. A web edit to a
-different field leaves any pending speaker change in effect for new streams.
+**Live transcription settings** opens with the Live tab in the web library and
+is available from Live settings in Omi Next. Both use the selected server's
+audio buffer, speaker limit, and draft visibility. Edits save to that profile
+and ask active streams to apply the changed fields. The web saves on field
+commit, and Omi Next saves the selected values together. Older paired clients
+can still save the speaker limit for new streams.
 
 The status distinguishes saved settings from changes acknowledged by active
 streams. If a save conflicts or its response is lost, the web library reads the
