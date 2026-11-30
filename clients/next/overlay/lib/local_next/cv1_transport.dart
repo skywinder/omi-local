@@ -393,7 +393,7 @@ class Cv1Connection extends ChangeNotifier {
   void _requestMute(bool value) {
     final rev = ++_muteRevision;
     final gen = _generation;
-    _capture.hardwareMuteConfirmed = false;
+    _capture.hardwareMuteConfirmed = phase == Cv1LinkPhase.ready ? null : false;
     if (phase != Cv1LinkPhase.ready) return;
     _muteWrites = _muteWrites.then((_) async {
       if (_closing || gen != _generation || rev != _muteRevision) return;

@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:omi/services/local_runtime_status_model.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+import 'accents.dart';
 import 'paired_library.dart';
+import 'processing.dart';
+import 'processing_page.dart';
 import 'settings_labels.dart';
 
 class NextServerStatusPage extends StatelessWidget {
@@ -35,6 +38,7 @@ class NextServerStatusPanel extends StatefulWidget {
 
 class _NextServerStatusPanelState extends State<NextServerStatusPanel> with WidgetsBindingObserver {
   LocalRuntimeStatus? _status;
+  Map<String, String> _models = const {};
   Object? _error;
   Timer? _timer;
   bool _visible = false, _foreground = false, _loading = false, _unsupported = false;
@@ -64,6 +68,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     super.didUpdateWidget(oldWidget);
     if (widget.library == oldWidget.library) return;
     _status = null;
+    _models = const {};
     _error = null;
     _unsupported = false;
     _resetPoll();
@@ -89,10 +94,13 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     final generation = _generation;
     setState(() => _loading = true);
     try {
+      final modelRead = widget.library.readProcessing().then(_modelNames).catchError((Object _) => <String, String>{});
       final status = await widget.library.readRuntimeStatus();
+      final models = await modelRead;
       if (_canRead && generation == _generation) {
         setState(() {
           _status = status;
+          _models = models;
           _error = null;
           _unsupported = status == null;
         });
@@ -101,6 +109,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       if (_canRead && generation == _generation) {
         setState(() {
           _status = null;
+          _models = const {};
           _error = error;
           _unsupported = false;
         });
@@ -127,6 +136,46 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     super.dispose();
   }
 
+  Map<String, String> _modelNames(Map<String, dynamic> data) {
+    final effective = data['effective'];
+    if (effective is! Map) return {};
+    final result = <String, String>{};
+    for (final stage in ['live', 'stt', 'diarization', 'summary', 'translation']) {
+      final profile = effective[stage];
+      if (profile is! Map) continue;
+      final profileName = profile['name'];
+      if (profileName is String &&
+          profileName.trim().isNotEmpty &&
+          profileName.length <= 100 &&
+          !profileName.runes.any((r) => r < 32)) {
+        result['$stage-profile'] = profileName.trim();
+      }
+      if (profile['settings'] is! Map) continue;
+      final settings = profile['settings'] as Map;
+      final value = settings[stage == 'diarization' ? 'speaker_model' : 'model'];
+      if (value is String && value.trim().isNotEmpty && value.length <= 100 && !value.runes.any((r) => r < 32)) {
+        result[stage] = value.trim();
+      }
+    }
+    return result;
+  }
+
+  void _openService(NextProcessingStage stage) {
+    final library = widget.library;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LocalNextProcessingPage(
+          client: library.processingClient(
+            permitsActivation: () => library.ownerChange.permitsCapture && !library.ownerChange.captureBusy,
+          ),
+          serverLabel: widget.title ?? pairedSettingsLabel(context, 'serverStatus'),
+          isRecording: () => library.ownerChange.captureBusy,
+          initialStage: stage,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
@@ -135,12 +184,64 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       LibraryFailure.key => l.invalidKey,
       _ when _unsupported => pairedSettingsLabel(context, 'serverStatusUnsupported'),
       _ when _error != null => pairedSettingsLabel(context, 'serverStatusUnavailable'),
-      _ when status != null => '${l.connected} · ${l.apiKeyAuth}',
+      _ when status != null => l.connected,
       _ => l.loading,
+    };
+    Widget row(String key, String title, NextProcessingStage? stage, String? model, int state, String description) {
+      final (icon, color) = switch (state) {
+        1 => (Icons.check_circle, NextAccent.green.of(context)),
+        2 => (Icons.error, NextAccent.red.of(context)),
+        3 => (Icons.schedule, NextAccent.amber.of(context)),
+        _ => (Icons.help_outline, Theme.of(context).disabledColor),
+      };
+      return ListTile(
+        key: ValueKey('next-server-service-$key'),
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        minVerticalPadding: 2,
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: model == null
+            ? null
+            : Text(model, maxLines: 1, overflow: TextOverflow.ellipsis, key: ValueKey('next-server-stage-$key')),
+        trailing: Tooltip(
+          message: description,
+          child: Icon(
+            icon,
+            key: ValueKey('next-server-status-$key'),
+            color: color,
+            size: 18,
+            semanticLabel: description,
+          ),
+        ),
+        onTap: stage == null ? null : () => _openService(stage),
+      );
+    }
+
+    final live = status?.liveTranscriptState;
+    final liveState = switch (live) {
+      LocalLiveTranscriptState.ready || LocalLiveTranscriptState.streaming => 1,
+      LocalLiveTranscriptState.unavailable || LocalLiveTranscriptState.failed => 2,
+      LocalLiveTranscriptState.busy => 3,
+      _ => 0,
+    };
+    final diarization = status?.diarizationState;
+    final diarizationState = switch (diarization) {
+      LocalDiarizationState.ready || LocalDiarizationState.labeled => 1,
+      LocalDiarizationState.unavailable || LocalDiarizationState.degraded || LocalDiarizationState.failed => 2,
+      LocalDiarizationState.busy || LocalDiarizationState.pending => 3,
+      _ => 0,
+    };
+    String stateLabel(int state) => switch (state) {
+      1 => l.modelReady,
+      2 => pairedSettingsLabel(context, 'providerUnavailable'),
+      3 => l.processing,
+      _ => l.unknown,
     };
     return Column(
       children: [
         ListTile(
+          dense: true,
+          visualDensity: VisualDensity.compact,
           title: Text(widget.title ?? pairedSettingsLabel(context, 'serverStatus')),
           subtitle: Text(connection, key: const ValueKey('next-server-connection')),
           trailing: IconButton(
@@ -149,65 +250,71 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
             tooltip: l.refresh,
           ),
         ),
-        if (status != null) ...[
-          ListTile(
-            title: Text(pairedSettingsLabel(context, 'serverStatusAudio')),
-            subtitle: Text(switch (status.captureState) {
-              LocalCaptureState.idle => pairedSettingsLabel(context, 'serverNoAudioStream'),
-              LocalCaptureState.waitingAudio => l.waitingForData,
-              LocalCaptureState.decodeError => l.error,
+        if (status != null)
+          row(
+            'audio',
+            pairedSettingsLabel(context, 'serverStatusAudio'),
+            null,
+            null,
+            switch (status.captureState) {
+              LocalCaptureState.received => 1,
+              LocalCaptureState.decodeError => 2,
+              LocalCaptureState.waitingAudio => 3,
+              LocalCaptureState.idle => 0,
+            },
+            switch (status.captureState) {
               LocalCaptureState.received => l.secondsCount(status.audioSeconds.floor()),
-            }, key: const ValueKey('next-server-audio')),
+              LocalCaptureState.decodeError => l.error,
+              LocalCaptureState.waitingAudio => l.waitingForData,
+              LocalCaptureState.idle => pairedSettingsLabel(context, 'serverNoAudioStream'),
+            },
           ),
-          ListTile(
-            title: Text(l.liveTranscript),
-            subtitle: Text(switch (status.liveTranscriptState) {
-              LocalLiveTranscriptState.disabled => l.off,
-              LocalLiveTranscriptState.unavailable => l.transcriptionUnavailable,
-              LocalLiveTranscriptState.ready => l.modelReady,
-              LocalLiveTranscriptState.busy => l.processing,
-              LocalLiveTranscriptState.streaming => '${l.transcriptReceived} · ${status.transcriptUpdates}',
-              LocalLiveTranscriptState.failed => pairedSettingsLabel(context, 'transcriptionFailed'),
-            }, key: const ValueKey('next-server-live')),
+        row(
+          'live',
+          l.liveTranscript,
+          NextProcessingStage.live,
+          _models['live'],
+          liveState,
+          live == LocalLiveTranscriptState.disabled ? l.off : stateLabel(liveState),
+        ),
+        row(
+          'live-diarization',
+          pairedSettingsLabel(context, 'serverLiveDiarization'),
+          NextProcessingStage.live,
+          null,
+          diarizationState,
+          diarization == LocalDiarizationState.disabled ? l.off : stateLabel(diarizationState),
+        ),
+        for (final (key, label, stage) in [
+          ('stt', l.transcription, NextProcessingStage.stt),
+          ('diarization', pairedSettingsLabel(context, 'diarization'), NextProcessingStage.diarization),
+          ('summary', l.summary, NextProcessingStage.summary),
+          ('translation', pairedSettingsLabel(context, 'liveTranslation'), NextProcessingStage.translation),
+        ])
+          Builder(
+            builder: (context) {
+              final provider = status?.stages[key];
+              final state = status?.stagesStale == true
+                  ? 0
+                  : switch (provider?.state) {
+                      LocalStageState.ready => 1,
+                      LocalStageState.unavailable || LocalStageState.misconfigured => 2,
+                      _ => 0,
+                    };
+              final profileName = _models['$key-profile'];
+              final observed = key == 'summary' && state == 1 && profileName != null && provider?.name != profileName
+                  ? provider?.name
+                  : null;
+              final description = status?.stagesStale == true
+                  ? l.unknown
+                  : switch (provider?.state) {
+                      LocalStageState.disabled => l.off,
+                      LocalStageState.misconfigured => pairedSettingsLabel(context, 'providerMisconfigured'),
+                      _ => stateLabel(state),
+                    };
+              return row(key, label, stage, observed ?? _models[key], state, description);
+            },
           ),
-          ListTile(
-            title: Text(pairedSettingsLabel(context, 'serverLiveDiarization')),
-            subtitle: Text(switch (status.diarizationState) {
-              LocalDiarizationState.unknown => l.unknown,
-              LocalDiarizationState.disabled => l.off,
-              LocalDiarizationState.ready => l.modelReady,
-              LocalDiarizationState.busy => l.processing,
-              LocalDiarizationState.pending => l.waitingForData,
-              LocalDiarizationState.labeled => l.nProcessed(status.labeledSegments),
-              LocalDiarizationState.degraded ||
-              LocalDiarizationState.unavailable => pairedSettingsLabel(context, 'providerUnavailable'),
-              LocalDiarizationState.failed => l.statusFailed,
-            }, key: const ValueKey('next-server-diarization')),
-          ),
-          if (status.stagesStale) ListTile(title: Text(pairedSettingsLabel(context, 'serverStageStale'))),
-          for (final (stage, label) in [
-            ('stt', l.transcription),
-            ('diarization', pairedSettingsLabel(context, 'diarization')),
-            ('summary', l.summary),
-          ])
-            if (status.stages[stage] case final provider?)
-              ListTile(
-                title: Text(label),
-                subtitle: Text(
-                  status.stagesStale
-                      ? l.unknown
-                      : switch (provider.state) {
-                          LocalStageState.ready =>
-                            provider.name == null ? l.modelReady : l.modelReadyWithName(provider.name!),
-                          LocalStageState.unavailable => pairedSettingsLabel(context, 'providerUnavailable'),
-                          LocalStageState.misconfigured => pairedSettingsLabel(context, 'providerMisconfigured'),
-                          LocalStageState.disabled => l.off,
-                          LocalStageState.unknown => l.unknown,
-                        },
-                  key: ValueKey('next-server-stage-$stage'),
-                ),
-              ),
-        ],
       ],
     );
   }

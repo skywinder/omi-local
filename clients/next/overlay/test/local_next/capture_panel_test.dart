@@ -1088,6 +1088,14 @@ void main() {
       await tester.tap(find.byTooltip('Unmute'));
       await tester.pumpAndSettle();
       expect(inputs.cv1.intent, Cv1CaptureIntent.recording);
+      inputs.cv1.hardwareMuteConfirmed = false;
+      inputs.cv1.toggleMute();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('next-mute-unconfirmed')), findsOneWidget);
+      expect(find.byIcon(Icons.mic_off), findsOneWidget);
+      expect(find.text('Pendant mute has not been confirmed.'), findsNothing);
+      inputs.cv1.toggleMute();
+      await tester.pump();
       for (final counter in [0, 1]) {
         inputs.cv1.handle(Cv1Audio(wire.generation, Uint8List.fromList([counter, 0, 0, 0xf8, 0xff, 0xfe])));
       }

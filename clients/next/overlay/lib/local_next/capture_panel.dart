@@ -701,9 +701,28 @@ class LocalNextCaptureControls extends StatelessWidget {
   Widget _mute(BuildContext context) {
     final muted = inputs.cv1.intent == Cv1CaptureIntent.muted;
     final l = context.l10n;
+    final unconfirmed = muted && inputs.cv1.hardwareMuteConfirmed == false;
     return IconButton(
-      tooltip: muted ? l.unmute : l.mute,
-      icon: Icon(muted ? Icons.mic_off : Icons.mic),
+      tooltip: unconfirmed
+          ? '${l.unmute} · ${pairedSettingsLabel(context, 'nextHardwareMuteUnknown')}'
+          : (muted ? l.unmute : l.mute),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(muted ? Icons.mic_off : Icons.mic),
+          if (unconfirmed)
+            Positioned(
+              right: -4,
+              bottom: -3,
+              child: Icon(
+                Icons.error,
+                key: const ValueKey('next-mute-unconfirmed'),
+                size: 13,
+                color: NextAccent.amber.of(context),
+              ),
+            ),
+        ],
+      ),
       onPressed: inputs.switching ? null : inputs.cv1.toggleMute,
     );
   }
@@ -1159,10 +1178,6 @@ class LocalNextCaptureControls extends StatelessWidget {
             })
           else if (link.audioFailed)
             Text(l.captureRecordingError(l.bluetooth)),
-          if (cv1.hardwareMuteConfirmed == false && !cv1.wantsAudio)
-            Text(pairedSettingsLabel(context, 'nextHardwareMuteUnknown')),
-          if (cv1.hardwareMuteConfirmed == true && !cv1.wantsAudio)
-            Text(pairedSettingsLabel(context, 'nextHardwareMuteConfirmed')),
           if (capture.problem != null)
             Text(switch (capture.problem!) {
               CaptureProblem.permission => l.onboardingMicrophoneRequired,

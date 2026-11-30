@@ -204,7 +204,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                 child: Row(
                   spacing: 8,
                   children: [
-                    Icon(icon, color: accent.of(context), size: 20),
+                    if (!muted) Icon(icon, color: accent.of(context), size: 20),
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,

@@ -13,6 +13,31 @@ class _StatusPair extends PairedLibrary {
   final pending = <Completer<LocalRuntimeStatus?>>[];
 
   @override
+  Future<Map<String, dynamic>> readProcessing() async => {
+    'revision': 1,
+    'profiles': [
+      {'id': 'stt', 'stage': 'stt', 'name': 'Profile', 'kind': 'openai-compatible'},
+      {'id': 'summary', 'stage': 'summary', 'name': 'Summary', 'kind': 'openai-compatible'},
+    ],
+    'effective': {
+      'stt': {
+        'id': 'stt',
+        'stage': 'stt',
+        'name': 'Profile',
+        'kind': 'openai-compatible',
+        'settings': {'model': 'speech-model'},
+      },
+      'summary': {
+        'id': 'summary',
+        'stage': 'summary',
+        'name': 'Summary',
+        'kind': 'openai-compatible',
+        'settings': {'model': 'text-model'},
+      },
+    },
+  };
+
+  @override
   Future<LocalRuntimeStatus?> readRuntimeStatus() {
     final response = Completer<LocalRuntimeStatus?>();
     pending.add(response);
@@ -36,6 +61,7 @@ const _idle = LocalRuntimeStatus(
   framesReceived: 0,
   liveTranscriptState: LocalLiveTranscriptState.disabled,
   transcriptUpdates: 0,
+  stages: {'summary': LocalStageStatus(state: LocalStageState.unavailable)},
 );
 
 void main() {
@@ -57,8 +83,12 @@ void main() {
     library.pending.single.complete(_active);
     await tester.pumpAndSettle();
     expect(find.text('Test server'), findsOneWidget);
-    expect(find.text('12 seconds'), findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(const ValueKey('next-server-stage-stt'))).data, 'Unknown');
+    expect(find.text('12 seconds'), findsNothing);
+    expect(find.byTooltip('12 seconds'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('next-server-stage-stt'))).data, 'speech-model');
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, Icons.help_outline);
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-live'))).icon, Icons.check_circle);
+    expect(find.text('Model Ready'), findsNothing);
 
     await tester.pump(const Duration(seconds: 5));
     expect(library.pending, hasLength(2));
@@ -72,7 +102,9 @@ void main() {
     expect(library.pending, hasLength(3));
     library.pending[2].complete(_idle);
     await tester.pumpAndSettle();
-    expect(find.text('No active audio stream'), findsOneWidget);
+    expect(find.byTooltip('No active audio stream'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-summary'))).icon, Icons.error);
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-translation'))).icon, Icons.help_outline);
     expect(find.text('12 seconds'), findsNothing);
 
     unawaited(navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
@@ -105,6 +137,23 @@ void main() {
     expect(library.pending, hasLength(2));
     library.pending.last.complete(_idle);
     await tester.pumpAndSettle();
-    expect(find.text('No active audio stream'), findsOneWidget);
+    expect(find.byTooltip('No active audio stream'), findsOneWidget);
+  });
+  testWidgets('tapping a service opens its own processing settings', (tester) async {
+    final library = _StatusPair();
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    library.pending.single.complete(_active);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('next-server-service-stt')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('next-stt-active')), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-summary-active')), findsNothing);
   });
 }

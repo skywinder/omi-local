@@ -139,8 +139,8 @@ remaining after the first saved batch. The recording dates cover audio received
 so far. See [CV1 archive recovery](../../docs/WEARABLE_RECOVERY.md).
 
 Tap the connected server name above the archive to see service health in the
-server list. The Summary row shows the model name when the server reports it as
-ready.
+server list. Each service row opens its processing settings and shows its model
+when known. The status icon reflects server checks; unknown or stale checks are neutral.
 
 In **Conversations → More options → About Omi Next**, check the installed app
 version, build number and Local Git commit. Version and build number come from
@@ -583,7 +583,8 @@ and imports the initial unread archive before subscribing to live audio when the
 firmware supports receiver acknowledgements. Legacy archive import remains manual. A compatible
 pendant confirms a persistent mute by readback. With older firmware, the phone stops
 receiving audio and shows hardware mute as unconfirmed. A powered-off or unreachable
-pendant can acknowledge a new hardware mute only after it reconnects.
+pendant can acknowledge a new hardware mute only after it reconnects. An unconfirmed
+mute appears as a small warning on the mute control.
 
 ## Live transcript
 
