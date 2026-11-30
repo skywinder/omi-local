@@ -47,7 +47,11 @@ class PairedArchiveProvider extends ChangeNotifier {
   Future<void> changeVisibility(BuildContext context) async {
     final choice = await showDialog<ArchiveVisibility>(
       context: context,
-      builder: (_) => ArchiveVisibilityDialog(visibility),
+      builder: (_) => ArchiveVisibilityDialog(
+        visibility,
+        devices: ({..._rows.values.map(recordingPhone), if (visibility.device case final device?) device}.toList()
+          ..sort()),
+      ),
     );
     if (choice == null || _disposed || !context.mounted) return;
     try {
@@ -192,6 +196,7 @@ class PairedArchiveProvider extends ChangeNotifier {
     showingCached = false;
     _rows.clear();
     entries = const [];
+    _offset = 0;
     more = false;
     await refresh();
   }
@@ -270,33 +275,46 @@ class PairedArchiveProvider extends ChangeNotifier {
       if (!_library.verified) await _library.verify();
       if (_disposed) return;
       if (!_library.recordingArchive) _archivedOnly = false;
-      final result = await _library.list(
-        append ? _offset : 0,
-        starredOnly: _starredOnly,
-        archivedOnly: _archivedOnly,
-        folderId: folder?.id,
-      );
-      if (_disposed) return;
+      final refreshDepth = append || automatic ? 0 : _offset;
+      var offset = append ? _offset : 0;
+      var hasMore = false, pagePartial = false;
+      var pages = 0;
+      final rows = <ServerConversation>[];
+      do {
+        final page = await _library.list(
+          offset,
+          starredOnly: _starredOnly,
+          archivedOnly: _archivedOnly,
+          folderId: folder?.id,
+        );
+        if (_disposed) return;
+        pages++;
+        rows.addAll(page.rows);
+        offset += page.consumed;
+        hasMore = page.more && page.consumed > 0;
+        pagePartial |= page.partial;
+      } while (hasMore && offset < refreshDepth);
+
+      // Keep the visible archive if a later page of the refresh fails.
       if (!append) {
         _rows.clear();
-        if (!result.partial) _refreshedDelivery = deliveryAtRead;
+        if (!pagePartial) _refreshedDelivery = deliveryAtRead;
         partial = false;
-        _offset = 0;
       }
-      _paged = append;
+      _paged = append || pages > 1;
       failure = null;
-      for (final row in result.rows) {
+      for (final row in rows) {
         for (final published in _publicationsDuringRead[row.id] ?? [row]) {
           final fresh = _editsDuringRead[published.id] ?? published;
           if (_matches(fresh)) _rows[fresh.id] = fresh;
         }
       }
-      _offset += result.consumed;
-      more = result.more && result.consumed > 0;
-      partial |= result.partial;
+      _offset = offset;
+      more = hasMore;
+      partial |= pagePartial;
       showingCached = false;
       _groupEntries();
-      if (!append && !result.partial && !_archivedOnly && !_starredOnly && folder == null && category == null) {
+      if (!append && !pagePartial && !_archivedOnly && !_starredOnly && folder == null && category == null) {
         unawaited(_cache.write(_rows.values.toList()));
       }
     } catch (error) {
@@ -452,7 +470,17 @@ class PairedArchiveFeed extends StatelessWidget {
               itemCount: entries.length + (archive.more ? 1 : 0),
               itemBuilder: (context, index) {
                 if (index == entries.length) {
-                  return TextButton(onPressed: archive.busy ? null : archive.loadMore, child: Text(l.showMore));
+                  if (error != null) return const SizedBox.shrink();
+                  // A short filtered page reaches this footer without a scroll.
+                  if (!archive.busy) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (context.mounted && archive.failure == null) unawaited(archive.loadMore());
+                    });
+                  }
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
                 }
                 final entry = entries[index], row = entry.row;
                 if (row == null) {

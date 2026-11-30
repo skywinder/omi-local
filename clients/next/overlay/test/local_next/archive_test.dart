@@ -167,6 +167,7 @@ ServerConversation _row(
   DateTime? created,
   String category = 'other',
   String emoji = '📌',
+  String source = 'phone',
   Map<String, dynamic> transcript = const {},
 }) => ServerConversation.fromJson({
   'id': id,
@@ -174,7 +175,7 @@ ServerConversation _row(
   'started_at': start.toUtc().toIso8601String(),
   'finished_at': start.add(const Duration(minutes: 8)).toUtc().toIso8601String(),
   'structured': {'title': title, 'overview': 'Local archive detail', 'emoji': emoji, 'category': category},
-  'source': 'phone',
+  'source': source,
   'status': localState == null ? 'completed' : 'processing',
   'external_data': localState == null
       ? {'local_transcript': transcript}
@@ -529,7 +530,10 @@ void main() {
     online = false;
     await archive.loadMore();
     online = true;
-    await Future.wait([archive.refreshAfterServerCheck(periodic: true), archive.refreshAfterServerCheck(periodic: true)]);
+    await Future.wait([
+      archive.refreshAfterServerCheck(periodic: true),
+      archive.refreshAfterServerCheck(periodic: true),
+    ]);
     await archive.refreshAfterServerCheck(periodic: true);
     expect(library.offsets, [0, 1, 1]);
     expect(archive.rowById(_firstId), row);
@@ -559,6 +563,70 @@ void main() {
     library.close();
   });
 
+  testWidgets('CV1 cards show their receiving phones and filter by device across pages', (tester) async {
+    final start = DateTime.utc(2026, 1, 2);
+    final iphone = _row(
+      _firstId,
+      'iPhone CV1 recording',
+      start,
+      source: 'omi',
+      transcript: {
+        'origin': {'phone_platform': 'ios', 'phone_model': 'iPhone Air'},
+      },
+    );
+    final pixel = _row(
+      _secondId,
+      'Pixel CV1 recording',
+      start,
+      source: 'omi',
+      transcript: {
+        'origin': {'phone_platform': 'android', 'phone_model': 'Pixel 5a'},
+      },
+    );
+    final unknown = _row(_thirdId, 'Older CV1 recording', start, source: 'omi');
+    final library = _ArchiveLibrary(
+      (offset) async => offset == 0
+          ? (rows: [iphone, pixel], consumed: 2, partial: false, more: true)
+          : (rows: [unknown], consumed: 1, partial: false, more: false),
+      iphone,
+    );
+    addTearDown(library.close);
+    await _show(tester, library);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('iPhone Air · CV1'), findsOneWidget);
+    expect(find.textContaining('Pixel 5a · CV1'), findsOneWidget);
+
+    Future<void> filter(String option) async {
+      await tester.tap(find.byKey(const ValueKey('archive-visibility')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('archive-device-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await filter('Pixel 5a');
+    expect(find.text('iPhone CV1 recording'), findsNothing);
+    expect(find.text('Pixel CV1 recording'), findsOneWidget);
+    expect(library.offsets, [0, 2]);
+    expect(find.text('Older CV1 recording'), findsNothing);
+
+    final restored = PairedArchiveProvider(library);
+    addTearDown(restored.dispose);
+    await restored.refresh();
+    expect(restored.entries.map((entry) => entry.row?.id).whereType<String>(), [_secondId]);
+
+    await filter('Unknown device');
+    expect(find.text('Older CV1 recording'), findsOneWidget);
+    expect(find.text('Pixel CV1 recording'), findsNothing);
+    await filter('All devices');
+    expect(find.text('iPhone CV1 recording'), findsOneWidget);
+    expect(find.text('Pixel CV1 recording'), findsOneWidget);
+    expect(find.text('Older CV1 recording'), findsOneWidget);
+  });
+
   testWidgets('category labels retain the subject emoji and filtering can reach older matching recordings', (
     tester,
   ) async {
@@ -580,11 +648,75 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('conversation-category-personal')));
     await tester.pumpAndSettle();
     expect(find.text('Work recording'), findsNothing);
-    await tester.tap(find.text('show more ↓'));
-    await tester.pumpAndSettle();
-    expect(library.offsets, [0, 0, 1]);
+    expect(library.offsets, [0, 1, 0, 1]);
     expect(find.text('Older personal recording'), findsOneWidget);
     expect(find.text('👤'), findsOneWidget);
+  });
+
+  testWidgets('scrolling near the end automatically loads the next archive page once', (tester) async {
+    final start = DateTime.utc(2026, 11, 30, 19, 20);
+    final first = [
+      for (var i = 0; i < 30; i++)
+        _row('00000000-0000-4000-8000-${(i + 10).toString().padLeft(12, '0')}', 'Recording $i', start),
+    ];
+    final older = _row(_secondId, 'Older recording', start.subtract(const Duration(days: 1)));
+    final library = _ArchiveLibrary(
+      (offset) async => offset == 0
+          ? (rows: first, consumed: first.length, partial: false, more: true)
+          : (rows: [older], consumed: 1, partial: false, more: false),
+      older,
+    );
+    addTearDown(library.close);
+    await _show(tester, library);
+    await tester.pumpAndSettle();
+    expect(library.offsets, [0]);
+    await tester.scrollUntilVisible(
+      find.text('Older recording'),
+      450,
+      scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)),
+    );
+    await tester.pumpAndSettle();
+    expect(library.offsets, [0, 30]);
+    expect(find.text('Older recording'), findsOneWidget);
+  });
+
+  testWidgets('duration filtering loads older audio and pull to refresh keeps the processing card', (tester) async {
+    final start = DateTime.utc(2026, 11, 30, 19, 20);
+    final small = _row(
+      _firstId,
+      'Short recording',
+      start.add(const Duration(hours: 2)),
+      localState: 'saved',
+      recording: {'duration_seconds': 30},
+    );
+    final long = _row(
+      _secondId,
+      'Long recording',
+      start,
+      localState: 'processing',
+      recording: {'duration_seconds': 5309.52},
+    );
+    final library = _ArchiveLibrary(
+      (offset) async => (rows: [offset == 0 ? small : long], consumed: 1, partial: false, more: offset == 0),
+      long,
+    );
+    addTearDown(library.close);
+    SharedPreferences.setMockInitialValues({
+      'next.archive.visibility.${library.audioOwnerId}': ['200', '0', '0'],
+    });
+    await _show(tester, library);
+    await tester.pumpAndSettle();
+    expect(library.offsets, [0, 1]);
+    expect(find.byKey(const ValueKey(_firstId)), findsNothing);
+    expect(find.byKey(const ValueKey(_secondId)), findsOneWidget);
+    expect(find.textContaining('1h 28m'), findsOneWidget);
+    expect(find.text('Processing'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 350));
+    await tester.pumpAndSettle();
+    expect(library.offsets, [0, 1, 0, 1]);
+    expect(find.byKey(const ValueKey(_secondId)), findsOneWidget);
+    expect(find.text('Processing'), findsOneWidget);
   });
 
   testWidgets('About shows the packaged release and source revision without a connected CV1', (tester) async {
@@ -887,8 +1019,6 @@ void main() {
     expect(find.text('Pending'), findsOneWidget);
     expect(find.text('Wire placeholder'), findsNothing);
     expect(find.byType(OmiPartialNotice), findsOneWidget);
-    await tester.tap(find.text('show more ↓'));
-    await tester.pumpAndSettle();
     expect(library.offsets, [0, 3]);
     expect(find.text('Earlier today'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('search_partial_retry')));
