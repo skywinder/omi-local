@@ -599,7 +599,8 @@ Tap the card to open Live. The last session remains accessible after recording s
 
 Open Live while recording with the phone or CV1. The screen uses the original
 Omi transcript list and shows where live processing runs. Translation can use
-one target or two languages selected for the paired server. The Live screen
+one target or two languages selected for the paired server. The Live Translation
+settings keep the chosen languages when either switch is turned off. The Live screen
 shows the current input and elapsed time. The lower corner has a stop icon for either input and a mute icon for CV1 when applicable. The speaker limit reflects the current stream
 once confirmed, and shows the saved configuration while confirmation is pending.
 

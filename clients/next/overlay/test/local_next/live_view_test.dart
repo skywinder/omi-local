@@ -597,15 +597,55 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
+    final enabled = find.byKey(const ValueKey('next-live-translation-enabled'));
+    final twoWay = find.byKey(const ValueKey('next-live-translation-two-way'));
+    Future<void> flip(Finder toggle) async {
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+    }
+
+    expect(preview.otherLanguage, isEmpty);
+    await flip(twoWay);
     expect(preview.otherLanguage, 'en');
-    await tester.tap(find.byKey(const ValueKey('next-live-target')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Off'));
-    await tester.pumpAndSettle();
+    await flip(twoWay);
+    expect(preview.otherLanguage, isEmpty);
+    await flip(twoWay);
+    expect(preview.otherLanguage, 'en');
+    await flip(enabled);
     expect(preview.targetLanguage, isEmpty);
+    expect(preview.otherLanguage, isEmpty);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('next-live-target')), matching: find.text('Français (French)')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('next-live-other')), matching: find.text('English')),
+      findsOneWidget,
+    );
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Translation off'), findsOneWidget);
-    expect((await SharedPreferences.getInstance()).getStringList('next.live.translation.fixture-owner'), ['', '']);
+    expect((await SharedPreferences.getInstance()).getStringList('next.live.translation.fixture-owner'), [
+      'fr',
+      'en',
+      '0',
+      '1',
+    ]);
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Live Transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('next-live-translation-control')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(enabled).value, isFalse);
+    expect(tester.widget<SwitchListTile>(twoWay).value, isTrue);
+    await flip(enabled);
+    expect(preview.targetLanguage, 'fr');
+    expect(preview.otherLanguage, 'en');
   });
 }
