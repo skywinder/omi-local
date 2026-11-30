@@ -11,6 +11,7 @@ import 'package:omi/local_next/live_view.dart';
 import 'package:omi/local_next/paired_library.dart';
 import 'package:omi/local_next/processing.dart';
 import 'package:omi/widgets/transcript.dart';
+import 'package:omi/ui/omi_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Socket extends Fake implements WebSocket {
@@ -268,6 +269,72 @@ void main() {
     expect(find.widgetWithText(TextButton, 'Stop Recording'), findsOneWidget);
   });
 
+  testWidgets('live speaker colors remain distinct and stable across revisions', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final socket = _Socket();
+    final preview = NextLivePreview('colors', (owner, source, codec, {silence}) async => socket);
+    final recording = ValueNotifier(true);
+    addTearDown(preview.dispose);
+    addTearDown(recording.dispose);
+    addTearDown(() => OmiColors.active = OmiPalette.light);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: LocalNextLiveButton(
+            preview: preview,
+            capture: recording,
+            isRecording: () => recording.value,
+            serverLabel: 'fixture',
+            onStop: () async {},
+          ),
+        ),
+      ),
+    );
+    preview.begin('recording', 'phone', 'pcm16');
+    await tester.tap(find.byKey(const ValueKey('next-live-strip')));
+    await tester.pumpAndSettle();
+    void snapshot(int revision, List<Map<String, Object>> segments) => socket.send({
+      'type': 'local_transcript_snapshot',
+      'preview_id': 'preview-fixture',
+      'revision': revision,
+      'segments': segments,
+    });
+    Map<String, Object> segment(String id, String? speaker, int start) => {
+      'id': id,
+      'text': id,
+      'start': start,
+      'end': start + 1,
+      if (speaker != null) 'speaker': speaker,
+    };
+    Color bubble(String text) {
+      final containers = tester.widgetList<Container>(
+        find.ancestor(of: find.text(text, findRichText: true), matching: find.byType(Container)),
+      );
+      return containers
+          .map((container) => container.decoration)
+          .whereType<BoxDecoration>()
+          .firstWhere((decoration) => decoration.borderRadius != null)
+          .color!;
+    }
+
+    snapshot(1, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    final first = bubble('first');
+    final second = bubble('second');
+    expect(first, isNot(second));
+    expect(bubble('unknown'), OmiColors.surface2);
+    snapshot(2, [segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    expect(bubble('second'), second);
+    OmiColors.active = OmiPalette.dark;
+    snapshot(3, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    expect(bubble('first'), isNot(bubble('second')));
+    expect(bubble('unknown'), OmiColors.surface3);
+  });
+
   testWidgets('saving a speaker limit requires confirmation and leaves the current stream status intact', (
     tester,
   ) async {
@@ -326,9 +393,7 @@ void main() {
     final cutoff = find.text('Silence cutoff: 120 s');
     expect(tester.getTopLeft(speaker).dy, tester.getTopLeft(cutoff).dy);
     expect(tester.getBottomLeft(cutoff).dy, lessThan(tester.getTopLeft(find.textContaining('fixture.local')).dy));
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Live speaker limit'));
+    await tester.tap(find.byKey(const ValueKey('next-live-speaker-control')));
     await tester.pumpAndSettle();
 
     Future<void> select(String value) async {
@@ -352,8 +417,6 @@ void main() {
     expect(library.writes, [(4, 3), (5, 4)]);
     expect(find.text('Saved for the next recognition stream.'), findsOneWidget);
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Speaker limit: 2'), findsOneWidget);
     preview.end('fixture');
@@ -408,11 +471,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('fixture.local'), findsOneWidget);
     expect(find.text('Stop Recording'), findsOneWidget);
+    expect(find.byTooltip('Translation enabled, waiting'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('next-live-translation-control')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('next-live-target')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     muted.value = true;
     await tester.pump();
     expect(find.text('Muted'), findsOneWidget);
     expect(find.text('Stop Recording'), findsOneWidget);
     muted.value = false;
+    socket.send({'type': 'service_status', 'provider': 'local_live_translation', 'status': 'ready'});
+    await tester.pump();
+    expect(find.byTooltip('Translation ready'), findsOneWidget);
     socket.snapshot(1, 'Old sentence', translation: 'Первый перевод', draft: true);
     await tester.pumpAndSettle();
     expect(tester.widget<TranscriptWidget>(find.byType(TranscriptWidget)).followLatest, isTrue);
@@ -431,6 +503,7 @@ void main() {
     expect(find.text('Исправленный перевод', findRichText: true), findsOneWidget);
     expect(find.text('Первый перевод', findRichText: true), findsNothing);
     expect(find.textContaining('No translation model is configured'), findsOneWidget);
+    expect(find.byTooltip('Translation unavailable'), findsOneWidget);
 
     void longSnapshot(int revision, int count, {String? tail}) => socket.send({
       'type': 'local_transcript_snapshot',
@@ -522,6 +595,9 @@ void main() {
     await tester.tap(find.text('Off'));
     await tester.pumpAndSettle();
     expect(preview.targetLanguage, isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Translation off'), findsOneWidget);
     expect((await SharedPreferences.getInstance()).getStringList('next.live.translation.fixture-owner'), ['', '']);
   });
 }

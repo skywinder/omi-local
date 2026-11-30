@@ -318,6 +318,17 @@ class _LivePageState extends State<_LivePage> {
     ),
   );
 
+  Future<void> _openTranslation(BuildContext context) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _TranslationSettings(preview: widget.view.preview, change: widget.change),
+  );
+
+  Future<void> _openSilence(BuildContext context, WidgetBuilder settings) => showModalBottomSheet<void>(
+    context: context,
+    builder: (context) => SafeArea(child: settings(context)),
+  );
+
   Widget _limits(BuildContext context, LocalNextLiveButton view, {required bool recording}) {
     final seconds = view.silenceThreshold?.call();
     return Padding(
@@ -346,7 +357,7 @@ class _LivePageState extends State<_LivePage> {
                   pairedSettingsLabel(context, label).replaceFirst('{count}', speakers?.toString() ?? ''),
                   style: Theme.of(context).textTheme.bodySmall,
                 );
-                return switch (status?.state) {
+                final described = switch (status?.state) {
                   'failed' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerApplyFailed'), child: text),
                   'unsupported' => Tooltip(
                     message: pairedSettingsLabel(context, 'liveSpeakerUnsupported'),
@@ -354,22 +365,62 @@ class _LivePageState extends State<_LivePage> {
                   ),
                   _ => text,
                 };
+                return InkWell(
+                  key: const ValueKey('next-live-speaker-control'),
+                  onTap: view.library == null ? null : () => _openSpeakerSettings(context, view.library!),
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: described),
+                );
               },
             ),
           ),
           if (view.silenceThreshold != null)
             Expanded(
               flex: 2,
-              child: Text(
-                seconds != null && seconds > 0
-                    ? pairedSettingsLabel(
-                        context,
-                        'nextSplitAfterSilence',
-                      ).replaceFirst('{seconds}', seconds.toString())
-                    : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
-                style: Theme.of(context).textTheme.bodySmall,
+              child: InkWell(
+                key: const ValueKey('next-live-silence-control'),
+                onTap: view.captureSettings == null ? null : () => _openSilence(context, view.captureSettings!),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    seconds != null && seconds > 0
+                        ? pairedSettingsLabel(
+                            context,
+                            'nextSplitAfterSilence',
+                          ).replaceFirst('{seconds}', seconds.toString())
+                        : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               ),
             ),
+          Builder(
+            builder: (context) {
+              final enabled = view.preview.targetLanguage.isNotEmpty;
+              final status = view.preview.translationStatus;
+              final label = !enabled
+                  ? 'nextTranslationOff'
+                  : status == 'failed' || status == 'unconfigured'
+                  ? 'nextTranslationUnavailable'
+                  : status == 'ready'
+                  ? 'nextTranslationReady'
+                  : 'nextTranslationWaiting';
+              return IconButton(
+                key: const ValueKey('next-live-translation-control'),
+                tooltip: pairedSettingsLabel(context, label),
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.translate),
+                    if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 14)),
+                    if (enabled && (status == 'failed' || status == 'unconfigured'))
+                      const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 14)),
+                  ],
+                ),
+                color: enabled && status == 'ready' ? OmiColors.success : OmiColors.textTertiary,
+                onPressed: () => _openTranslation(context),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -499,16 +550,24 @@ class _LivePageState extends State<_LivePage> {
   }
 }
 
-class _Transcript extends StatelessWidget {
+class _Transcript extends StatefulWidget {
   const _Transcript({required this.lines, required this.contentVersion, this.withdrawn});
   final int contentVersion;
   final String? withdrawn;
   final List<NextPreviewLine> lines;
 
   @override
+  State<_Transcript> createState() => _TranscriptState();
+}
+
+class _TranscriptState extends State<_Transcript> {
+  final ordinals = <String, int>{};
+
+  @override
   Widget build(BuildContext context) {
+    final lines = widget.lines;
+    final withdrawn = widget.withdrawn;
     if (lines.isEmpty && withdrawn == null) return const SizedBox.shrink();
-    final ordinals = <String, int>{};
     final committed = <TranscriptSegment>[];
     final drafts = <NextPreviewLine>[];
     var unknownSpeaker = false;
@@ -524,7 +583,7 @@ class _Transcript extends StatelessWidget {
           id: line.id,
           text: line.text,
           speaker: speaker,
-          speakerId: ordinals.putIfAbsent(speaker, () => ordinals.length),
+          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
           isUser: false,
           personId: null,
           start: line.start,
@@ -564,7 +623,7 @@ class _Transcript extends StatelessWidget {
                       withdrawn == null ? context.l10n.preview : pairedSettingsLabel(context, 'nextLiveWithdrawn'),
                       style: OmiType.subhead.copyWith(color: accent.of(context)),
                     ),
-                    if (withdrawn != null) Text(withdrawn!, style: OmiType.body),
+                    if (withdrawn != null) Text(withdrawn, style: OmiType.body),
                     for (final line in drafts) ...[
                       Text(line.text, style: OmiType.body),
                       for (final translation in line.translations.values)
@@ -577,7 +636,8 @@ class _Transcript extends StatelessWidget {
           );
     return TranscriptWidget(
       segments: committed,
-      contentVersion: contentVersion,
+      contentVersion: widget.contentVersion,
+      liveSpeakerColors: true,
       unresolvedSpeakers: unknownSpeaker,
       followLatest: true,
       topMargin: false,

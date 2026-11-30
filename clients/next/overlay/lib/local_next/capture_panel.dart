@@ -698,14 +698,6 @@ class LocalNextCaptureControls extends StatelessWidget {
     );
   }
 
-  Widget _finish(BuildContext context) => TextButton.icon(
-    key: const ValueKey('next-cv1-finish'),
-    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-    icon: const Icon(Icons.skip_next),
-    label: Text(pairedSettingsLabel(context, 'nextFinishShort')),
-    onPressed: inputs.switching || !inputs.cv1.canFinish ? null : inputs.cv1.finishConversation,
-  );
-
   Widget _mute(BuildContext context) {
     final muted = inputs.cv1.intent == Cv1CaptureIntent.muted;
     final l = context.l10n;
@@ -732,12 +724,7 @@ class LocalNextCaptureControls extends StatelessWidget {
     return null;
   }
 
-  List<Widget> _liveControls(BuildContext context) => [
-    if (inputs.cv1.active) ...[
-      Tooltip(message: pairedSettingsLabel(context, 'nextFinishContinue'), child: _finish(context)),
-      _mute(context),
-    ],
-  ];
+  List<Widget> _liveControls(BuildContext context) => [if (inputs.cv1.active) _mute(context)];
 
   Future<void> _importPendant(BuildContext context, Cv1Connection link) async {
     final target = link.importTarget;

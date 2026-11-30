@@ -1019,9 +1019,7 @@ void main() {
     }
   });
 
-  testWidgets('CV1 Live groups Finish, Stop and mute, and uses the cutoff for the current conversation', (
-    tester,
-  ) async {
+  testWidgets('CV1 Live shows Stop and mute, and uses the cutoff for the current conversation', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1064,12 +1062,13 @@ void main() {
       final strip = find.byKey(const ValueKey('next-live-strip'));
       final cv1Stop = find.byKey(const ValueKey('next-cv1-capture'));
       final phoneMic = find.byKey(const ValueKey('next-phone-capture'));
-      final finishControl = find.byTooltip('Finish this conversation and keep recording');
+      final muteControl = find.byTooltip('Mute');
+      expect(find.byKey(const ValueKey('next-cv1-finish')), findsNothing);
       expect(find.descendant(of: cv1Stop, matching: find.text('Stop · CV1 · 00:00')), findsOneWidget);
       expect(find.descendant(of: strip, matching: find.byKey(const ValueKey('next-recording-time'))), findsNothing);
       expect(tester.getRect(phoneMic).center.dy, tester.getRect(cv1Stop).center.dy);
-      expect(tester.getBottomLeft(cv1Stop).dy, lessThanOrEqualTo(tester.getTopLeft(finishControl).dy));
-      expect(tester.getBottomLeft(finishControl).dy, lessThanOrEqualTo(tester.getTopLeft(strip).dy));
+      expect(tester.getBottomLeft(cv1Stop).dy, lessThanOrEqualTo(tester.getTopLeft(muteControl).dy));
+      expect(tester.getBottomLeft(muteControl).dy, lessThanOrEqualTo(tester.getTopLeft(strip).dy));
       expect(find.descendant(of: strip, matching: find.text('Waiting for CV1 audio')), findsOneWidget);
       await tester.tap(strip);
       await tester.pumpAndSettle();
@@ -1088,7 +1087,7 @@ void main() {
       }
       await tester.pump();
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(find.byKey(const ValueKey('next-live-silence-control')));
       await tester.pumpAndSettle();
       expect(find.text('Split conversations after silence'), findsOneWidget);
       expect(find.textContaining('Applies to the next recording.'), findsOneWidget);
@@ -1099,7 +1098,7 @@ void main() {
       expect(changes, [30]);
       expect(find.textContaining('30s'), findsOneWidget);
       expect(inputs.cv1.intent, Cv1CaptureIntent.recording);
-      await tester.pageBack();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
       final actions = find.byKey(const ValueKey('next-live-actions'));
@@ -1107,7 +1106,8 @@ void main() {
       final stop = find.descendant(of: actions, matching: find.text('Stop Recording'));
       expect(find.descendant(of: actions, matching: find.byTooltip('Mute')), findsOneWidget);
       final subscriptions = List<bool>.of(wire.subscriptions);
-      await tester.tap(finish);
+      expect(finish, findsNothing);
+      unawaited(inputs.cv1.finishConversation());
       await tester.pumpAndSettle();
       expect(inputs.cv1.sealing, isTrue);
       expect(inputs.cv1.intent, Cv1CaptureIntent.recording);
