@@ -1142,7 +1142,7 @@ class LocalNextCaptureControls extends StatelessWidget {
       builder: (context, _) => Column(
         children: [
           _recordingActions(context),
-          if (cv1.active)
+          if (cv1.active && inputs.preview == null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
               child: Align(

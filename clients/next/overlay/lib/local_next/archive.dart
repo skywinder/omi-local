@@ -500,8 +500,6 @@ class _ArchiveRow extends StatelessWidget {
     final failed = local?['status'] == 'failed' || (local == null && row.status == ConversationStatus.failed);
     final category = conversationCategoryKey(row.structured.category);
     final showCategory = local == null && row.status == ConversationStatus.completed;
-    final useCategoryEmoji =
-        showCategory && category != 'other' && const {'', '🧠', '💬', '🎙️'}.contains(row.structured.emoji.trim());
     final status = local == null ? row.status.name : local['status'];
     final (stageAccent, stageIcon) = switch (status) {
       'failed' => (NextAccent.red, Icons.error_outline),
@@ -511,12 +509,12 @@ class _ArchiveRow extends StatelessWidget {
       'no_speech' => (NextAccent.slate, Icons.mic_off_outlined),
       _ => (NextAccent.slate, Icons.inventory_2_outlined),
     };
+    final source = recordingInput(context, row);
     final meta = [
-      OmiDateFormat.of(context).time(started),
-      if (recordingInput(context, row).isNotEmpty) recordingInput(context, row),
       if (duration > 0) OmiDuration.compact(duration, context.l10n),
-      if (showCategory) conversationCategoryName(context, category),
+      if (source.isNotEmpty) source,
     ].join(' · ');
+    final dates = OmiDateFormat.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Material(
@@ -534,25 +532,71 @@ class _ArchiveRow extends StatelessWidget {
                   // The stock failure glyph announces "summary failed". Local
                   // processing can fail earlier; its exact label is in the subtitle.
                   excluding: local != null || (failed && tile == null),
-                  child: ConversationStateTile(
-                    conversation: row,
-                    state: failed ? ConversationTileState.failed : tile,
-                    emojiOverride: useCategoryEmoji ? conversationCategories[category]!.emoji : null,
-                  ),
+                  child: ConversationStateTile(conversation: row, state: failed ? ConversationTileState.failed : tile),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        recordingTitle(context, row),
-                        style: Theme.of(context).textTheme.titleMedium,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              recordingTitle(context, row),
+                              style: Theme.of(context).textTheme.titleMedium,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 110),
+                            child: Column(
+                              key: const ValueKey('archive-row-date'),
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  dates.date(started),
+                                  textAlign: TextAlign.end,
+                                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                                ),
+                                Text(
+                                  dates.time(started),
+                                  textAlign: TextAlign.end,
+                                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 3),
-                      Text(meta, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              meta,
+                              key: const ValueKey('archive-row-duration'),
+                              style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                            ),
+                          ),
+                          if (showCategory)
+                            Tooltip(
+                              message: conversationCategoryName(context, category),
+                              child: Semantics(
+                                label: conversationCategoryName(context, category),
+                                child: ExcludeSemantics(
+                                  child: Text(
+                                    conversationCategories[category]!.emoji,
+                                    key: const ValueKey('archive-row-category'),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                       if (local != null || row.status != ConversationStatus.completed)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),

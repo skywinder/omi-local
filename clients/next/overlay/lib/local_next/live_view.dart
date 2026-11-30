@@ -222,6 +222,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                         ],
                       ),
                     ),
+                    if (recording) ...?widget.captureControls?.call(context),
                     const Icon(Icons.chevron_right, size: 18),
                   ],
                 ),

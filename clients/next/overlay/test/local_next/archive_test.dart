@@ -529,7 +529,10 @@ void main() {
     online = false;
     await archive.loadMore();
     online = true;
-    await Future.wait([archive.refreshAfterServerCheck(periodic: true), archive.refreshAfterServerCheck(periodic: true)]);
+    await Future.wait([
+      archive.refreshAfterServerCheck(periodic: true),
+      archive.refreshAfterServerCheck(periodic: true),
+    ]);
     await archive.refreshAfterServerCheck(periodic: true);
     expect(library.offsets, [0, 1, 1]);
     expect(archive.rowById(_firstId), row);
@@ -562,6 +565,10 @@ void main() {
   testWidgets('category labels retain the subject emoji and filtering can reach older matching recordings', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final time = DateTime.utc(2026, 1, 2);
     final work = _row(_firstId, 'Work recording', time, category: 'work', emoji: '💻');
     final personal = _row(_secondId, 'Older personal recording', time, category: 'personal', emoji: '🎙️');
@@ -571,7 +578,14 @@ void main() {
     addTearDown(library.close);
     await _show(tester, library);
     expect(find.text('💻'), findsOneWidget);
-    expect(find.textContaining('· Work'), findsOneWidget);
+    expect(find.text('💼'), findsOneWidget);
+    expect(find.byTooltip('Work'), findsOneWidget);
+    expect(find.textContaining('· Work'), findsNothing);
+    final title = find.text('Work recording');
+    final date = find.byKey(const ValueKey('archive-row-date'));
+    final duration = find.byKey(const ValueKey('archive-row-duration'));
+    expect(tester.getTopLeft(date).dx, greaterThan(tester.getTopLeft(title).dx));
+    expect(tester.getTopLeft(duration).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
     await tester.tap(find.byKey(const ValueKey('archive-category')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'person');
@@ -632,7 +646,7 @@ void main() {
       [_firstId, _secondId],
     ]);
     expect(find.textContaining('Assigned 1 · Already categorized 1'), findsOneWidget);
-    expect(find.textContaining('· Technology'), findsOneWidget);
+    expect(find.byTooltip('Technology'), findsOneWidget);
     expect(find.text('💾'), findsOneWidget);
   });
 

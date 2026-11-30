@@ -1067,8 +1067,14 @@ void main() {
       expect(find.descendant(of: cv1Stop, matching: find.text('Stop · CV1 · 00:00')), findsOneWidget);
       expect(find.descendant(of: strip, matching: find.byKey(const ValueKey('next-recording-time'))), findsNothing);
       expect(tester.getRect(phoneMic).center.dy, tester.getRect(cv1Stop).center.dy);
-      expect(tester.getBottomLeft(cv1Stop).dy, lessThanOrEqualTo(tester.getTopLeft(muteControl).dy));
-      expect(tester.getBottomLeft(muteControl).dy, lessThanOrEqualTo(tester.getTopLeft(strip).dy));
+      expect(find.descendant(of: strip, matching: muteControl), findsOneWidget);
+      await tester.tap(muteControl);
+      await tester.pumpAndSettle();
+      expect(inputs.cv1.intent, Cv1CaptureIntent.muted);
+      expect(find.byKey(const ValueKey('next-live-actions')), findsNothing);
+      await tester.tap(find.descendant(of: strip, matching: find.byTooltip('Unmute')));
+      await tester.pumpAndSettle();
+      expect(inputs.cv1.intent, Cv1CaptureIntent.recording);
       expect(find.descendant(of: strip, matching: find.text('Waiting for CV1 audio')), findsOneWidget);
       await tester.tap(strip);
       await tester.pumpAndSettle();
