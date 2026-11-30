@@ -1103,7 +1103,9 @@ void main() {
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
       final actions = find.byKey(const ValueKey('next-live-actions'));
       final finish = find.descendant(of: actions, matching: find.text('Finish & keep recording'));
-      final stop = find.descendant(of: actions, matching: find.text('Stop Recording'));
+      final stop = find.descendant(of: actions, matching: find.byKey(const ValueKey('next-live-stop')));
+      expect(find.text('Stop Recording'), findsNothing);
+      expect(tester.getCenter(stop).dx, greaterThan(tester.getCenter(find.byTooltip('Mute')).dx));
       expect(find.descendant(of: actions, matching: find.byTooltip('Mute')), findsOneWidget);
       final subscriptions = List<bool>.of(wire.subscriptions);
       expect(finish, findsNothing);

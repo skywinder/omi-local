@@ -335,7 +335,7 @@ class _LivePageState extends State<_LivePage> {
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
       child: Row(
         spacing: OmiSpacing.md,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             flex: 3,
@@ -407,13 +407,14 @@ class _LivePageState extends State<_LivePage> {
               return IconButton(
                 key: const ValueKey('next-live-translation-control'),
                 tooltip: pairedSettingsLabel(context, label),
+                iconSize: 18,
                 icon: Stack(
                   clipBehavior: Clip.none,
                   children: [
                     const Icon(Icons.translate),
-                    if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 14)),
+                    if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 11)),
                     if (enabled && (status == 'failed' || status == 'unconfigured'))
-                      const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 14)),
+                      const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 11)),
                   ],
                 ),
                 color: enabled && status == 'ready' ? OmiColors.success : OmiColors.textTertiary,
@@ -483,18 +484,6 @@ class _LivePageState extends State<_LivePage> {
                     _ => null,
                   },
                 ),
-                if (preview.translationStatus == 'unconfigured' || preview.translationStatus == 'failed')
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-                    child: Text(
-                      pairedSettingsLabel(
-                        context,
-                        preview.translationStatus == 'unconfigured'
-                            ? 'liveTranslationUnconfigured'
-                            : 'liveTranslationFailed',
-                      ),
-                    ),
-                  ),
                 if (preview.savedGroupId case final group?)
                   ListTile(
                     dense: true,
@@ -527,17 +516,18 @@ class _LivePageState extends State<_LivePage> {
                 if (recording)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-                    child: Wrap(
+                    child: Row(
                       key: const ValueKey('next-live-actions'),
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.max,
                       children: [
-                        TextButton.icon(
+                        ...?view.captureControls?.call(context),
+                        IconButton(
+                          key: const ValueKey('next-live-stop'),
+                          tooltip: l.stopRecording,
                           onPressed: _stopping ? null : _stop,
                           icon: const Icon(Icons.stop),
-                          label: Text(l.stopRecording),
                         ),
-                        ...?view.captureControls?.call(context),
                       ],
                     ),
                   ),
@@ -679,6 +669,19 @@ class _TranslationSettings extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (target.isNotEmpty &&
+                    (preview.translationStatus == 'unconfigured' || preview.translationStatus == 'failed'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                    child: Text(
+                      pairedSettingsLabel(
+                        context,
+                        preview.translationStatus == 'unconfigured'
+                            ? 'liveTranslationUnconfigured'
+                            : 'liveTranslationFailed',
+                      ),
+                    ),
+                  ),
                 Text(pairedSettingsLabel(context, 'liveTranslationTargetLanguage'), style: OmiType.headline),
                 _LanguageChoice(
                   key: const ValueKey('next-live-target'),
