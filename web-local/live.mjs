@@ -62,29 +62,31 @@ function element(tag, cls, text) {
 
 export function mountLiveMonitor(root, {refreshControls = () => {}, controls = null, onSources = () => {}, onStages = () => {}} = {}) {
   const title = element('div', 'monitor-heading');
-  const heading = element('div');
-  heading.append(element('p', 'eyebrow', 'SERVER TRANSCRIPTION'), element('h2', '', 'Now'));
+  const heading = element('h2', '', 'Live transcription');
   const badge = element('span', 'monitor-badge', 'Connecting…');
   title.append(heading, badge);
-  const note = element('p', 'monitor-note', 'Start recording with a CV1 or the phone microphone to see live text.');
   const cards = element('div', 'monitor-cards');
   const fields = {};
+  const afterRecording = element('div', 'monitor-cards monitor-final');
   for (const [id, label] of [['audio', 'Audio source'], ['live', 'Live STT'], ['diarization', 'Live speaker labels'], ['final', 'After recording stops']]) {
     const card = element('div', 'monitor-card');
     const value = element('strong', '', '—');
     const detail = element('span', '', 'Checking status…');
     card.append(element('span', 'monitor-card-label', label), value, detail);
     fields[id] = {value, detail};
-    cards.append(card);
+    (id === 'final' ? afterRecording : cards).append(card);
   }
+  const checks = element('p', 'monitor-note');
   const services = element('ul', 'live-services');
   const stages = [['stt', 'Transcription'], ['diarization', 'Speaker labeling'], ['summary', 'Summary model']].map(([id, name]) => {
     const item = element('li');
+    const status = element('span');
+    item.append(element('strong', '', name), status);
     services.append(item);
-    return {id, name, item};
+    return {id, item, status};
   });
   const transcriptHeading = element('div', 'transcript-heading');
-  transcriptHeading.append(element('h3', '', 'Live transcript'), element('span', '', 'Draft updates as you speak'));
+  transcriptHeading.append(element('h3', '', 'Transcript'));
   const text = element('div', 'live-draft');
   const journal = element('details', 'monitor-journal');
   const summary = element('summary', '', 'Events');
@@ -92,7 +94,10 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
   const events = element('ol', 'monitor-events');
   journal.append(summary, journalNote, events);
   const freshness = element('p', 'monitor-freshness');
-  root.append(title, note, cards, services, ...(controls ? [controls] : []), transcriptHeading, text, journal, freshness);
+  const diagnostics = element('details', 'monitor-journal monitor-diagnostics');
+  diagnostics.append(element('summary', '', 'Diagnostics'),
+    afterRecording, element('h3', '', 'Provider checks'), checks, services, journal, freshness);
+  root.append(title, ...(controls ? [controls] : []), cards, transcriptHeading, text, diagnostics);
   let previous = null, lastProgress = Date.now(), lastDraft = '', lastEvents = '', timer;
   let streams = new Map(), indicators = [];
   let paused = false, request = null, generation = 0;
@@ -104,10 +109,9 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     badge.textContent = activity.label;
     badge.dataset.tone = activity.tone;
     const sessions = data.backend === 'ready' ? (data.sessions || []) : [];
-    note.hidden = sessions.length > 0 || data.backend !== 'ready';
     const live = data.live_transcript || {}, final = data.final_stt || {};
     fields.live.value.textContent = live.provider || 'Live STT';
-    fields.live.detail.textContent = `${states[live.state] || 'Unknown'} · updates sent: ${live.updates || 0}`;
+    fields.live.detail.textContent = `${states[live.state] || 'Unknown'} · ${live.updates || 0} text updates`;
     const diarization = data.diarization || {};
     const diarizationStates = {disabled: 'Disabled', ready: 'Service ready', busy: 'Service busy',
       pending: 'Enabled · waiting for labels', labeled: 'Labels received', degraded: 'Speaker labeling error',
@@ -123,14 +127,18 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     fields.final.detail.textContent = `${states[final.state] || 'Unavailable'}${final.jobs?.pending ? ` · queued: ${final.jobs.pending}` : ''}${final.jobs?.failed ? ` · failed: ${final.jobs.failed}` : ''}`;
     const report = data.backend === 'ready' ? data.stages : null;
     onStages(report, data.summary_backfill);
-    for (const {id, name, item} of stages) {
+    checks.textContent = report?.stale
+      ? 'The last provider check is out of date. Current availability is unknown.'
+      : report?.stale === false
+        ? 'Background checks for the configured processing services.'
+        : 'No recent provider checks are available.';
+    for (const {id, item, status} of stages) {
       const stage = report?.stale === false ? report[id] : null;
       const state = stage?.status ?? 'unknown';
-      const label = {ready: 'available', disabled: 'disabled', unavailable: 'unavailable',
-        misconfigured: 'configuration error'}[state];
+      const label = {ready: 'Available', disabled: 'Disabled', unavailable: 'Unavailable',
+        misconfigured: 'Check configuration'}[state] || 'Unknown';
       item.dataset.state = state;
-      item.textContent = name + ' · ' + (label || (report?.stale ? 'check expired' : 'no data'));
-      item.title = stage?.name || '';
+      status.textContent = stage?.name ? `${label} · ${stage.name}` : label;
     }
     const draft = JSON.stringify(sessions.map(({preview_id, source, origin, revision, text, text_truncated, segments, withdrawn}) =>
       [preview_id, source, origin, revision, text, text_truncated, segments, withdrawn]));
@@ -139,7 +147,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
       indicators = [];
       const fragment = document.createDocumentFragment();
       if (!sessions.length) fragment.append(element('p', 'live-empty', data.backend === 'ready'
-        ? 'No active recording. The final transcript will appear in the library after processing.'
+        ? 'No active recording. Start recording on your phone or CV1 to see the live transcript here.'
         : 'Server disconnected. Live text unavailable. Retrying.'));
       for (const session of sessions) {
         const block = element('div', 'live-session');
@@ -222,7 +230,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
       }));
       summary.textContent = `Events · ${(data.events || []).length}`;
     }
-    freshness.textContent = data.observed_at ? `Checked at ${new Date(data.observed_at).toLocaleTimeString('en-GB')} · updates every second` : 'The library is offline. Retrying…';
+    freshness.textContent = data.observed_at ? `Monitor updated at ${new Date(data.observed_at).toLocaleTimeString('en-GB')}` : 'Waiting for the server to reconnect…';
     previous = data;
   }
 

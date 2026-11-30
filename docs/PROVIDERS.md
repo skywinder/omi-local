@@ -268,10 +268,18 @@ the time of their first segment. Drafts have a dashed marker. During capture,
 the archive sidebar links back to these inputs. The service badges distinguish a
 fresh readiness report from an expired or missing observation.
 
-Open **Live transcription settings** to change the audio buffer, speaker limit
-or draft visibility. Changes save when the control is committed. The status
-shows whether active streams have acknowledged the change. If another client
-saved first, reload the values before editing again.
+**Live transcription settings** opens with the Live tab. Audio buffer, speaker limit,
+and draft visibility save when you finish editing a field. The web library saves
+that field to the server profile and asks active streams to apply it. The paired
+app changes the same profile's speaker limit for new streams. It does not expose
+the audio buffer. The latest accepted edit is the saved value. A web edit to a
+different field leaves any pending speaker change in effect for new streams.
+
+The status distinguishes saved settings from changes acknowledged by active
+streams. If a save conflicts or its response is lost, the web library reads the
+server values before allowing another edit. **Retry loading settings** appears
+only if the read fails. **Diagnostics** shows background provider checks and
+the event log; an outdated check leaves availability unknown.
 
 The live server must accept little-endian PCM16, mono, 16 kHz, and the complete
 WhisperLiveKit protocol: initial `config/useAudioWorklet`,

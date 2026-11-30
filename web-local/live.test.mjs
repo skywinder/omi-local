@@ -206,14 +206,14 @@ test('sidebar and service badges share monitor observations and discard expired 
   ui.requests[0].reply('Синтетическая речь', {}, [{source: 'omi'}], stages);
   await settle();
   assert.deepEqual(observations[0].labels, ['Omi CV1']);
-  assert.match(ui.root.textContent, /Summary model · available/);
+  assert.match(ui.root.textContent, /Summary modelAvailable · Demo/);
   ui.tick(); ui.requests[1].reply('', {}, [], {...stages, stale: true});
   await settle();
-  assert.match(ui.root.textContent, /Summary model · check expired/);
+  assert.match(ui.root.textContent, /last provider check is out of date/);
   assert.deepEqual(observations[1].labels, []);
   ui.tick(); ui.requests[2].reject(Error('offline'));
   await settle();
-  assert.match(ui.root.textContent, /Summary model · no data/);
+  assert.match(ui.root.textContent, /Summary modelUnknown/);
   assert.deepEqual(observations[2].labels, []);
 });
 

@@ -348,7 +348,7 @@ test('summary panel explains processing and failure until a summary exists', t =
 });
 
 
-test('quick controls preserve an edited revision across a poll, and require reload after a conflict', async t => {
+test('quick controls preserve an edited revision across a poll and reconcile a conflict', async t => {
   const {root} = dom(t);
   root.closest = () => null;
   let state = {available: true, revision: 1, active_sessions: 0,
@@ -361,7 +361,7 @@ test('quick controls preserve an edited revision across a poll, and require relo
       if (calls.length === 2) return new Promise(resolve => { release = resolve; });
       return structuredClone(state);
     }
-    if (body.revision !== state.revision) throw new Error('Настройки изменились.');
+    if (body.revision !== state.revision) throw Object.assign(new Error('Настройки изменились.'), {status: 409});
     state = {...state, settings: body.settings, revision: state.revision + 1};
     return structuredClone(state);
   });
@@ -381,12 +381,8 @@ test('quick controls preserve an edited revision across a poll, and require relo
   state.revision++;
   number.value = '4'; number.dispatch('input'); number.dispatch('change');
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(root.textContent, /Настройки изменились/);
-  assert.equal(form.querySelector('fieldset').disabled, true);
-  await refresh();
-  assert.equal(calls.length, 4);
-  form.querySelectorAll('button')[1].onclick();
-  await new Promise(resolve => setImmediate(resolve));
+  assert.match(root.textContent, /Settings changed elsewhere/);
+  assert.equal(calls.length, 5);
   assert.equal(Number(number.value), 3);
   assert.equal(form.querySelector('fieldset').disabled, false);
 });
