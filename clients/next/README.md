@@ -157,7 +157,7 @@ uses the model name or hardware model code when the name is unavailable.
 In Conversations, the battery indicator opens the connected CV1. To pair a new device, open the gear and select Omi CV1. Phone and CV1 recording controls share one row.
 The capture buttons sit above the Live Transcript card, with a dedicated phone
 mic button. The active Stop button shows elapsed recording time.
-The top of Live Transcript shows the speaker limit and silence cutoff.
+The top of Live Transcript shows the speaker limit, silence cutoff and translation status. Tap each to change its setting.
 The microphone status reports when audio has been saved on the phone, even
 while the Live transcript is waiting for text. Live stays open when silence
 ends a conversation. The selected input keeps
@@ -589,17 +589,14 @@ pendant can acknowledge a new hardware mute only after it reconnects.
 
 While recording, the card above the archive filters shows the recognition status
 and the latest line or a short input notice.
-CV1 mute and **Finish & keep recording** are available above the card and in the
-full Live Transcript screen. Tap the card to open Live. The last session remains
-accessible after recording stops.
+CV1 mute is available above the card and in the full Live Transcript screen.
+Tap the card to open Live. The last session remains accessible after recording stops.
 
 Open Live while recording with the phone or CV1. The screen uses the original
 Omi transcript list and shows where live processing runs. Translation can use
 one target or two languages selected for the paired server. The Live screen
 shows the current input and elapsed time. The controls below the transcript include
-**Stop Recording** for either input. With CV1, **Finish & keep recording**
-closes the current conversation and keeps the input active for the next one.
-CV1 mute is in the same group. The speaker limit reflects the current stream
+**Stop Recording** for either input and CV1 mute when applicable. The speaker limit reflects the current stream
 once confirmed, and shows the saved configuration while confirmation is pending.
 
 Next sends a frame to the paired `/v4/listen` preview socket after the journal
