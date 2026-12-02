@@ -1019,10 +1019,7 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                         value: _RecordingEditAction.memories,
                         child: Text(pairedSettingsLabel(context, 'memoryTitle')),
                       ),
-                    if (!_readingOffline &&
-                        canPlay &&
-                        loaded.row.status == ConversationStatus.completed &&
-                        loaded.row.externalIntegration?.localTranscript != null)
+                    if (!_readingOffline && canPlay && canDownloadOffline(loaded.row))
                       PopupMenuItem(
                         value: _RecordingEditAction.offline,
                         enabled: !_downloaded && !_downloading,

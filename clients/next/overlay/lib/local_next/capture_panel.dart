@@ -239,9 +239,11 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
     return _controls(inputs);
   }
 
-  void openSettings() {
+  void openSettings({VoidCallback? openOfflineRecordings}) {
     final inputs = _inputs;
-    if (inputs != null) _controls(inputs).openSettings(context, widget.library);
+    if (inputs != null) {
+      _controls(inputs).openSettings(context, widget.library, openOfflineRecordings: openOfflineRecordings);
+    }
   }
 
   LocalNextCaptureControls _controls(NextCaptureInputs inputs) => LocalNextCaptureControls(
@@ -820,7 +822,7 @@ class LocalNextCaptureControls extends StatelessWidget {
     );
   }
 
-  void openSettings(BuildContext context, PairedLibrary library) {
+  void openSettings(BuildContext context, PairedLibrary library, {VoidCallback? openOfflineRecordings}) {
     if (!inputs.hasCaptureInProgress) unawaited(inputs.connection.sampleDiagnostics());
     final capture = Listenable.merge([inputs, inputs.phone, inputs.cv1, inputs.ownerChange]);
     var gesture = doubleTap;
@@ -844,6 +846,13 @@ class LocalNextCaptureControls extends StatelessWidget {
                 listenable: Listenable.merge([capture, link, journal]),
                 builder: (context, _) => ListView(
                   children: [
+                    if (openOfflineRecordings != null)
+                      ListTile(
+                        leading: const Icon(Icons.download_outlined),
+                        title: Text(pairedSettingsLabel(context, 'nextOfflineRecordings')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: openOfflineRecordings,
+                      ),
                     if (speechMode case final mode?)
                       ValueListenableBuilder<bool>(
                         valueListenable: mode,

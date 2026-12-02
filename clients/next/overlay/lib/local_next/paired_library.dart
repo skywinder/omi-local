@@ -47,6 +47,7 @@ typedef PlaybackRead = ({int status, int length, int? totalLength, String? conte
 typedef ArchiveSearchHit = ({String id, String title, DateTime startedAt, List<TranscriptMatchSnippet> snippets});
 
 typedef ArchiveSearchPage = ({List<ArchiveSearchHit> hits, String? nextCursor});
+typedef PairedArchivePage = ({List<ServerConversation> rows, int consumed, bool partial, bool more});
 
 /// Reserves a quiet capture owner while its replacement is being committed.
 /// Acquisition and capture entry points run synchronously on the same isolate.
@@ -124,6 +125,10 @@ class PairedLibrary {
   late final _archived = ConversationApi(
     baseUrl: origin.origin,
     send: (request) => _sendArchive(request, archivedOnly: true),
+  );
+  late final _offlineCandidates = ConversationApi(
+    baseUrl: origin.origin,
+    send: (request) => _sendArchive(request, offlineCandidates: true),
   );
   late final _savedRecording = ConversationApi(
     baseUrl: origin.origin,
@@ -617,6 +622,7 @@ class PairedLibrary {
     ApiRequest request, {
     bool resolveLocalRecording = false,
     bool archivedOnly = false,
+    bool offlineCandidates = false,
   }) async {
     if (!isSignedIn) throw LibraryFailure.key;
     final uri = Uri.parse(request.url);
@@ -632,13 +638,15 @@ class PairedLibrary {
     if (collection) {
       final hasStarred = query['starred'] == 'true';
       final folder = query['folder_id'];
-      if (query.length != 4 + (hasStarred ? 1 : 0) + (folder == null ? 0 : 1) ||
+      final since = query['start_date'];
+      if (query.length != 4 + (hasStarred ? 1 : 0) + (folder == null ? 0 : 1) + (offlineCandidates ? 1 : 0) ||
+          (offlineCandidates && (since == null || DateTime.tryParse(since)?.isUtc != true)) ||
           (folder != null && !_folderId.hasMatch(folder)) ||
           (query.containsKey('starred') && !hasStarred) ||
           uri.queryParametersAll.values.any((values) => values.length != 1) ||
           query['limit'] != '$pageSize' ||
           query['include_discarded'] != 'true' ||
-          query['statuses'] != 'processing,completed,failed' ||
+          query['statuses'] != (offlineCandidates ? 'completed' : 'processing,completed,failed') ||
           (int.tryParse(query['offset'] ?? '') ?? -1) < 0) {
         throw LibraryFailure.malformed;
       }
@@ -679,21 +687,29 @@ class PairedLibrary {
     _ => LibraryFailure.unavailable,
   };
 
-  Future<({List<ServerConversation> rows, int consumed, bool partial, bool more})> list(
+  Future<PairedArchivePage> list(int offset, {bool starredOnly = false, bool archivedOnly = false, String? folderId}) =>
+      _list(offset, starredOnly: starredOnly, archivedOnly: archivedOnly, folderId: folderId);
+
+  Future<PairedArchivePage> listOfflineCandidates(int offset, DateTime since) => _list(offset, since: since);
+
+  Future<PairedArchivePage> _list(
     int offset, {
     bool starredOnly = false,
     bool archivedOnly = false,
     String? folderId,
+    DateTime? since,
   }) async {
     if (offset < 0) throw LibraryFailure.malformed;
     if (archivedOnly && !recordingArchive) throw LibraryFailure.unavailable;
     var storageCount = 0;
     bool? hasMore;
-    final result = await (archivedOnly ? _archived : _archive).list(
+    final api = since != null ? _offlineCandidates : (archivedOnly ? _archived : _archive);
+    final result = await api.list(
       limit: pageSize,
       offset: offset,
-      statuses: _archiveStatuses,
+      statuses: since == null ? _archiveStatuses : const [ConversationStatus.completed],
       includeDiscarded: true,
+      startDate: since,
       starred: starredOnly ? true : null,
       folderId: folderId,
       onStorageCount: (value) => storageCount = value,
@@ -1689,10 +1705,11 @@ class PairedLibrary {
     });
   }
 
-  Future<void> saveOfflineRecording(String id) => offlineRecordings.save(
+  Future<bool> saveOfflineRecording(String id, {bool Function()? autoDownload}) => offlineRecordings.save(
     id,
     load: () => detail(id),
-    canPublish: () => isSignedIn && audioPlayback,
+    canPublish: () => isSignedIn && audioPlayback && (autoDownload?.call() ?? true),
+    automatic: autoDownload != null,
     download: (file, remaining) async {
       var size = 0;
       await readPlayback(
@@ -1703,6 +1720,7 @@ class PairedLibrary {
           final writer = await file.open(mode: FileMode.write);
           try {
             await for (final chunk in audio.bytes) {
+              if (autoDownload?.call() == false) throw OfflineRecordingFailure.unavailable;
               size += chunk.length;
               if (size > audio.length) throw OfflineRecordingFailure.unavailable;
               await writer.writeFrom(chunk);
