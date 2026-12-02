@@ -271,3 +271,99 @@ def test_cv1_legacy_import_validates_window_and_preserves_received_prefix(tmp_pa
     subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), NEXT / 'ios/CV1Protocol.swift',
                     main, '-o', program], check=True)
     subprocess.run([program], check=True)
+
+
+@pytest.mark.skipif(shutil.which('swiftc') is None, reason='Swift toolchain')
+def test_next_cv1_restored_handshake_waits_for_power_and_has_a_deadline(tmp_path):
+    """Exercise the production restoration callbacks and timeout ownership."""
+    from test_ios_scene_lifecycle import swift_body
+
+    source = (NEXT / 'ios/NextCV1.swift').read_text()
+    signatures = [
+        'func centralManager(_ manager: CBCentralManager, willRestoreState dict: [String: Any])',
+        'func centralManagerDidUpdateState(_ manager: CBCentralManager)',
+        'private func resumeRestoredPeer(_ device: CBPeripheral, _ manager: CBCentralManager)',
+        'func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral)',
+    ]
+    methods = '\n'.join(sig + ' {' + swift_body(source, sig) + '}' for sig in signatures)
+    main = tmp_path / 'main.swift'
+    main.write_text(r'''
+import Foundation
+
+let CBCentralManagerRestoredStatePeripheralsKey = "peers"
+enum CV1UUID { static let audioService = "audio", buttonService = "button" }
+final class CBPeripheral {
+    enum State { case connected, connecting, disconnected }
+    let identifier = UUID()
+    var state = State.connecting
+    weak var delegate: NextCV1?
+    var discoveries = 0
+    func discoverServices(_ uuids: [String]) { discoveries += 1 }
+}
+final class CBCentralManager {
+    enum State { case unknown, resetting, poweredOn, unauthorized }
+    var state = State.unknown
+    weak var delegate: NextCV1?
+    func scanForPeripherals(withServices: [String]) {}
+    func retrieveConnectedPeripherals(withServices: [String]) -> [CBPeripheral] { [] }
+    func retrievePeripherals(withIdentifiers: [UUID]) -> [CBPeripheral] { [] }
+}
+final class NextCV1 {
+    enum Intent { case idle, scan, link(UUID) }
+    var intent = Intent.idle
+    var phase = "reconnecting"
+    var saved: UUID?
+    var central: CBCentralManager?
+    var peer: CBPeripheral?
+    var restoration = CV1Restoration<CBPeripheral>()
+    let metricServices: [String: Int] = [:]
+    var timeouts: [TimeInterval] = []
+    var scheduled: ((NextCV1) -> Void)?
+    var lostReasons: [String] = []
+    func clearLink() { peer = nil; scheduled = nil; _ = restoration.take() }
+    func after(_ seconds: TimeInterval, _ action: @escaping (NextCV1) -> Void) {
+        timeouts.append(seconds)
+        scheduled = action
+    }
+    func lost(_ reconnect: Bool, reason: String) {
+        precondition(reconnect && peer?.identifier == saved)
+        lostReasons.append(reason)
+        clearLink()
+    }
+    func start(_ intent: Intent, phase: String) { preconditionFailure("unexpected new link") }
+    func attach(_ device: CBPeripheral, _ manager: CBCentralManager) { preconditionFailure("unexpected attach") }
+    func publish(_ phase: String, reason: String? = nil) {}
+    func offer(_ device: CBPeripheral, name: String?) {}
+''' + methods + r'''
+}
+let bridge = NextCV1(), radio = CBCentralManager(), other = CBPeripheral(), candidate = CBPeripheral()
+bridge.central = radio
+bridge.saved = candidate.identifier
+bridge.intent = .link(candidate.identifier)
+bridge.centralManager(radio, willRestoreState: ["peers": [other, candidate]])
+bridge.centralManagerDidUpdateState(radio)
+precondition(bridge.peer == nil && bridge.timeouts.isEmpty)
+radio.state = .resetting
+bridge.centralManagerDidUpdateState(radio)
+precondition(bridge.restoration.isPending)
+radio.state = .poweredOn
+bridge.centralManagerDidUpdateState(radio)
+precondition(bridge.peer === candidate && bridge.timeouts == [20] && other.delegate == nil)
+bridge.centralManager(radio, willRestoreState: ["peers": [candidate]])
+precondition(bridge.timeouts == [20])
+bridge.scheduled?(bridge)
+precondition(bridge.lostReasons == ["timeout"] && bridge.peer == nil)
+
+candidate.state = .connected
+bridge.centralManager(radio, willRestoreState: ["peers": [candidate]])
+precondition(bridge.peer === candidate && candidate.discoveries == 1 && bridge.timeouts == [20, 15])
+bridge.scheduled?(bridge)
+precondition(bridge.lostReasons == ["timeout", "timeout"])
+bridge.intent = .idle
+bridge.centralManager(radio, willRestoreState: ["peers": [candidate]])
+precondition(bridge.peer == nil && bridge.scheduled == nil)
+''')
+    binary = tmp_path / 'next-ble'
+    subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), NEXT / 'ios/CV1Protocol.swift',
+                    main, '-o', binary], check=True, timeout=60)
+    subprocess.run([binary], check=True, timeout=10)

@@ -67,7 +67,7 @@ class _TemporaryRecordingControlsState extends State<TemporaryRecordingControls>
                     return;
                   }
                   try {
-                    await provider.streamDeviceRecording(userInitiated: true);
+                    await provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
                     if (provider.recordingState != RecordingState.deviceRecord) throw StateError('Capture unavailable');
                   } catch (_) {
                     await provider.stopStreamDeviceRecording();

@@ -405,7 +405,7 @@ class PairedLibrary {
   Future<Map<String, dynamic>> requestSummaryTemplates(Map<String, dynamic>? body) =>
       _processing('/summary-settings', body: body, writes: body != null, payloadLimit: 1024 * 1024);
 
-  Future<({int revision, int speakers})?> readLiveTuning() async {
+  Future<NextLiveTuning?> readLiveTuning() async {
     try {
       return _decodeLiveTuning(await _processing('/live-tuning'));
     } on NextProcessingFailure catch (error) {
@@ -414,39 +414,88 @@ class PairedLibrary {
     }
   }
 
-  Future<({int revision, int speakers})> setLiveSpeakerLimit(int revision, int speakers) async {
-    if (revision < 0 || speakers < 1 || speakers > 4 || !ownerChange.permitsCapture) {
+  Future<NextLiveTuning> saveLiveTuning(
+    NextLiveTuning current, {
+    required int speakers,
+    required double bufferSeconds,
+    required bool includeDrafts,
+  }) async {
+    if (current.revision < 0 ||
+        speakers < 1 ||
+        speakers > 4 ||
+        !bufferSeconds.isFinite ||
+        bufferSeconds < 0 ||
+        bufferSeconds > 10 ||
+        !ownerChange.permitsCapture) {
+      throw NextProcessingFailure.invalid;
+    }
+    final changed = [
+      if (speakers != current.speakers) 'max_speakers',
+      if (bufferSeconds != current.bufferSeconds) 'asr_coalesce_min_s',
+      if (includeDrafts != current.includeDrafts) 'preview_mode',
+    ];
+    if (changed.isEmpty || (!current.supportsLiveUpdates && changed.any((key) => key != 'max_speakers'))) {
       throw NextProcessingFailure.invalid;
     }
     final wire = await _processing(
       '/live-tuning',
-      body: {'revision': revision, 'max_speakers': speakers},
+      body: {
+        'revision': current.revision,
+        if (current.supportsLiveUpdates) ...{
+          'settings': {
+            'max_speakers': speakers,
+            'asr_coalesce_min_s': bufferSeconds,
+            'preview_mode': includeDrafts ? 'draft' : 'stable',
+          },
+          'changed_fields': changed,
+        } else
+          'max_speakers': speakers,
+      },
       writes: true,
     );
     final saved = _decodeLiveTuning(wire, failure: NextProcessingFailure.indeterminate);
-    if (saved == null || saved.revision <= revision || saved.speakers != speakers) {
+    if (saved == null ||
+        saved.revision <= current.revision ||
+        saved.speakers != speakers ||
+        saved.bufferSeconds != bufferSeconds ||
+        saved.includeDrafts != includeDrafts) {
       throw NextProcessingFailure.indeterminate;
     }
     return saved;
   }
 
-  static ({int revision, int speakers})? _decodeLiveTuning(
+  static NextLiveTuning? _decodeLiveTuning(
     Map<String, dynamic> data, {
     NextProcessingFailure failure = NextProcessingFailure.unavailable,
   }) {
     if (data['available'] == false) return null;
     final revision = data['revision'];
     final settings = data['settings'];
-    final speakers = settings is Map ? settings['max_speakers'] : null;
-    if (data['available'] != true ||
-        revision is! int ||
-        revision < 0 ||
-        speakers is! int ||
+    if (data['available'] != true || revision is! int || revision < 0 || settings is! Map) throw failure;
+    final speakers = settings['max_speakers'];
+    final buffer = settings['asr_coalesce_min_s'];
+    final mode = settings['preview_mode'];
+    final activeStreams = data['active_sessions'] ?? 0;
+    if (speakers is! int ||
         speakers < 1 ||
-        speakers > 4) {
+        speakers > 4 ||
+        buffer is! num ||
+        !buffer.isFinite ||
+        buffer < 0 ||
+        buffer > 10 ||
+        (mode != 'draft' && mode != 'stable') ||
+        activeStreams is! int ||
+        activeStreams < 0) {
       throw failure;
     }
-    return (revision: revision, speakers: speakers);
+    return (
+      revision: revision,
+      speakers: speakers,
+      bufferSeconds: buffer.toDouble(),
+      includeDrafts: mode == 'draft',
+      supportsLiveUpdates: data['supports_live_updates'] == true,
+      activeStreams: activeStreams,
+    );
   }
 
   Future<Map<String, dynamic>> activateProcessing(Map<String, dynamic> body) => _processing(

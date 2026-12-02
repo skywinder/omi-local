@@ -1248,7 +1248,7 @@ class CaptureController extends ChangeNotifier
         }
       } else {
         try {
-          await streamDeviceRecording(userInitiated: true);
+          await streamDeviceRecording(request: DeviceRecordingRequest.userStart);
           if (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause) {
             _showLocalButtonFeedback(LocalOmiButtonAction.started, generation);
           }
@@ -1291,9 +1291,8 @@ class CaptureController extends ChangeNotifier
         if (generation != _buttonStreamGeneration || _recordingDevice?.id != deviceId) return;
         final snapshot = List<int>.from(value);
         if (snapshot.isEmpty || snapshot.length < 4) return;
-        var buttonState = ByteData.view(
-          Uint8List.fromList(snapshot.sublist(0, 4).reversed.toList()).buffer,
-        ).getUint32(0);
+        var buttonState = ByteData.view(Uint8List.fromList(snapshot.sublist(0, 4).reversed.toList()).buffer)
+            .getUint32(0);
         Logger.debug("device button $buttonState");
 
         if (TemporaryCaptureControls.enabled) {
@@ -2404,11 +2403,11 @@ class CaptureController extends ChangeNotifier
   }
 
   // Temporary explicit session boundary for the local WAV workflow (G12).
-  // A transport disconnect is not a user Stop. Remember that distinction
-  // across BLE reconnects, including a disconnect during startup.
-  bool _localRecordingStoppedByUser = false;
   bool get shouldAutomaticallyStartDeviceRecording =>
-      TemporaryCaptureControls.enabled && !isPhoneMicSelected && !_isPaused && !_localRecordingStoppedByUser;
+      TemporaryCaptureControls.enabled &&
+      !isPhoneMicSelected &&
+      !_isPaused &&
+      !SharedPreferencesUtil().localDeviceCaptureStopped;
 
   bool _temporaryRecordingRequested = false;
   LocalDeviceAudioStart? _localDeviceAudioStart;
@@ -2521,32 +2520,46 @@ class CaptureController extends ChangeNotifier
   Future<void>? _localDeviceStop;
   bool get _temporaryRecordingStopped => TemporaryCaptureControls.enabled && !_temporaryRecordingRequested;
 
-  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
+  Future streamDeviceRecording({
+    BtDevice? device,
+    DeviceRecordingRequest request = DeviceRecordingRequest.attach,
+  }) async {
     Logger.debug("streamDeviceRecording $device");
-    if (userInitiated) {
-      _localRecordingStoppedByUser = false;
+    final userStart = request == DeviceRecordingRequest.userStart;
+    final preferences = SharedPreferencesUtil();
+    if (userStart) {
+      if (TemporaryCaptureControls.enabled && preferences.localDeviceCaptureStopped) {
+        await preferences.setLocalDeviceCaptureStopped(false);
+      }
       if (isPhoneMicSelected || _phoneStart != null || _phoneStop != null) {
         await stopStreamRecording(reason: 'source_changed');
       }
       _localInputSource = ConversationSource.omi;
-      _localRecordingStoppedByUser = false;
+    }
+    if (request != DeviceRecordingRequest.attach) {
       await _localDeviceStop;
       await _localDeviceAudioStart?.completed.future;
     }
     if (device != null) _updateRecordingDevice(device);
-    if (!userInitiated && _localDeviceAudioStart != null) return;
+    if (request == DeviceRecordingRequest.attach && _localDeviceAudioStart != null) return;
+    if (TemporaryCaptureControls.enabled && _recordingDevice != null) {
+      await streamButton(_recordingDevice!.id);
+    }
+    // A Stop can arrive while the preceding session or button subscription is settling.
+    final startCapture =
+        !preferences.localDeviceCaptureStopped &&
+        (userStart || (request == DeviceRecordingRequest.reconnect && shouldAutomaticallyStartDeviceRecording));
     if (TemporaryCaptureControls.enabled) {
-      if (_recordingDevice != null) await streamButton(_recordingDevice!.id);
-      if (userInitiated && _recordingDevice != null) {
+      if (startCapture && _recordingDevice != null) {
         if (_temporaryRecordingRequested && recordingState == RecordingState.deviceRecord) return;
         _resetLocalAudioEvidence();
         _localButtonFailed = false;
         _temporaryRecordingRequested = true;
         _isPaused = false;
         SharedPreferencesUtil().deviceMuted = false;
-      } else if (!_temporaryRecordingRequested) {
-        await SharedPreferencesUtil().saveBool('nativeBleForegroundReady', false);
-        await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
+      } else if (!_temporaryRecordingRequested || preferences.localDeviceCaptureStopped) {
+        await preferences.saveBool('nativeBleForegroundReady', false);
+        await preferences.saveBool('nativeBleStreamingEnabled', false);
         return;
       } else if (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause) {
         return; // Home re-entry must not restart an explicitly started session.
@@ -2555,7 +2568,7 @@ class CaptureController extends ChangeNotifier
     final recordingDevice = _recordingDevice;
     final starting =
         TemporaryCaptureControls.enabled &&
-            userInitiated &&
+            startCapture &&
             !SharedPreferencesUtil().batchModeEnabled &&
             recordingDevice != null &&
             (recordingDevice.type == DeviceType.omi || recordingDevice.type == DeviceType.openglass)
@@ -2638,7 +2651,13 @@ class CaptureController extends ChangeNotifier
   }
 
   Future stopStreamDeviceRecording({bool cleanDevice = false}) async {
-    if (TemporaryCaptureControls.enabled && !cleanDevice) _localRecordingStoppedByUser = true;
+    await Future.wait<void>([
+      if (TemporaryCaptureControls.enabled && !cleanDevice) SharedPreferencesUtil().setLocalDeviceCaptureStopped(true),
+      _stopDeviceRecording(cleanDevice: cleanDevice),
+    ]);
+  }
+
+  Future<void> _stopDeviceRecording({required bool cleanDevice}) async {
     if (isPhoneMicSelected && _localDeviceAudioStart == null && !_temporaryRecordingRequested) {
       if (cleanDevice) _updateRecordingDevice(null);
       return;

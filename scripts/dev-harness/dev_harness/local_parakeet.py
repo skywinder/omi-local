@@ -7,6 +7,7 @@ transcript text goes only to the caller's private result file.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import gc
 import importlib.metadata
 import json
@@ -15,6 +16,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import wave
 from pathlib import Path
 
@@ -41,6 +43,29 @@ def timed_words(tokens, duration):
                 pending = {'word': piece, 'start': start, 'end': end}
     if pending:
         words.append(pending)
+    return words
+
+
+def sentence_words(sentence, duration):
+    """Reconcile timestamp-sorted tokens with the model's original sentence text."""
+    words = timed_words(sentence.tokens, duration)
+    if not words:
+        return words
+    expected = sentence.text.split()
+    # AlignedSentence sorts tokens by start time after its text is constructed.
+    # Punctuation can move between words, but never infer changed lexical content.
+    def lexical(text):
+        return ''.join(char for char in text if not unicodedata.category(char).startswith(('P', 'S')))
+
+    def punctuation(text):
+        return Counter(char for char in text if unicodedata.category(char).startswith(('P', 'S')))
+
+    if (len(expected) != len(words)
+            or any(lexical(text) != lexical(word['word']) for text, word in zip(expected, words))
+            or punctuation(sentence.text) != punctuation(''.join(word['word'] for word in words))):
+        raise ValueError('Subword text was not preserved')
+    for text, word in zip(expected, words):
+        word['word'] = text
     return words
 
 
@@ -115,11 +140,9 @@ def process(args, versions):
     mx.synchronize()
     segments = []
     for sentence in result.sentences:
-        words = timed_words(sentence.tokens, duration)
+        words = sentence_words(sentence, duration)
         if not words:
             continue
-        if ' '.join(word['word'] for word in words).split() != sentence.text.split():
-            raise ValueError('Subword text was not preserved')
         segments.append({'text': sentence.text.strip(), 'start': min(w['start'] for w in words),
                          'end': max(w['end'] for w in words), 'words': words})
     if not segments:

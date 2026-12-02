@@ -6,18 +6,16 @@ import json
 from pathlib import Path
 import subprocess
 
-from . import (config, local_live, local_live_install, local_stt, local_stt_services, local_stt_watch, local_whisperkit,
-               safety, transcription_lock, whisperkit_install)
+from . import (config, local_live, local_live_install, local_provider_probe, local_stt, local_stt_services, local_stt_watch, local_whisperkit,
+               parakeet_install, safety, transcription_lock, whisperkit_install)
 
 
 class TranscriptionSetupError(ValueError):
     """Fixed diagnostics; configuration paths and native error output stay private."""
 
 
-DEFAULT_ENGINE = {
-    'engine': 'whisperkit', 'model': local_whisperkit.MODEL,
-    'language': 'auto', 'diarization_model': 'none',
-}
+def default_engine(cfg):
+    return parakeet_install.engine_settings(cfg.repo_root)
 
 _ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, safety.SafetyError)
 
@@ -71,8 +69,10 @@ def final_enabled(cfg):
 
 
 def _engine(cfg):
+    from .local_providers import Registry
     path = _settings_path(cfg, 'stt-engine.json')
-    return _checked(lambda: local_stt.EngineConfig.load(cfg, profile=None if path.exists() else DEFAULT_ENGINE),
+    selected = path.exists() or Registry(cfg).exists
+    return _checked(lambda: local_stt.EngineConfig.load(cfg, profile=None if selected else default_engine(cfg)),
                     'Cannot verify the selected final engine; check stt-engine.json.')
 
 
@@ -99,8 +99,17 @@ def _check_final(cfg, engine):
     if _checked(lambda: local_stt_services.owns_final_engine(cfg, engine),
                 'Selected Argmax files are not ready; check argmax-stt.json.'):
         return  # HTTP readiness belongs after the lifecycle starts this owned service.
-    return _checked(lambda: local_stt.check_model(engine),
-                    'The selected final engine is unavailable. Follow docs/LOCAL_STT.md to prepare it. Your selection was saved.')
+    checked = _checked(lambda: local_stt.check_model(engine),
+                       'The selected final engine is unavailable. Follow docs/LOCAL_STT.md to prepare it. Your selection was saved.')
+    if engine.speaker_cache and engine.speaker_model:
+        profile = {'stage': 'diarization', 'kind': 'pyannote', 'settings': {
+            'speaker_model': engine.speaker_model, 'speaker_python': engine.speaker_python,
+            'speaker_cache': engine.speaker_cache}}
+        result = _checked(lambda: local_provider_probe.probe(cfg, profile),
+                          'The selected speaker model could not be checked.')
+        if result['state'] not in {'ready', 'available'}:
+            raise TranscriptionSetupError('The selected speaker model is unavailable; settings were preserved.')
+    return checked
 
 
 def check_models(cfg):
@@ -131,10 +140,17 @@ def prepare(cfg):
     _checked(lambda: local_stt_services.preflight_argmax(cfg),
              'Selected Argmax files are not ready; check argmax-stt.json.')
     final_root = None
+    needs_parakeet = False
     if final_enabled(cfg):
         engine = _engine(cfg)
         managed_root = cfg.repo_root / '.local/whisperkit'
-        if engine.engine == 'whisperkit' and Path(engine.assets_path) == managed_root:
+        parakeet_root = cfg.repo_root / '.local/parakeet-managed'
+        if engine.engine == 'parakeet-mlx' and Path(engine.assets_path) == parakeet_root / 'cache':
+            _safe_path(cfg, parakeet_root)
+            needs_parakeet = not _installed(lambda: parakeet_install.installed(cfg.repo_root), parakeet_install.InstallError)
+            if not needs_parakeet:
+                _check_final(cfg, engine)
+        elif engine.engine == 'whisperkit' and Path(engine.assets_path) == managed_root:
             _safe_path(cfg, managed_root)
             if not _installed(lambda: local_whisperkit.installed(managed_root), local_whisperkit.WhisperKitError):
                 final_root = managed_root
@@ -148,7 +164,7 @@ def prepare(cfg):
     needs_live = False
     if _managed_live(cfg, live):
         needs_live = not _installed(lambda: local_live_install.installed(cfg.repo_root), local_live_install.LiveInstallError)
-    if final_root is None and not needs_live:
+    if final_root is None and not needs_live and not needs_parakeet:
         return
 
     # All prerequisites precede either install and even first-run lock/layout
@@ -156,6 +172,9 @@ def prepare(cfg):
     if final_root is not None:
         _checked(lambda: whisperkit_install.preflight(final_root),
                  'WhisperKit: check Xcode/Swift, macOS SDK, free disk space and sandbox availability.')
+    if needs_parakeet:
+        _checked(lambda: parakeet_install.preflight(cfg.repo_root),
+                 'Parakeet: check Apple Silicon, uv, FFmpeg, free disk space, sandbox and Hugging Face Community-1 access.')
     if needs_live:
         _checked(lambda: local_live_install.preflight(cfg.repo_root),
                  'Live: check pinned sources, Xcode/Swift, macOS SDK, free disk space and sandbox.')
@@ -175,6 +194,12 @@ def prepare(cfg):
                          'WhisperKit preparation stopped; check .local/whisperkit/build.log and retry bootstrap.')
                 _checked(lambda: local_whisperkit.installed(final_root),
                          'WhisperKit readiness is unverified after installation; settings preserved.')
+            if needs_parakeet and not _installed(
+                    lambda: parakeet_install.installed(cfg.repo_root), parakeet_install.InstallError):
+                _checked(lambda: parakeet_install.install(cfg.repo_root, shared_lock=lock),
+                         'Parakeet preparation stopped. Check dependencies, disk space, network and Hugging Face Community-1 access, then retry bootstrap.')
+                _checked(lambda: parakeet_install.installed(cfg.repo_root),
+                         'Parakeet readiness is unverified after installation; settings preserved.')
             if needs_live and not _installed(lambda: local_live_install.installed(cfg.repo_root), local_live_install.LiveInstallError):
                 _checked(lambda: local_live_install.install(cfg.repo_root, shared_lock=lock),
                          'Live preparation stopped; check .local/parakeet-live/build.log and retry bootstrap.')
@@ -192,13 +217,15 @@ def configure_defaults(cfg):
     engine_path = _settings_path(cfg, 'stt-engine.json')
     watch_path = _settings_path(cfg, 'stt-watch.json')
     live_path = _settings_path(cfg, 'live-preview.json')
+    from .local_providers import Registry
+    has_registry = Registry(cfg).exists
     # Validate all existing settings and gather defaults before the first write.
-    if final_enabled(cfg) and engine_path.exists():
+    if final_enabled(cfg) and (engine_path.exists() or has_registry):
         _engine(cfg)
     live = _live_settings(cfg)
     defaults = []
-    if not engine_path.exists():
-        defaults.append((engine_path, DEFAULT_ENGINE))
+    if not engine_path.exists() and not has_registry:
+        defaults.append((engine_path, default_engine(cfg)))
     if not watch_path.exists():
         _safe_path(cfg, cfg.layout.services_dir / 'storage/listen-captures')
         excluded = _checked(lambda: sorted(local_stt_watch.captures(cfg)),

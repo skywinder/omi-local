@@ -36,6 +36,15 @@ class _Radio implements Cv1Transport {
   Future<void> close() => stream.close();
 }
 
+class _MuteRadio extends _Radio implements Cv1MuteTransport {
+  final confirmation = Completer<bool?>();
+  @override
+  Future<bool?> captureMute(int generation, bool? value) async {
+    if (value == null || value == false) return false;
+    return confirmation.future;
+  }
+}
+
 class _StorageRadio extends _Radio implements Cv1StorageTransport, Cv1DiagnosticsTransport, Cv1ArchiveTransport {
   final read = Completer<Cv1ArchiveBatch>();
   Cv1ArchiveBatch Function(int start)? onRead;
@@ -91,6 +100,35 @@ class _AcknowledgedRadio extends _StorageRadio implements Cv1AcknowledgedArchive
 }
 
 void main() {
+  test('mute remains pending until the device reply and reports a mismatch', () async {
+    final folder = await Directory.systemTemp.createTemp('next-mute-');
+    final journal = LocalAudioJournal(directory: folder, upload: (body, owner) async => <String, dynamic>{});
+    await journal.initialize();
+    final capture = NextCv1Capture(journal, 'fixture', canStart: () => true);
+    final radio = _MuteRadio()..enabling.complete();
+    final connection = Cv1Connection(radio, capture);
+    try {
+      radio.stream.add(const Cv1TransportState(Cv1LinkPhase.ready, 1, codec: 20));
+      await Future<void>.delayed(Duration.zero);
+      capture.start();
+      await Future<void>.delayed(Duration.zero);
+      capture.toggleMute();
+      expect(capture.hardwareMuteConfirmed, isNull);
+      await Future<void>.delayed(Duration.zero);
+      radio.confirmation.complete(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(capture.hardwareMuteConfirmed, isFalse);
+      expect(capture.wantsAudio, isFalse);
+    } finally {
+      await connection.close();
+      await capture.close();
+      connection.dispose();
+      capture.dispose();
+      journal.dispose();
+      await folder.delete(recursive: true);
+    }
+  });
+
   test('receiver-acknowledged ring advances only after the phone flush succeeds', () async {
     final dir = await Directory.systemTemp.createTemp('receiver-ring');
     final journal = LocalAudioJournal(directory: dir, upload: (bytes, owner) async => {});

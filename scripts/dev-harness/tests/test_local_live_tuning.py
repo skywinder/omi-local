@@ -5,11 +5,12 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dev_harness import local_provider_relay as relay
+from dev_harness import local_provider_api, local_provider_relay as relay
 from dev_harness.local_live_tuning import Controls, Session, validate
 from dev_harness.local_providers import SettingsError
 from test_local_provider_relay import Provider, Registry, profile
@@ -25,7 +26,7 @@ def cfg(tmp_path):
     return SimpleNamespace(repo_root=tmp_path, backend_port=20000, layout=SimpleNamespace(state_root=tmp_path))
 
 
-def test_stream_controls_preserve_audio_and_acknowledge_new_values_without_reconnect(cfg):
+def test_phone_tuning_preserves_audio_and_acknowledges_new_values_without_reconnect(cfg, monkeypatch):
     class TunableProvider(Provider):
         def __init__(self):
             super().__init__()
@@ -53,7 +54,17 @@ def test_stream_controls_preserve_audio_and_acknowledge_new_values_without_recon
     app = relay.create_app(cfg, registry=registry, connector=connect)
     app.state.live_controls.capability_probe = capability
     with TestClient(app, client=('127.0.0.1', 1234)) as client:
-        initial = client.get('/tuning').json()
+        original = httpx.Client
+
+        def handle(request):
+            response = client.request(request.method, request.url.path, content=request.content)
+            return httpx.Response(response.status_code, content=response.content)
+
+        monkeypatch.setattr(local_provider_api.httpx, 'Client',
+                            lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs))
+        paired = local_provider_api.Processing(cfg)
+        initial = paired.live_tuning()
+        assert initial['supports_live_updates'] is True
         with client.websocket_connect('/asr') as socket:
             socket.receive_json()
             assert socket.receive_json() == {'type': 'live_tuning_status', 'status': 'applied',
@@ -63,17 +74,19 @@ def test_stream_controls_preserve_audio_and_acknowledge_new_values_without_recon
             changed = {'revision': initial['revision'], 'settings': {
                 'asr_coalesce_min_s': 3.5, 'max_speakers': 3, 'preview_mode': 'stable'}}
             providers[0].applied.clear()
-            result = client.post('/tuning', json=changed)
-            assert result.status_code == 200
+            saved = paired.dispatch('POST', '/api/processing/live-tuning', changed)
+            assert saved['supports_live_updates'] is True
             client.portal.call(asyncio.wait_for, providers[0].applied.wait(), 2)
             assert socket.receive_json() == {'type': 'live_tuning_status', 'status': 'applied',
-                                              'revision': result.json()['revision'], 'max_speakers': 3}
+                                              'revision': saved['revision'], 'max_speakers': 3}
             socket.send_bytes(b'\x02\x00')
             assert socket.receive_json()['buffer_transcription'] == ''
             state = client.get('/tuning').json()
             assert state['applied_sessions'] == state['active_sessions'] == 1
             assert state['failed_sessions'] == 0
-            assert client.post('/tuning', json=changed).status_code == 409
+            with pytest.raises(SettingsError) as conflict:
+                paired.dispatch('POST', '/api/processing/live-tuning', changed)
+            assert conflict.value.status == 409
             socket.send_bytes(b'')
             while socket.receive_json().get('type') != 'ready_to_stop': pass
         assert len(providers) == 1

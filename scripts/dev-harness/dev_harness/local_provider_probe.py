@@ -1,6 +1,7 @@
 """Metadata-only checks. A reachable server is not evidence of successful inference."""
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -34,8 +35,11 @@ def probe(cfg, profile, *, key='', models=False):
                        "assert importlib.util.find_spec('pyannote.audio'); "
                        "from huggingface_hub import snapshot_download; "
                        "snapshot_download(sys.argv[1],local_files_only=True)")
+            env = os.environ.copy()
+            if settings.get('speaker_cache'):
+                env['HF_HUB_CACHE'] = settings['speaker_cache']
             checked = subprocess.run([str(python), '-c', program, settings['speaker_model']],
-                                     capture_output=True, timeout=30)
+                                     env=env, capture_output=True, timeout=30)
             if checked.returncode:
                 return result('misconfigured', 'Pyannote environment or model cache unavailable. No downloads were attempted.')
             return result('available', 'Pyannote cache found. Process a recording to verify the model.',

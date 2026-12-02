@@ -163,7 +163,8 @@ def test_live_tuning_phone_requires_pairing_and_keeps_uncertain_writes_indetermi
     headers = {'Authorization': 'Bearer ' + KEY}
     assert client.get(path, headers=headers).status_code == 200
     assert str(calls[-1].url) == 'http://127.0.0.1:20001/api/processing/live-tuning'
-    body = {'revision': 0, 'max_speakers': 3}
+    body = {'revision': 0, 'settings': {'max_speakers': 3, 'asr_coalesce_min_s': 1.5, 'preview_mode': 'stable'},
+            'changed_fields': ['max_speakers', 'asr_coalesce_min_s', 'preview_mode']}
     assert client.post(path, headers=headers, json=body).status_code == 200
     assert json.loads(calls[-1].content) == body
     responses.append(httpx.ReadTimeout('synthetic-private-server-details'))

@@ -528,8 +528,6 @@ class _ArchiveRow extends StatelessWidget {
     final failed = local?['status'] == 'failed' || (local == null && row.status == ConversationStatus.failed);
     final category = conversationCategoryKey(row.structured.category);
     final showCategory = local == null && row.status == ConversationStatus.completed;
-    final useCategoryEmoji =
-        showCategory && category != 'other' && const {'', '🧠', '💬', '🎙️'}.contains(row.structured.emoji.trim());
     final status = local == null ? row.status.name : local['status'];
     final (stageAccent, stageIcon) = switch (status) {
       'failed' => (NextAccent.red, Icons.error_outline),
@@ -539,14 +537,16 @@ class _ArchiveRow extends StatelessWidget {
       'no_speech' => (NextAccent.slate, Icons.mic_off_outlined),
       _ => (NextAccent.slate, Icons.inventory_2_outlined),
     };
+    final source = recordingInput(context, row, compact: true);
     final meta = [
-      OmiDateFormat.of(context).time(started),
-      if (recordingInput(context, row).isNotEmpty) recordingInput(context, row),
       if (duration > 0) OmiDuration.compact(duration, context.l10n),
-      if (showCategory) conversationCategoryName(context, category),
+      if (source.isNotEmpty) source,
     ].join(' · ');
+    final time = OmiDateFormat.of(context).time(started);
+    final detailsStyle = OmiType.caption.copyWith(color: OmiColors.textTertiary);
+    final stageDescription = showCategory ? null : recordingStatus(context, row);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 0),
       child: Material(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.xlAll,
@@ -555,56 +555,75 @@ class _ArchiveRow extends StatelessWidget {
           onTap: () => onOpen(row.id),
           onLongPress: onHold,
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             child: Row(
               children: [
                 ExcludeSemantics(
                   // The stock failure glyph announces "summary failed". Local
                   // processing can fail earlier; its exact label is in the subtitle.
                   excluding: local != null || (failed && tile == null),
-                  child: ConversationStateTile(
-                    conversation: row,
-                    state: failed ? ConversationTileState.failed : tile,
-                    emojiOverride: useCategoryEmoji ? conversationCategories[category]!.emoji : null,
-                  ),
+                  child: ConversationStateTile(conversation: row, state: failed ? ConversationTileState.failed : tile),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        recordingTitle(context, row),
-                        style: Theme.of(context).textTheme.titleMedium,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(meta, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
-                      if (local != null || row.status != ConversationStatus.completed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(color: stageAccent.tint(context), borderRadius: OmiRadius.smAll),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(stageIcon, size: 16, color: stageAccent.of(context)),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      recordingStatus(context, row),
-                                      style: OmiType.footnote.copyWith(color: stageAccent.of(context)),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              recordingTitle(context, row),
+                              style: Theme.of(context).textTheme.titleMedium,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Text(time, key: const ValueKey('archive-row-time'), style: detailsStyle),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          if (meta.isNotEmpty)
+                            Flexible(
+                              child: Text(
+                                meta,
+                                key: const ValueKey('archive-row-details'),
+                                style: detailsStyle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          if (showCategory)
+                            Flexible(
+                              child: Padding(
+                                padding: EdgeInsetsDirectional.only(start: meta.isEmpty ? 0 : 6),
+                                child: Text(
+                                  conversationCategoryLabel(context, category),
+                                  key: const ValueKey('archive-row-category'),
+                                  style: detailsStyle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          if (stageDescription != null) ...[
+                            if (meta.isNotEmpty) const SizedBox(width: 6),
+                            Icon(stageIcon, size: 13, color: stageAccent.of(context)),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                stageDescription,
+                                style: detailsStyle.copyWith(color: stageAccent.of(context)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
                 ),

@@ -53,7 +53,13 @@ export function renderProcessing(processingRoot, summaryRoot, record) {
   }
   processingRoot.replaceChildren(list);
   const overview = typeof record.summary?.overview === 'string' ? record.summary.overview.trim() : '';
-  summaryRoot.hidden = !overview;
+  const state = rows.find(row => row.stage === 'summary')?.status;
+  const priorFailure = rows.find(row => row.stage !== 'summary' && row.status === 'failed');
+  const notes = {pending: 'Summary will appear after processing.', queued: 'Summary will appear after processing.',
+    processing: 'Generating summary…', running: 'Generating summary…', failed: 'Summary generation failed.'};
+  const note = priorFailure && (state === 'pending' || state === 'queued')
+    ? `Summary is waiting for processing. ${priorFailure.label} failed.` : notes[state];
+  summaryRoot.hidden = !overview && !note;
   summaryRoot.replaceChildren();
-  if (overview) summaryRoot.append(node('h3', '', 'Summary'), node('p', '', overview));
+  if (!summaryRoot.hidden) summaryRoot.append(node('h3', '', 'Summary'), node('p', overview ? '' : 'summary-status', overview || note));
 }

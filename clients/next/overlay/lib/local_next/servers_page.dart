@@ -6,7 +6,6 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 import 'app_identity.dart';
 import 'paired_library.dart';
-import 'processing_page.dart';
 import 'server_catalog.dart';
 import 'server_session.dart';
 import 'server_status_page.dart';
@@ -138,7 +137,6 @@ class _ServersPageState extends State<NextServersPage> {
     final active = session.active;
     final activeEntry = session.servers.where((entry) => entry.id == session.activeId).firstOrNull;
     final showForm = _editing || session.servers.isEmpty;
-    void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     void edited(String _) {
       session.clearFailure();
       if (_saved) setState(() => _saved = false);
@@ -202,23 +200,6 @@ class _ServersPageState extends State<NextServersPage> {
                       ),
                     ),
                     if (_statusExpanded) NextServerStatusPanel(library: active),
-                    ListTile(
-                      leading: const Icon(Icons.tune),
-                      title: Text(l.processing),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: session.busy
-                          ? null
-                          : () => open(
-                              LocalNextProcessingPage(
-                                client: active.processingClient(
-                                  permitsActivation: () =>
-                                      active.ownerChange.permitsCapture && !active.ownerChange.captureBusy,
-                                ),
-                                serverLabel: activeEntry.name,
-                                isRecording: () => active.ownerChange.captureBusy,
-                              ),
-                            ),
-                    ),
                   ],
                 ),
               ),

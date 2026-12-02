@@ -167,7 +167,8 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     private func loadConfig() -> Config? {
         let d = UserDefaults.standard
-        guard d.bool(forKey: "flutter.batchModeEnabled") else { return nil }
+        guard d.bool(forKey: "flutter.batchModeEnabled"),
+              !d.bool(forKey: "flutter.localDeviceCaptureStopped") else { return nil }
         guard let dir = d.string(forKey: "flutter.batchAudioDir"), !dir.isEmpty else { return nil }
         guard let raw = d.string(forKey: "flutter.nativeBleStreamConfig"),
             let data = raw.data(using: .utf8),

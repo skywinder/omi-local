@@ -7,6 +7,10 @@ Keychain. The existing app owns its pending phone recordings.
 
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
+On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending
+connection or stalled GATT discovery times out and returns to the saved-device
+reconnect flow. Explicit device disconnect cancels the outstanding attempt.
+
 The build starts from the complete Flutter app tree at the Git revision in
 [upstream.json](upstream.json). The self-hosted Flutter entry point is
 `lib/main_local_next.dart`. Upstream supplies the conversation wire model,
@@ -135,8 +139,12 @@ remaining after the first saved batch. The recording dates cover audio received
 so far. See [CV1 archive recovery](../../docs/WEARABLE_RECOVERY.md).
 
 Tap the connected server name above the archive to see service health in the
-server list. The Summary row shows the model name when the server reports it as
-ready.
+server list. Each service row opens its processing settings and shows its model
+when known. The status icon reflects server checks; unknown or stale checks are neutral.
+When Live Translation uses the Summary provider, it shows the shared model and provider status.
+
+In the conversation list, day headers give the date. Each card shows the topic
+and time above its duration, recording input and category.
 
 In **Conversations → More options → About Omi Next**, check the installed app
 version, build number and Local Git commit. Version and build number come from
@@ -152,8 +160,8 @@ uses the model name or hardware model code when the name is unavailable.
 
 In Conversations, the battery indicator opens the connected CV1. To pair a new device, open the gear and select Omi CV1. Phone and CV1 recording controls share one row.
 The capture buttons sit above the Live Transcript card, with a dedicated phone
-mic button. The active Stop button shows elapsed recording time.
-The top of Live Transcript shows the speaker limit and silence cutoff.
+mic button. CV1 mute is in the Live Transcript card while recording. The active Stop button shows elapsed recording time.
+The top of Live Transcript shows the speaker limit, silence cutoff and translation status. Tap the speaker limit or open Live settings to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
 The microphone status reports when audio has been saved on the phone, even
 while the Live transcript is waiting for text. Live stays open when silence
 ends a conversation. The selected input keeps
@@ -579,23 +587,21 @@ and imports the initial unread archive before subscribing to live audio when the
 firmware supports receiver acknowledgements. Legacy archive import remains manual. A compatible
 pendant confirms a persistent mute by readback. With older firmware, the phone stops
 receiving audio and shows hardware mute as unconfirmed. A powered-off or unreachable
-pendant can acknowledge a new hardware mute only after it reconnects.
+pendant can acknowledge a new hardware mute only after it reconnects. An unconfirmed
+mute appears as a small warning on the mute control.
 
 ## Live transcript
 
 While recording, the card above the archive filters shows the recognition status
 and the latest line or a short input notice.
-CV1 mute and **Finish & keep recording** are available above the card and in the
-full Live Transcript screen. Tap the card to open Live. The last session remains
-accessible after recording stops.
+CV1 mute is available in the card and in the full Live Transcript screen.
+Tap the card to open Live. The last session remains accessible after recording stops.
 
 Open Live while recording with the phone or CV1. The screen uses the original
 Omi transcript list and shows where live processing runs. Translation can use
-one target or two languages selected for the paired server. The Live screen
-shows the current input and elapsed time. The controls below the transcript include
-**Stop Recording** for either input. With CV1, **Finish & keep recording**
-closes the current conversation and keeps the input active for the next one.
-CV1 mute is in the same group. The speaker limit reflects the current stream
+one target or two languages selected for the paired server. The Live Translation
+settings keep the chosen languages when either switch is turned off. The Live screen
+shows the current input and elapsed time. The lower corner has a stop icon for either input and a mute icon for CV1 when applicable. The speaker limit reflects the current stream
 once confirmed, and shows the saved configuration while confirmation is pending.
 
 Next sends a frame to the paired `/v4/listen` preview socket after the journal
@@ -1076,7 +1082,7 @@ Phone-microphone speech and repeated-start reliability still need a separate che
 | Detail and playback | The paired WAV endpoint checks ownership and integrity. Next uses the original transcript viewport, Markdown renderer, section sources and search control. Older servers continue to serve the archive without the playback endpoint. A note citation opens a unique original transcript segment and can seek when audio is available. |
 | Phone capture | Shared Local journal and receipt protocol. Interruptions, airplane mode, background endurance, reinstall recovery and physical microphone acceptance require device evidence. |
 | CV1 | Next now connects a selected wearable, accepts button/audio notifications and journals complete Opus packets. Dart fences events by connection and audio subscription; switching inputs waits for the previous source's seal. Mute preserves the recording identity, seals prior audio and clears Opus context. The wire has no end marker, so the pending unconfirmed packet is discarded on Stop or loss. Physical notification delivery and background/relaunch endurance require device evidence. |
-| Processing | Live transcript and one-way/two-way translation use the paired server. Next selects prepared Live/final STT and diarization profiles, manages adapter drafts and edits the saved Live speaker limit on supported servers. Opt-in silence-based grouping runs on the paired server. Live advances on confirmed silence cuts. Editing summary/translation profiles remains open. |
+| Processing | Live transcript and one-way/two-way translation use the paired server. Next selects prepared Live/final STT and diarization profiles, manages adapter drafts and edits shared Live transcription settings on supported servers. Opt-in silence-based grouping runs on the paired server. Live advances on confirmed silence cuts. Editing summary/translation profiles remains open. |
 | Upstream product screens | Paired search, chat, folders, manual speaker labels, tasks, manually generated daily recaps, and manual goal progress are available in Next. Task suggestions cite a transcript line and require individual acceptance. These features need physical verification with an updated server. Scheduled recaps, goal suggestions and lifecycle, semantic retrieval, persistent archive chat history, automatic speaker recognition, memory and integrations remain open. Episodes, Review and Dream retain separate availability checks. |
 | Local work since the October baseline | Local donor `8ce6f0a` includes the durable capture integration. The local `sky-dev` onboarding and processing commit `a3de2ab` was merged into Next. The existing offline permissions flow, CV1 reconnect guards, pending archive and opt-in summary settings cover its functional changes. Track the later recording and summary repair branches separately. Confirm the installed build separately. |
 | Update conflicts | The standard upstream startup initializes account and cloud services. The native product includes additional extensions and shared groups. Extend the Next composition as individual dependencies become necessary. |

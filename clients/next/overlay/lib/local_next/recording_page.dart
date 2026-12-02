@@ -71,11 +71,12 @@ String recordingPhone(ServerConversation row) {
   };
 }
 
-String recordingInput(BuildContext context, ServerConversation row) {
+String recordingInput(BuildContext context, ServerConversation row, {bool compact = false}) {
   final phone = recordingPhone(row);
   final input = switch (row.source?.name) {
     'omi' => 'CV1',
-    'phone' => pairedSettingsLabel(context, 'nextPhoneInput'),
+    'phone' when !compact => pairedSettingsLabel(context, 'nextPhoneInput'),
+    'phone' when phone.isEmpty => context.l10n.phone,
     _ => '',
   };
   return [phone, input].where((s) => s.isNotEmpty).join(' · ');

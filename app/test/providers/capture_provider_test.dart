@@ -275,9 +275,12 @@ class _ButtonCaptureProvider extends CaptureProvider {
   bool failStart = false;
 
   @override
-  Future<void> streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
-    if (!userInitiated) {
-      await super.streamDeviceRecording(device: device);
+  Future<void> streamDeviceRecording({
+    BtDevice? device,
+    DeviceRecordingRequest request = DeviceRecordingRequest.attach,
+  }) async {
+    if (request != DeviceRecordingRequest.userStart) {
+      await super.streamDeviceRecording(device: device, request: request);
       return;
     }
     calls.add('start');
@@ -518,6 +521,10 @@ void main() {
     } catch (_) {
       // Ignore if already initialized by another test.
     }
+  });
+
+  setUp(() async {
+    await SharedPreferencesUtil().remove('localDeviceCaptureStopped');
   });
 
   // ------------------------------------------------------------------ //
@@ -863,7 +870,7 @@ void main() {
     expect(provider.recordingState, RecordingState.stop);
 
     // No physical BLE subscription: fail before opening a socket or claiming capture.
-    await expectLater(provider.streamDeviceRecording(userInitiated: true), throwsStateError);
+    await expectLater(provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart), throwsStateError);
     expect(provider.openCalls, 0);
     await provider.stopStreamDeviceRecording();
     expect(provider.recordingDevice, same(device));
@@ -909,7 +916,7 @@ void main() {
     });
 
     Future<_AudioPacketSocket> connectSocket() async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       codec.complete(BleAudioCodec.opusFS320);
       await pumpEventQueue();
@@ -1065,7 +1072,7 @@ void main() {
         audioCodecLoader: (_) => codec.future,
       );
       provider.updateRecordingDevice(_device(id: 'synthetic-durable', type: DeviceType.omi));
-      final starting = provider.streamDeviceRecording(userInitiated: true);
+      final starting = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       expect(audio.hasListener, isTrue);
       expect(provider.gates, isEmpty);
@@ -1111,7 +1118,7 @@ void main() {
       try {
         final start = provider.streamDeviceRecording(
           device: _device(id: 'synthetic-stt-recovery', type: DeviceType.omi),
-          userInitiated: true,
+          request: DeviceRecordingRequest.userStart,
         );
         await pumpEventQueue();
         final first = provider.connect(0);
@@ -1188,7 +1195,7 @@ void main() {
         try {
           final start = provider.streamDeviceRecording(
             device: _device(id: 'synthetic-early-failure', type: DeviceType.omi),
-            userInitiated: true,
+            request: DeviceRecordingRequest.userStart,
           );
           await pumpEventQueue();
           final socket = _AudioPacketSocket();
@@ -1254,7 +1261,7 @@ void main() {
       }
 
       try {
-        final start = provider.streamDeviceRecording(device: device, userInitiated: true);
+        final start = provider.streamDeviceRecording(device: device, request: DeviceRecordingRequest.userStart);
         await pumpEventQueue();
         final first = provider.connect(0, language: language, sttConfigId: prefs.customSttConfig.sttConfigId);
         await start;
@@ -1267,7 +1274,9 @@ void main() {
         provider.updateRecordingDevice(null);
         final resume = provider.streamDeviceRecording(
           device: device,
-          userInitiated: provider.shouldAutomaticallyStartDeviceRecording,
+          request: provider.shouldAutomaticallyStartDeviceRecording
+              ? DeviceRecordingRequest.reconnect
+              : DeviceRecordingRequest.attach,
         );
         await pumpEventQueue();
         audio.add([0, 0, 0, 0x78, 2]);
@@ -1497,7 +1506,7 @@ void main() {
       );
       final start = provider.streamDeviceRecording(
         device: _device(id: 'synthetic-session-clock', type: DeviceType.omi),
-        userInitiated: true,
+        request: DeviceRecordingRequest.userStart,
       );
       await pumpEventQueue();
       provider.connect(0);
@@ -1780,7 +1789,7 @@ void main() {
     }
 
     test('captures before codec and socket readiness, then sends FIFO once', () async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       expect(audio.hasListener, isTrue);
       expect(provider.recordingState, RecordingState.deviceRecord);
@@ -1808,7 +1817,11 @@ void main() {
 
     test('automatic Omi capture resumes after BLE disconnect and respects explicit Stop', () async {
       expect(provider.shouldAutomaticallyStartDeviceRecording, isTrue);
-      final start = provider.streamDeviceRecording(userInitiated: provider.shouldAutomaticallyStartDeviceRecording);
+      final start = provider.streamDeviceRecording(
+        request: provider.shouldAutomaticallyStartDeviceRecording
+            ? DeviceRecordingRequest.reconnect
+            : DeviceRecordingRequest.attach,
+      );
       await reachSocket();
       final first = provider.connect(0);
       await start;
@@ -1817,7 +1830,9 @@ void main() {
       expect(provider.shouldAutomaticallyStartDeviceRecording, isTrue);
       final resume = provider.streamDeviceRecording(
         device: _device(id: 'synthetic-buffered', type: DeviceType.omi),
-        userInitiated: provider.shouldAutomaticallyStartDeviceRecording,
+        request: provider.shouldAutomaticallyStartDeviceRecording
+            ? DeviceRecordingRequest.reconnect
+            : DeviceRecordingRequest.attach,
       );
       await pumpEventQueue();
       // The connected socket can be retained, but the audio source is reattached.
@@ -1840,8 +1855,87 @@ void main() {
       expect(first.packets.first, [11]);
     });
 
+    test('Stop fences a reconnect still waiting for the Omi button subscription', () async {
+      provider.dispose();
+      final buttons = StreamController<List<int>>.broadcast();
+      addTearDown(buttons.close);
+      final subscribing = Completer<void>();
+      final release = Completer<void>();
+      provider = _BufferedStartProvider(
+        buttonListenerLoader: (_, callback) async {
+          subscribing.complete();
+          await release.future;
+          return buttons.stream.listen(callback);
+        },
+        audioListenerLoader: (_, callback) async => audio.stream.listen(callback),
+        audioCodecLoader: (_) async => BleAudioCodec.opusFS320,
+      );
+      final reconnect = provider.streamDeviceRecording(
+        device: _device(id: 'synthetic-buffered', type: DeviceType.omi),
+        request: DeviceRecordingRequest.reconnect,
+      );
+      await subscribing.future;
+      await provider.stopStreamDeviceRecording();
+      release.complete();
+      await reconnect;
+      expect(provider.shouldAutomaticallyStartDeviceRecording, isFalse);
+      expect(provider.gates, isEmpty);
+      expect(buttons.hasListener, isTrue);
+      expect(audio.hasListener, isFalse);
+    });
+
+    for (final startWithButton in [false, true]) {
+      test('local Stop survives relaunch until ${startWithButton ? 'the Omi button' : 'a user Start'}', () async {
+        final device = _device(id: 'synthetic-buffered', type: DeviceType.omi);
+        // An upgraded install has no saved intent and can still start on connection.
+        final firstStart = provider.streamDeviceRecording(device: device, request: DeviceRecordingRequest.reconnect);
+        await reachSocket();
+        final first = provider.connect(0);
+        await firstStart;
+        await provider.stopStreamDeviceRecording();
+        expect(first.stopped, isTrue);
+        provider.dispose();
+        await SharedPreferencesUtil.reload();
+
+        final buttons = StreamController<List<int>>.broadcast(sync: true);
+        addTearDown(buttons.close);
+        provider = _BufferedStartProvider(
+          buttonListenerLoader: (_, callback) async => buttons.stream.listen(callback),
+          audioListenerLoader: (_, callback) async => audio.stream.listen(callback),
+          audioCodecLoader: (_) async => BleAudioCodec.opusFS320,
+        );
+        await provider.streamDeviceRecording(device: device);
+        await provider.streamDeviceRecording(device: device, request: DeviceRecordingRequest.reconnect);
+        expect(provider.shouldAutomaticallyStartDeviceRecording, isFalse);
+        expect(provider.recordingState, RecordingState.stop);
+        expect(buttons.hasListener, isTrue);
+        expect(audio.hasListener, isFalse);
+        expect(provider.gates, isEmpty);
+
+        Future<dynamic>? manualStart;
+        if (startWithButton) {
+          buttons.add([OmiButtonEvent.singleTap.code, 0, 0, 0]);
+        } else {
+          manualStart = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
+        }
+        await pumpEventQueue();
+        final second = provider.connect(0);
+        await manualStart;
+        await pumpEventQueue();
+        audio.add([0, 0, 0, 33]);
+        await pumpEventQueue();
+        expect(second.packets, [
+          [33],
+        ]);
+        await SharedPreferencesUtil.reload();
+        expect(provider.shouldAutomaticallyStartDeviceRecording, isTrue);
+        await provider.stopStreamDeviceRecording(cleanDevice: true);
+        expect(provider.shouldAutomaticallyStartDeviceRecording, isTrue);
+      });
+    }
+
     test('Stop during connect drains accepted audio and keeps the next session separate', () async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       audio.add([0, 0, 0, 11]);
       await reachSocket();
@@ -1851,7 +1945,7 @@ void main() {
       expect(provider.recordingState, RecordingState.stop);
       expect(provider.activeRecordingSource, isNull);
       audio.add([1, 0, 0, 99]);
-      final nextStart = provider.streamDeviceRecording(userInitiated: true);
+      final nextStart = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       final first = provider.connect(0);
       await start;
       await stop;
@@ -1871,7 +1965,7 @@ void main() {
     });
 
     test('failed socket clears the buffered session and stops its audio subscription', () async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       final failure = expectLater(start, throwsStateError);
       await pumpEventQueue();
       audio.add([0, 0, 0, 11]);
@@ -1886,7 +1980,7 @@ void main() {
     });
 
     test('disconnect during connect closes a late socket without sending old audio', () async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       audio.add([0, 0, 0, 11]);
       await reachSocket();
@@ -1902,7 +1996,7 @@ void main() {
     });
 
     test('pause during connect preserves accepted audio without restarting input', () async {
-      final start = provider.streamDeviceRecording(userInitiated: true);
+      final start = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
       await pumpEventQueue();
       audio.add([0, 0, 0, 11]);
       await reachSocket();
@@ -2126,7 +2220,7 @@ void main() {
       await audio.close();
     });
     final device = _device(id: 'synthetic-omi', type: DeviceType.omi);
-    final omiStart = provider.streamDeviceRecording(device: device, userInitiated: true);
+    final omiStart = provider.streamDeviceRecording(device: device, request: DeviceRecordingRequest.userStart);
     while (provider.gates.isEmpty) {
       await Future<void>.delayed(Duration.zero);
     }
@@ -2149,7 +2243,7 @@ void main() {
     await provider.streamDeviceRecording(device: device);
     expect(provider.recordingState, RecordingState.record);
     expect(provider.gates, hasLength(2));
-    final nextOmi = provider.streamDeviceRecording(userInitiated: true);
+    final nextOmi = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
     while (provider.gates.length < 3) {
       await Future<void>.delayed(Duration.zero);
     }

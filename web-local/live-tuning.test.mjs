@@ -49,11 +49,12 @@ test('slider and number share values; release writes once and waits for server a
   slider.fire('change'); await settle();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].settings.asr_coalesce_min_s, 3.5);
+  assert.ok(ui.root.all().filter(n => n.tag === 'button').every(n => n.hidden && n.type !== 'submit'));
   assert.deepEqual(calls[0].changed_fields, ['asr_coalesce_min_s']);
   assert.match(ui.root.textContent, /Applying to the current stream/);
   state.applied_sessions = 1;
   await ui.refresh();
-  assert.match(ui.root.textContent, /Applied. New segments/);
+  assert.match(ui.root.textContent, /Applied to active streams/);
   const speakers = ui.field('max_speakers'); speakers.value = '3'; speakers.fire('input');
   assert.equal(ui.slider('Maximum speakers').value, '3');
   speakers.fire('change'); await settle();
@@ -61,20 +62,27 @@ test('slider and number share values; release writes once and waits for server a
   assert.deepEqual(calls[1].changed_fields, ['max_speakers']);
 });
 
-test('conflict and unavailable server never masquerade as applied controls', async t => {
+test('a conflict loads the server revision without replaying the edit', async t => {
+  let writes = 0;
   const ui = setup(t, async (_path, body) => {
-    if (body) throw new Error('Settings changed. Reload the values.');
-    return initial();
+    if (body) {
+      writes++;
+      throw Object.assign(new Error('Settings changed.'), {status: 409});
+    }
+    return writes ? {...initial(), revision: 2, settings: {...initial().settings, max_speakers: 3}} : initial();
   });
   await ui.refresh();
   const input = ui.field('asr_coalesce_min_s'); input.value = '4'; input.fire('change');
   await settle();
-  assert.match(ui.root.textContent, /Settings changed/);
-  assert.equal(ui.fields.disabled, true);
-  assert.doesNotMatch(ui.root.textContent, /Applied./);
+  assert.match(ui.root.textContent, /Settings changed elsewhere. Latest values loaded/);
+  assert.equal(ui.fields.disabled, false);
+  assert.equal(Number(input.value), 2);
+  assert.equal(Number(ui.field('max_speakers').value), 3);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(ui.root.textContent, /Applied to active streams/);
   assert.match(tuningStatus({...initial(), failed_sessions: 1}), /did not confirm/);
-  assert.match(tuningStatus({...initial(), active_sessions: 0}), /next recording/);
-  assert.match(tuningStatus({...initial(), pending_sessions: 1}), /next recording/);
+  assert.match(tuningStatus({...initial(), active_sessions: 0}), /new Live streams/g);
+  assert.match(tuningStatus({...initial(), pending_sessions: 1}), /new Live streams/g);
   assert.match(tuningStatus({available: false}), /unavailable/);
 });
 
@@ -95,5 +103,32 @@ test('a stale background refresh cannot overwrite a confirmed slider change', as
   assert.equal(writes[0].settings.asr_coalesce_min_s, 4);
   finishRefresh(initial()); await refreshing;
   assert.equal(Number(slider.value), 4);
-  assert.match(ui.root.textContent, /Applied./);
+  assert.match(ui.root.textContent, /Applied to active streams/);
+});
+
+test('a lost save response can be confirmed by the next read and reload failure exposes retry', async t => {
+  let state = initial(), offline = false, writes = 0;
+  const ui = setup(t, async (_path, body) => {
+    if (body) {
+      writes++;
+      state = {...state, revision: 2, settings: body.settings};
+      offline = true;
+      throw new Error('Lost connection');
+    }
+    if (offline) throw new Error('Offline');
+    return state;
+  });
+  await ui.refresh();
+  const input = ui.field('asr_coalesce_min_s'); input.value = '4'; input.fire('change');
+  await settle();
+  const retry = ui.root.all().find(n => n.tag === 'button');
+  assert.equal(retry.hidden, false);
+  assert.equal(ui.fields.disabled, true);
+  offline = false;
+  await retry.onclick();
+  assert.equal(retry.hidden, true);
+  assert.equal(ui.fields.disabled, false);
+  assert.equal(Number(input.value), 4);
+  assert.equal(writes, 1);
+  assert.match(ui.root.textContent, /Applied to active streams/);
 });

@@ -22,8 +22,16 @@ finishes the phone session. Home entry/BLE reconnect must not take over phone au
 Local Omi starts automatically on device connection unless explicitly stopped or
 muted; transient BLE loss must invalidate the old subscription/state without
 changing that intent. A selected phone mic keeps ownership across BLE reconnect.
+Explicit legacy Omi Stop persists across relaunch and prevents native batch capture;
+only an explicit Start clears it. Reconnect and screen attachment must preserve it.
 Adapter-off/reset events invalidate the transport even without a peripheral
 disconnect callback; queued device-ready cannot restore it while the radio is off.
+For the legacy native Omi transport, each new audio-listener group renews the
+notification request and its bounded first-packet retry; concurrent listeners share
+the request, and the last cancellation stops the retry timer.
+An iOS CV1 handshake replays the same native request on a bounded foreground
+schedule. Restored peripherals wait for Bluetooth power; GATT discovery retries
+only unfinished work and never replays flash-drain or RSSI setup on readiness refresh.
 On iOS radio-on, retry known peripherals through the existing native reconnect
 policy; preserve manual disconnect and rebuild notification subscriptions.
 A paired live-preview socket belongs to its durable recording. After BLE loss

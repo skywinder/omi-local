@@ -359,6 +359,46 @@ def test_parakeet_subwords_preserve_text_and_actual_speaker_boundaries():
         local_parakeet.timed_words([SimpleNamespace(text='bad', start=0, end=float('nan'))], 2)
 
 
+def test_parakeet_restores_punctuation_from_sentence_without_losing_timings():
+    sentence = SimpleNamespace(text='Hello there, friend.', tokens=[
+        SimpleNamespace(text=' Hello', start=0.0, end=0.3),
+        SimpleNamespace(text=' there', start=0.3, end=0.7),
+        SimpleNamespace(text=' friend,.', start=0.8, end=1.2),
+    ])
+    # A punctuation token sorted with another word must not change the words.
+    words = local_parakeet.sentence_words(sentence, 2)
+    assert [word['word'] for word in words] == ['Hello', 'there,', 'friend.']
+    assert [(word['start'], word['end']) for word in words] == [(0.0, 0.3), (0.3, 0.7), (0.8, 1.2)]
+    sentence.text = 'Hello someone, friend.'
+    with pytest.raises(ValueError, match='Subword text'):
+        local_parakeet.sentence_words(sentence, 2)
+    sentence.text = 'Hello there friend.'
+    with pytest.raises(ValueError, match='Subword text'):
+        local_parakeet.sentence_words(sentence, 2)
+
+
+def test_parakeet_managed_cache_overrides_ambient_hub_cache(monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', '/synthetic/ambient')
+    engine = local_stt.EngineConfig(engine='parakeet-mlx', assets_path='/synthetic/managed')
+    assert local_stt.model_environment(engine)['HF_HUB_CACHE'] == '/synthetic/managed'
+    assert local_stt.model_environment(local_stt.EngineConfig())['HF_HUB_CACHE'] == '/synthetic/ambient'
+
+
+def test_parakeet_rejects_changed_managed_runtime_before_inference(tmp_path, monkeypatch):
+    runtime = tmp_path / 'parakeet-managed'
+    runtime.mkdir()
+    (runtime / '.omi-parakeet-managed').write_text('omi-parakeet-managed-v1\n')
+    python = runtime / 'python'
+    python.write_text('synthetic')
+    python.chmod(0o700)
+    monkeypatch.setattr(local_stt.shutil, 'which', lambda _: '/synthetic/ffmpeg')
+    monkeypatch.setattr(local_stt, 'ffmpeg_library_path', lambda _: '')
+    engine = local_stt.EngineConfig(engine='parakeet-mlx', python=str(python),
+                                    assets_path=str(runtime / 'cache'), runtime_revision='old')
+    with pytest.raises(local_stt.TranscriptionError, match='runtime changed'):
+        local_stt.check_model(engine)
+
+
 @pytest.mark.parametrize('explicit', [False, True])
 def test_model_finds_ffmpeg_in_another_prefix_or_respects_override(tmp_path, monkeypatch, explicit):
     prefix = tmp_path / 'Other Brew' / 'ffmpeg@7'
@@ -867,6 +907,40 @@ def test_summary_retries_one_overlong_reply_concisely(tmp_path, monkeypatch):
     output = local_pipeline.summarize_text(snapshot, '', 'Synthetic transcript', tmp_path, local_stt.atomic_json)
     assert output['overview'] == 'Shortened recap'
     assert len(prompts) == 2 and 'Rewrite concisely' in prompts[-1]
+
+
+def test_summary_retries_truncated_response_and_reuses_valid_checkpoint(tmp_path, monkeypatch):
+    from dev_harness import local_pipeline
+    requests = []
+    def respond(_client, _url, **kwargs):
+        requests.append(kwargs['json'])
+        if len(requests) == 1:
+            return {'choices': [{'finish_reason': 'length', 'message': {'content': '{'}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(
+            {'title': 'Synthetic', 'overview': 'Short result'})}}]}
+    monkeypatch.setattr(local_pipeline.transport, 'post_json', respond)
+    snapshot = {'settings': {'base_url': 'https://summary.example/v1', 'model': 'fixture'}}
+    args = (snapshot, '', 'Synthetic transcript', tmp_path, local_stt.atomic_json)
+    assert local_pipeline.summarize_text(*args)['overview'] == 'Short result'
+    assert local_pipeline.summarize_text(*args)['overview'] == 'Short result'
+    assert len(requests) == 2
+    assert requests[0]['messages'][1] == requests[1]['messages'][1]
+    assert 'Rewrite concisely' in requests[1]['messages'][0]['content']
+
+
+def test_summary_does_not_cache_a_second_overlong_response(tmp_path, monkeypatch):
+    from dev_harness import local_pipeline
+    calls = []
+    def respond(_client, _url, **kwargs):
+        calls.append(kwargs['json'])
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(
+            {'title': 'Synthetic', 'overview': 'x' * 4001})}}]}
+    monkeypatch.setattr(local_pipeline.transport, 'post_json', respond)
+    snapshot = {'settings': {'base_url': 'https://summary.example/v1', 'model': 'fixture'}}
+    with pytest.raises(local_pipeline.SummaryTooLong):
+        local_pipeline.summarize_text(snapshot, '', 'Synthetic transcript', tmp_path, local_stt.atomic_json)
+    assert len(calls) == 2
+    assert not list((tmp_path / 'summaries').glob('*.json'))
 
 
 @pytest.mark.parametrize('response', [

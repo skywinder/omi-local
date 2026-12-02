@@ -16,6 +16,7 @@ import 'package:omi/local_next/recording_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/ui/components/omi_partial_notice.dart';
+import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/widgets/transcript.dart';
 
 const _firstId = '00000000-0000-4000-8000-000000000001';
@@ -554,7 +555,9 @@ void main() {
     );
     final library = _ArchiveLibrary((_) async => (rows: [row], consumed: 1, partial: false, more: false), row);
     await _show(tester, library);
-    expect(find.textContaining('iPhone Air · Phone microphone'), findsOneWidget);
+    final details = tester.widget<Text>(find.byKey(const ValueKey('archive-row-details'))).data!;
+    expect(details, endsWith('iPhone Air'));
+    expect(details, isNot(contains('Phone microphone')));
     expect(find.textContaining('HTTP 503'), findsOneWidget);
     final failureIcon = tester.widget<Icon>(find.byIcon(Icons.error_outline).last);
     expect(failureIcon.color, tester.widget<Text>(find.textContaining('HTTP 503')).style!.color);
@@ -630,6 +633,10 @@ void main() {
   testWidgets('category labels retain the subject emoji and filtering can reach older matching recordings', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     final time = DateTime.utc(2026, 1, 2);
     final work = _row(_firstId, 'Work recording', time, category: 'work', emoji: '💻');
     final personal = _row(_secondId, 'Older personal recording', time, category: 'personal', emoji: '🎙️');
@@ -639,7 +646,22 @@ void main() {
     addTearDown(library.close);
     await _show(tester, library);
     expect(find.text('💻'), findsOneWidget);
-    expect(find.textContaining('· Work'), findsOneWidget);
+    final workCard = find.byKey(const ValueKey(_firstId));
+    Finder inWork(String key) => find.descendant(of: workCard, matching: find.byKey(ValueKey(key)));
+    final category = inWork('archive-row-category');
+    expect(tester.widget<Text>(category).data, '💼 Work');
+    final title = find.text('Work recording');
+    final timeLabel = inWork('archive-row-time');
+    final details = inWork('archive-row-details');
+    final dates = OmiDateFormat.of(tester.element(title));
+    expect(tester.widget<Text>(timeLabel).data, dates.time(time.toLocal()));
+    expect(find.text(dates.date(time.toLocal())), findsNothing);
+    expect(tester.widget<Text>(title).maxLines, 1);
+    expect(tester.widget<Text>(details).maxLines, 1);
+    expect(tester.widget<Text>(details).data, contains('Phone'));
+    expect(tester.getTopLeft(timeLabel).dx, greaterThan(tester.getTopLeft(title).dx));
+    expect(tester.getTopLeft(details).dy, greaterThanOrEqualTo(tester.getBottomLeft(title).dy));
+    expect(tester.getCenter(details).dy, tester.getCenter(category).dy);
     await tester.tap(find.byKey(const ValueKey('archive-category')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'person');
@@ -650,7 +672,7 @@ void main() {
     expect(find.text('Work recording'), findsNothing);
     expect(library.offsets, [0, 1, 0, 1]);
     expect(find.text('Older personal recording'), findsOneWidget);
-    expect(find.text('👤'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('archive-row-category'))).data, '👤 Personal');
   });
 
   testWidgets('scrolling near the end automatically loads the next archive page once', (tester) async {
@@ -764,7 +786,7 @@ void main() {
       [_firstId, _secondId],
     ]);
     expect(find.textContaining('Assigned 1 · Already categorized 1'), findsOneWidget);
-    expect(find.textContaining('· Technology'), findsOneWidget);
+    expect(find.text('💻 Technology'), findsOneWidget);
     expect(find.text('💾'), findsOneWidget);
   });
 

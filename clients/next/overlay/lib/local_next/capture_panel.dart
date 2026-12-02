@@ -698,20 +698,31 @@ class LocalNextCaptureControls extends StatelessWidget {
     );
   }
 
-  Widget _finish(BuildContext context) => TextButton.icon(
-    key: const ValueKey('next-cv1-finish'),
-    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-    icon: const Icon(Icons.skip_next),
-    label: Text(pairedSettingsLabel(context, 'nextFinishShort')),
-    onPressed: inputs.switching || !inputs.cv1.canFinish ? null : inputs.cv1.finishConversation,
-  );
-
   Widget _mute(BuildContext context) {
     final muted = inputs.cv1.intent == Cv1CaptureIntent.muted;
     final l = context.l10n;
+    final unconfirmed = muted && inputs.cv1.hardwareMuteConfirmed == false;
     return IconButton(
-      tooltip: muted ? l.unmute : l.mute,
-      icon: Icon(muted ? Icons.mic_off : Icons.mic),
+      tooltip: unconfirmed
+          ? '${l.unmute} · ${pairedSettingsLabel(context, 'nextHardwareMuteUnknown')}'
+          : (muted ? l.unmute : l.mute),
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(muted ? Icons.mic_off : Icons.mic),
+          if (unconfirmed)
+            Positioned(
+              right: -4,
+              bottom: -3,
+              child: Icon(
+                Icons.error,
+                key: const ValueKey('next-mute-unconfirmed'),
+                size: 13,
+                color: NextAccent.amber.of(context),
+              ),
+            ),
+        ],
+      ),
       onPressed: inputs.switching ? null : inputs.cv1.toggleMute,
     );
   }
@@ -732,12 +743,7 @@ class LocalNextCaptureControls extends StatelessWidget {
     return null;
   }
 
-  List<Widget> _liveControls(BuildContext context) => [
-    if (inputs.cv1.active) ...[
-      Tooltip(message: pairedSettingsLabel(context, 'nextFinishContinue'), child: _finish(context)),
-      _mute(context),
-    ],
-  ];
+  List<Widget> _liveControls(BuildContext context) => [if (inputs.cv1.active) _mute(context)];
 
   Future<void> _importPendant(BuildContext context, Cv1Connection link) async {
     final target = link.importTarget;
@@ -1025,11 +1031,13 @@ class LocalNextCaptureControls extends StatelessWidget {
                     ),
                     ListTile(
                       leading: const Icon(Icons.groups_outlined),
-                      title: Text(pairedSettingsLabel(context, 'liveSpeakerLimit')),
+                      title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => showModalBottomSheet<void>(
                         context: context,
-                        builder: (_) => NextLiveTuningSheet(library: library),
+                        isScrollControlled: true,
+                        builder: (_) =>
+                            NextLiveTuningSheet(library: library, preview: inputs.isRecording ? inputs.preview : null),
                       ),
                     ),
                   ],
@@ -1155,7 +1163,7 @@ class LocalNextCaptureControls extends StatelessWidget {
       builder: (context, _) => Column(
         children: [
           _recordingActions(context),
-          if (cv1.active)
+          if (cv1.active && inputs.preview == null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
               child: Align(
@@ -1172,10 +1180,6 @@ class LocalNextCaptureControls extends StatelessWidget {
             })
           else if (link.audioFailed)
             Text(l.captureRecordingError(l.bluetooth)),
-          if (cv1.hardwareMuteConfirmed == false && !cv1.wantsAudio)
-            Text(pairedSettingsLabel(context, 'nextHardwareMuteUnknown')),
-          if (cv1.hardwareMuteConfirmed == true && !cv1.wantsAudio)
-            Text(pairedSettingsLabel(context, 'nextHardwareMuteConfirmed')),
           if (capture.problem != null)
             Text(switch (capture.problem!) {
               CaptureProblem.permission => l.onboardingMicrophoneRequired,

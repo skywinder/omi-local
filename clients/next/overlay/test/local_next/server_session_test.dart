@@ -27,6 +27,15 @@ class _Pair extends PairedLibrary {
   );
 
   @override
+  Future<Map<String, dynamic>> readProcessing() async => {
+    'revision': 0,
+    'profiles': [],
+    'effective': {
+      'summary': {'name': 'Text provider', 'settings': {}},
+    },
+  };
+
+  @override
   Future<void> verify() async {
     await probe(origin.host);
     verified = true;
@@ -149,7 +158,7 @@ void main() {
       final rejectedOld = old.onKeyRejected!;
       await tester.tap(find.byKey(const ValueKey('archive-servers')));
       await tester.pumpAndSettle();
-      expect(find.text('Model Ready (test-summary-model)'), findsOneWidget);
+      expect(find.text('test-summary-model'), findsOneWidget);
       expect(find.byKey(ValueKey('server-entry-${office.id}')), findsOneWidget);
       await _click(tester, 'server-entry-${home.id}');
       expect(find.byKey(const ValueKey('next-server-stage-summary')), findsNothing);

@@ -57,6 +57,7 @@ class EngineConfig:
     speaker_revision: str = 'exclusive-v1'
     speaker_model: str = ''
     speaker_python: str = ''
+    speaker_cache: str = ''
     speaker_device: str = 'cpu'
     speaker_threads: int = 4
     speaker_count: int = 0
@@ -174,7 +175,7 @@ class EngineConfig:
         return engine
 
     def profile(self):
-        excluded = {'python', 'library_path', 'assets_path', 'speaker_python', 'credential_store'}
+        excluded = {'python', 'library_path', 'assets_path', 'speaker_python', 'speaker_cache', 'credential_store'}
         if self.pipeline is None:
             excluded.add('pipeline')
         if not self.speaker_model:
@@ -278,6 +279,8 @@ def ffmpeg_library_path(engine: EngineConfig) -> str:
 def model_environment(engine: EngineConfig) -> dict[str, str]:
     cache_keys = ('HF_HOME', 'HF_HUB_CACHE', 'TRANSFORMERS_CACHE', 'TORCH_HOME', 'XDG_CACHE_HOME', 'NLTK_DATA')
     env = {key: os.environ[key] for key in ('HOME', 'PATH', 'TMPDIR', 'LANG', *cache_keys) if key in os.environ}
+    if engine.engine == 'parakeet-mlx' and engine.assets_path:
+        env['HF_HUB_CACHE'] = engine.assets_path
     if libraries := ffmpeg_library_path(engine):
         env['DYLD_LIBRARY_PATH'] = libraries
     env.update({
@@ -340,6 +343,11 @@ def check_model(engine: EngineConfig) -> Path:
         raise TranscriptionError('Configured local STT Python or ffmpeg is unavailable')
     env = model_environment(engine)
     if engine.engine == 'parakeet-mlx':
+        managed = Path(engine.assets_path).parent if engine.assets_path else None
+        if managed and (managed / '.omi-parakeet-managed').is_file():
+            from . import parakeet_install
+            if engine.runtime_revision != parakeet_install.ENGINE_REVISION:
+                raise TranscriptionError('Managed Parakeet runtime changed after the job was prepared')
         command = [str(python), str(Path(__file__).with_name('local_parakeet.py')), '--check',
                    '--model', engine.model, '--diarization-model', engine.diarization_model]
         probe = subprocess.run(command, env=env, capture_output=True, text=True, timeout=90)
@@ -479,6 +487,8 @@ def apply_diarization(engine, audio, folder, manifest, raw):
         if engine.speaker_count:
             command.extend(['--num-speakers', str(engine.speaker_count)])
         env = model_environment(engine)
+        if engine.speaker_cache:
+            env['HF_HUB_CACHE'] = engine.speaker_cache
         result = subprocess.run(stt_install.offline_command(command, env), env=env,
                                 capture_output=True, timeout=3600)
         if result.returncode or not output.is_file():

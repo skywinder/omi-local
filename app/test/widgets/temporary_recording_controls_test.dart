@@ -27,10 +27,10 @@ import 'package:omi/utils/enums.dart';
 
 class _Capture extends CaptureProvider {
   _Capture()
-      : super(
-          inProgressConversationLoader: () async {},
-          conversationLocationCapture: ConversationLocationCapture(isLocationServiceEnabled: () async => false),
-        );
+    : super(
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: ConversationLocationCapture(isLocationServiceEnabled: () async => false),
+      );
   final calls = <String>[];
   bool deviceConnected = true;
   bool muted = false;
@@ -58,8 +58,11 @@ class _Capture extends CaptureProvider {
   @override
   bool get isPaused => muted;
   @override
-  Future<void> streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
-    calls.add('start:$userInitiated');
+  Future<void> streamDeviceRecording({
+    BtDevice? device,
+    DeviceRecordingRequest request = DeviceRecordingRequest.attach,
+  }) async {
+    calls.add('start:${request == DeviceRecordingRequest.userStart}');
     await startGate?.future;
     if (failStart) throw StateError('Synthetic start failure');
     muted = false;
@@ -127,11 +130,11 @@ class _IdleDevice extends ChangeNotifier implements DeviceProvider {
 }
 
 Widget _app(Widget child) => MaterialApp(
-      locale: const Locale('ru'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(body: SizedBox(width: 320, child: child)),
-    );
+  locale: const Locale('ru'),
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: Scaffold(body: SizedBox(width: 320, child: child)),
+);
 
 void main() {
   setUp(() async {
@@ -141,7 +144,9 @@ void main() {
   });
   tearDown(() => Env.setRuntimeModeForTesting(null));
 
-  testWidgets('local live page advances elapsed timer during an audio gap and keeps paused status and Stop', (tester) async {
+  testWidgets('local live page advances elapsed timer during an audio gap and keeps paused status and Stop', (
+    tester,
+  ) async {
     final capture = _Capture();
     final device = _IdleDevice();
     addTearDown(capture.dispose);
@@ -186,24 +191,23 @@ void main() {
     addTearDown(capture.dispose);
     addTearDown(device.dispose);
     capture.updateRecordingState(RecordingState.deviceRecord);
-    capture.onMessageEventReceived(MessageServiceStatusEvent(
-      status: 'stt_failed',
-      provider: 'local_live_preview',
-      reason: 'busy',
-      retryable: false,
-    ));
-    await tester.pumpWidget(MultiProvider(
-      providers: [
-        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-        ChangeNotifierProvider<DeviceProvider>.value(value: device),
-      ],
-      child: const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ConversationCapturingPage(),
+    capture.onMessageEventReceived(
+      MessageServiceStatusEvent(status: 'stt_failed', provider: 'local_live_preview', reason: 'busy', retryable: false),
+    );
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+          ChangeNotifierProvider<DeviceProvider>.value(value: device),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ConversationCapturingPage(),
+        ),
       ),
-    ));
+    );
     await tester.pump();
     expect(find.text('Transcription unavailable'), findsOneWidget);
     expect(find.text('Listening'), findsNothing);
@@ -224,13 +228,17 @@ void main() {
     final calls = _IdleCalls();
     addTearDown(capture.dispose);
     addTearDown(calls.dispose);
-    await tester.pumpWidget(_app(MultiProvider(
-      providers: [
-        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-        ChangeNotifierProvider<PhoneCallProvider>.value(value: calls),
-      ],
-      child: const ConversationCaptureWidget(),
-    )));
+    await tester.pumpWidget(
+      _app(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+            ChangeNotifierProvider<PhoneCallProvider>.value(value: calls),
+          ],
+          child: const ConversationCaptureWidget(),
+        ),
+      ),
+    );
     await tester.pump();
     expect(find.text('Запись не идёт'), findsOneWidget);
     expect(find.text('Listening'), findsNothing);
@@ -268,19 +276,24 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('transcript page uses the same idle and paused states instead of unconditional Listening',
-      (tester) async {
+  testWidgets('transcript page uses the same idle and paused states instead of unconditional Listening', (
+    tester,
+  ) async {
     final capture = _Capture();
     final device = _IdleDevice();
     addTearDown(capture.dispose);
     addTearDown(device.dispose);
-    await tester.pumpWidget(_app(MultiProvider(
-      providers: [
-        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-        ChangeNotifierProvider<DeviceProvider>.value(value: device),
-      ],
-      child: const ConversationCapturingPage(),
-    )));
+    await tester.pumpWidget(
+      _app(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+            ChangeNotifierProvider<DeviceProvider>.value(value: device),
+          ],
+          child: const ConversationCapturingPage(),
+        ),
+      ),
+    );
     await tester.pump();
     expect(tester.widget<Text>(find.byKey(const Key('local_capture_page_state'))).data, 'Запись не идёт');
     capture.buttonEvent = OmiButtonEvent.released;
@@ -298,17 +311,17 @@ void main() {
 
   testWidgets('source label follows the current input and clears when capture stops', (tester) async {
     Widget sourceApp(ConversationSource? source, {String language = 'ru', double scale = 1}) => MaterialApp(
-          locale: Locale(language),
-          theme: ThemeData(platform: TargetPlatform.iOS),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: MediaQuery(
-              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-              child: SizedBox(width: 240, child: RecordingSourceLabel(source: source)),
-            ),
-          ),
-        );
+      locale: Locale(language),
+      theme: ThemeData(platform: TargetPlatform.iOS),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: SizedBox(width: 240, child: RecordingSourceLabel(source: source)),
+        ),
+      ),
+    );
 
     await tester.pumpWidget(sourceApp(ConversationSource.omi));
     await tester.pumpAndSettle();
@@ -334,10 +347,14 @@ void main() {
   testWidgets('start, mute, unmute and stop use existing functions; idle mute is disabled', (tester) async {
     final capture = _Capture();
     addTearDown(capture.dispose);
-    await tester.pumpWidget(_app(ListenableBuilder(
-      listenable: capture,
-      builder: (_, __) => TemporaryRecordingControls(provider: capture),
-    )));
+    await tester.pumpWidget(
+      _app(
+        ListenableBuilder(
+          listenable: capture,
+          builder: (_, __) => TemporaryRecordingControls(provider: capture),
+        ),
+      ),
+    );
     final start = find.byKey(const Key('temporary_start_recording'));
     final stop = find.byKey(const Key('temporary_stop_recording'));
     final mute = find.byKey(const Key('temporary_recording_mute'));
@@ -390,10 +407,9 @@ void main() {
   testWidgets('home microphone failure shows feedback without opening the capture page', (tester) async {
     final capture = _Capture()..failStart = true;
     addTearDown(capture.dispose);
-    await tester.pumpWidget(_app(ChangeNotifierProvider<CaptureProvider>.value(
-      value: capture,
-      child: const HomeRecordButton(),
-    )));
+    await tester.pumpWidget(
+      _app(ChangeNotifierProvider<CaptureProvider>.value(value: capture, child: const HomeRecordButton())),
+    );
     await tester.tap(find.byType(HomeRecordButton));
     await tester.pumpAndSettle();
     expect(capture.calls, ['phone:start']);
@@ -405,10 +421,9 @@ void main() {
   testWidgets('home button stops an interrupted phone session while Omi stays connected', (tester) async {
     final capture = _Capture()..updateRecordingState(RecordingState.interrupted);
     addTearDown(capture.dispose);
-    await tester.pumpWidget(_app(ChangeNotifierProvider<CaptureProvider>.value(
-      value: capture,
-      child: const HomeRecordButton(),
-    )));
+    await tester.pumpWidget(
+      _app(ChangeNotifierProvider<CaptureProvider>.value(value: capture, child: const HomeRecordButton())),
+    );
     await tester.tap(find.byIcon(Icons.stop_rounded));
     await tester.pumpAndSettle();
     expect(capture.calls.first, 'phone:stop');
@@ -419,10 +434,9 @@ void main() {
   testWidgets('original home plus opens record choices in local mode', (tester) async {
     final capture = _Capture()..deviceConnected = false;
     addTearDown(capture.dispose);
-    await tester.pumpWidget(_app(ChangeNotifierProvider<CaptureProvider>.value(
-      value: capture,
-      child: const HomeRecordButton(),
-    )));
+    await tester.pumpWidget(
+      _app(ChangeNotifierProvider<CaptureProvider>.value(value: capture, child: const HomeRecordButton())),
+    );
     await tester.pumpAndSettle();
     final plus = find.byIcon(Icons.add);
     expect(plus, findsOneWidget);
@@ -440,10 +454,9 @@ void main() {
       ..deviceConnected = false
       ..updateRecordingState(RecordingState.initialising);
     addTearDown(capture.dispose);
-    await tester.pumpWidget(_app(ChangeNotifierProvider<CaptureProvider>.value(
-      value: capture,
-      child: const HomeRecordButton(),
-    )));
+    await tester.pumpWidget(
+      _app(ChangeNotifierProvider<CaptureProvider>.value(value: capture, child: const HomeRecordButton())),
+    );
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     await tester.tap(find.byType(HomeRecordButton));
@@ -463,13 +476,17 @@ void main() {
     final calls = _IdleCalls();
     addTearDown(capture.dispose);
     addTearDown(calls.dispose);
-    await tester.pumpWidget(_app(MultiProvider(
-      providers: [
-        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-        ChangeNotifierProvider<PhoneCallProvider>.value(value: calls),
-      ],
-      child: const ConversationCaptureWidget(),
-    )));
+    await tester.pumpWidget(
+      _app(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+            ChangeNotifierProvider<PhoneCallProvider>.value(value: calls),
+          ],
+          child: const ConversationCaptureWidget(),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(TemporaryRecordingControls), findsNothing);
     expect(find.byKey(const Key('local_live_transcript_open')), findsNothing);
