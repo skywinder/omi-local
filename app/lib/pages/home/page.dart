@@ -31,6 +31,7 @@ import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
 import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
+import 'package:omi/pages/home/home_tab_pages.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -70,10 +71,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/widgets/calendar_date_picker_sheet.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
-import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 import 'package:omi/widgets/bottom_nav_bar.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
+
 import 'widgets/battery_info_widget.dart';
 
 class HomePageWrapper extends StatefulWidget {
@@ -154,10 +155,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   final GlobalKey<State<ConversationsPage>> _conversationsPageKey = GlobalKey<State<ConversationsPage>>();
   final GlobalKey<State<ActionItemsPage>> _actionItemsPageKey = GlobalKey<State<ActionItemsPage>>();
   final GlobalKey<AppsPageState> _appsPageKey = GlobalKey<AppsPageState>();
-  // Keep the IndexedStack slots stable, but defer constructing non-selected
-  // tabs until the user visits them. Once created, a tab remains in the stack
-  // so its scroll position and other state are preserved.
-  final List<Widget?> _pages = List<Widget?>.filled(4, null);
+  late final _tabs = HomeTabPages([
+    () => HomeContentPage(key: _homeContentPageKey),
+    () => ConversationsPage(key: _conversationsPageKey),
+    () => ActionItemsPage(key: _actionItemsPageKey, onAddGoal: _addGoal),
+    () => AppsPage(key: _appsPageKey),
+  ]);
   final Set<int> _scheduledPageInitializations = <int>{};
 
   // Freemium switch handler for auto-switch dialogs
@@ -171,33 +174,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   DeviceProvider? _deviceProviderForQuickActions;
   CaptureProvider? _captureProviderForQuickActions;
 
-  void _ensurePageInitialized(int pageIndex) {
-    if (pageIndex < 0 || pageIndex >= _pages.length || _pages[pageIndex] != null) return;
-
-    switch (pageIndex) {
-      case 0:
-        _pages[pageIndex] = HomeContentPage(key: _homeContentPageKey);
-        break;
-      case 1:
-        _pages[pageIndex] = ConversationsPage(key: _conversationsPageKey);
-        break;
-      case 2:
-        _pages[pageIndex] = ActionItemsPage(key: _actionItemsPageKey, onAddGoal: _addGoal);
-        break;
-      case 3:
-        _pages[pageIndex] = AppsPage(key: _appsPageKey);
-        break;
-    }
-  }
-
   void _schedulePageInitialization(int pageIndex) {
-    if (pageIndex < 0 || pageIndex >= _pages.length || _pages[pageIndex] != null) return;
+    if (!_tabs.needsLoading(pageIndex)) return;
     if (!_scheduledPageInitializations.add(pageIndex)) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduledPageInitializations.remove(pageIndex);
-      if (!mounted || _pages[pageIndex] != null) return;
-      setState(() => _ensurePageInitialized(pageIndex));
+      if (!mounted || !_tabs.needsLoading(pageIndex)) return;
+      setState(() => _tabs.load(pageIndex));
     });
     // addPostFrameCallback does not schedule a frame by itself. Background
     // prewarming often runs while the UI is idle, so explicitly request one.
@@ -207,7 +191,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   void _prewarmRemainingTabs(int selectedIndex) {
     if (Env.isOfflineRuntime) return;
     var delay = const Duration(milliseconds: 350);
-    for (var index = 0; index < _pages.length; index++) {
+    for (var index = 0; index < _tabs.length; index++) {
       if (index == selectedIndex) continue;
       final pageIndex = index;
       Timer(delay, () {
@@ -216,16 +200,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       });
       delay += const Duration(milliseconds: 180);
     }
-  }
-
-  List<Widget> _buildPages(int selectedIndex) {
-    return [
-      for (var index = 0; index < _pages.length; index++)
-        TickerMode(
-          enabled: index == selectedIndex,
-          child: RepaintBoundary(child: _pages[index] ?? _TabLoadingSkeleton(tabIndex: index)),
-        ),
-    ];
   }
 
   void _scrollToTop(int pageIndex) {
@@ -252,7 +226,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   void _addGoal() {
-    _ensurePageInitialized(1);
+    _tabs.load(1);
     context.read<HomeProvider>().setIndex(1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -330,14 +304,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       try {
         final diagnostics = await BleHostApi().getDeviceDiagnostics(diagnosticsDeviceId);
         final startMs = backgroundStartedAt.millisecondsSinceEpoch;
-        final recentEvents =
-            diagnostics.disconnectHistory.where((event) => event.timestamp >= startMs && !event.isManual).toList();
-        final backgroundEvents =
-            recentEvents.where((event) => event.appState == 'background' || event.appState == 'inactive').toList();
+        final recentEvents = diagnostics.disconnectHistory
+            .where((event) => event.timestamp >= startMs && !event.isManual)
+            .toList();
+        final backgroundEvents = recentEvents
+            .where((event) => event.appState == 'background' || event.appState == 'inactive')
+            .toList();
         backgroundDisconnectCount = backgroundEvents.where((event) => event.eventType == 'disconnect').length;
         failToConnectCount = backgroundEvents.where((event) => event.eventType == 'fail_to_connect').length;
-        connectionTimeoutCount =
-            backgroundEvents.where((event) => event.reason.toLowerCase().contains('timeout')).length;
+        connectionTimeoutCount = backgroundEvents
+            .where((event) => event.reason.toLowerCase().contains('timeout'))
+            .length;
         final reconnectedEvents = backgroundEvents.where((event) => event.timeToReconnectMs > 0).toList();
         reconnectCount = reconnectedEvents.length;
         for (final event in reconnectedEvents) {
@@ -347,7 +324,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         }
         reconnectionCountTotal = diagnostics.reconnectionCount;
         failToConnectCountTotal = diagnostics.failToConnectCount;
-        bleHistorySaturated = diagnostics.disconnectHistory.length >= 20 &&
+        bleHistorySaturated =
+            diagnostics.disconnectHistory.length >= 20 &&
             diagnostics.disconnectHistory.every((event) => event.timestamp >= startMs);
         nativeBackgroundBytesConsumed = diagnostics.nativeBackgroundBytesConsumed;
         nativeBackgroundPacketsConsumed = diagnostics.nativeBackgroundPacketsConsumed;
@@ -480,7 +458,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
     // Home controller
     context.read<HomeProvider>().selectedIndex = homePageIdx;
-    _ensurePageInitialized(homePageIdx);
+    _tabs.load(homePageIdx);
     WidgetsBinding.instance.addObserver(this);
     _prewarmRemainingTabs(homePageIdx);
 
@@ -844,9 +822,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                     children: [
                       // Show slim green call bar on non-home/conversations tabs when a call is active
                       if (selectedIndex > 1) const ActiveCallTopBar(),
-                      Expanded(
-                        child: IndexedStack(index: selectedIndex, children: _buildPages(selectedIndex)),
-                      ),
+                      Expanded(child: _tabs.buildStack(selectedIndex)),
                     ],
                   ),
                   Consumer<HomeProvider>(
@@ -873,12 +849,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                   final cp = context.read<ConversationProvider>();
                                   if (cp.showDailySummaries) cp.toggleDailySummaries();
                                 }
-                                // Change tabs immediately. If background
-                                // prewarming has not completed yet, the
-                                // destination paints a skeleton for one frame
-                                // and mounts its real content afterwards.
                                 home.setIndex(index);
-                                _schedulePageInitialization(index);
                               }
                             },
                           ),
@@ -925,8 +896,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       onTap: () {
         HapticFeedback.lightImpact();
         PlatformManager.instance.analytics.bottomNavigationTabClicked('Chat');
-        Navigator.push(context,
-            MaterialPageRoute(fullscreenDialog: true, builder: (context) => const ChatPage(isPivotBottom: false)));
+        Navigator.push(
+          context,
+          MaterialPageRoute(fullscreenDialog: true, builder: (context) => const ChatPage(isPivotBottom: false)),
+        );
       },
       child: Container(
         height: 62,
@@ -952,8 +925,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                      fullscreenDialog: true,
-                      builder: (context) => const ChatPage(isPivotBottom: false, autoStartVoice: true)),
+                    fullscreenDialog: true,
+                    builder: (context) => const ChatPage(isPivotBottom: false, autoStartVoice: true),
+                  ),
                 );
               },
               child: Container(
@@ -1008,8 +982,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                           color: isSyncing
                               ? Colors.deepPurple.withValues(alpha: 0.2)
                               : hasPendingOnDevice
-                                  ? Colors.orange.withValues(alpha: 0.15)
-                                  : const Color(0xFF1F1F25),
+                              ? Colors.orange.withValues(alpha: 0.15)
+                              : const Color(0xFF1F1F25),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
@@ -1018,8 +992,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                           color: isSyncing
                               ? Colors.deepPurpleAccent
                               : hasPendingOnDevice
-                                  ? Colors.orangeAccent
-                                  : Colors.white70,
+                              ? Colors.orangeAccent
+                              : Colors.white70,
                         ),
                       ),
                     );
@@ -1104,9 +1078,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                           onPressed: () {
                             HapticFeedback.mediumImpact();
                             PlatformManager.instance.analytics.exportTasksBannerClicked();
-                            Navigator.of(
-                              context,
-                            ).push(MaterialPageRoute(builder: (context) => const TaskIntegrationsPage()));
+                            Navigator.of(context)
+                                .push(MaterialPageRoute(builder: (context) => const TaskIntegrationsPage()));
                           },
                         ),
                       ),
@@ -1244,35 +1217,5 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       ForegroundUtil.stopForegroundTask();
     }
     super.dispose();
-  }
-}
-
-class _TabLoadingSkeleton extends StatelessWidget {
-  const _TabLoadingSkeleton({required this.tabIndex});
-
-  final int tabIndex;
-
-  @override
-  Widget build(BuildContext context) {
-    final itemCount = tabIndex == 3 ? 6 : 5;
-    return IgnorePointer(
-      child: ListView.builder(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 120),
-        itemCount: itemCount,
-        itemBuilder: (context, index) => Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: ShimmerWithTimeout(
-            baseColor: const Color(0xFF1F1F25),
-            highlightColor: const Color(0xFF303038),
-            child: Container(
-              height: index == 0 ? 34 : 76,
-              width: double.infinity,
-              decoration: BoxDecoration(color: const Color(0xFF1F1F25), borderRadius: BorderRadius.circular(18)),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

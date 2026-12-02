@@ -16,6 +16,7 @@ at the repo root covers pairing, network policy, legacy auth, and the analyzer.
 After deletion from the local web library, pull down the Conversations list to
 refresh. A successful empty server page must clear the cache; cached rows may
 be restored only after a failed request, never after a confirmed empty response.
+Home initializes the selected tab for every navigation entry point and retains visited pages.
 Local input selection is independent of Bluetooth connection. Starting the phone mic
 finishes the Omi session without disconnecting Bluetooth; an explicit Omi Start
 finishes the phone session. Home entry/BLE reconnect must not take over phone audio.
