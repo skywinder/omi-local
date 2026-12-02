@@ -339,6 +339,7 @@ class _FakeLiveMicRecorder extends _FakeBatchMicRecorder {
   int stops = 0;
   Function(Uint8List)? receive;
   Function()? stopped;
+  Function()? stalled;
   @override
   Future<void> start({
     required Function(Uint8List) onByteReceived,
@@ -351,6 +352,7 @@ class _FakeLiveMicRecorder extends _FakeBatchMicRecorder {
     starts++;
     receive = onByteReceived;
     stopped = onStop;
+    stalled = onStalled;
     onRecording?.call();
   }
 
@@ -1753,6 +1755,53 @@ void main() {
       expect(mic.startBatchCalls, 0);
       provider.dispose();
     });
+
+    test('phone stall restarts native capture without closing its durable recording or socket', () async {
+      final mic = _FakeLiveMicRecorder();
+      final provider = _BufferedStartProvider(
+        localMacSession: session,
+        audioListenerLoader: (_, __) async => null,
+        microphonePermissionRequester: () async => true,
+        phoneMicRecorder: mic,
+      );
+      final starting = provider.streamRecording();
+      await pumpEventQueue();
+      final socket = provider.connect(0, codec: BleAudioCodec.pcm16);
+      await starting;
+      expect(outbox.activeRecordings, 1);
+      final oldStop = mic.stopped!;
+      final oldReceive = mic.receive!;
+      mic.receive!(Uint8List.fromList(List.filled(320, 1)));
+      mic.receive!(Uint8List.fromList(List.filled(101, 3)));
+      mic.stalled!();
+      await pumpEventQueue();
+      expect(mic.starts, 2);
+      expect(provider.recordingState, RecordingState.record);
+      expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+      expect(socket.stopped, isFalse);
+      expect(outbox.activeRecordings, 1);
+      oldStop();
+      oldReceive(Uint8List.fromList(List.filled(320, 9)));
+      await pumpEventQueue();
+      expect(provider.recordingState, RecordingState.record);
+      expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+      expect(socket.stopped, isFalse);
+      expect(outbox.activeRecordings, 1);
+      mic.receive!(Uint8List.fromList(List.filled(219, 4)));
+      expect(provider.localCapturePhase, LocalCapturePhase.recording);
+      mic.receive!(Uint8List.fromList(List.filled(320, 2)));
+      expect(provider.localCapturePhase, LocalCapturePhase.recording);
+      await outbox.flushPendingWrites();
+      await provider.stopStreamRecording();
+      await outbox.drain();
+      expect(packets(directory.listSync().whereType<File>().single), [
+        List.filled(320, 1),
+        [...List.filled(101, 3), ...List.filled(219, 4)],
+        List.filled(320, 2),
+      ]);
+      expect(outbox.activeRecordings, 0);
+      provider.dispose();
+    });
   });
 
   group('local audio start buffering', () {
@@ -2290,6 +2339,62 @@ void main() {
     expect(provider.keepAliveScheduledForTesting, isFalse);
   });
 
+  test('local phone capture needs fresh PCM and ignores frames from a stopped session', () async {
+    Env.setRuntimeModeForTesting(OmiRuntimeMode.offline);
+    addTearDown(() => Env.setRuntimeModeForTesting(null));
+    final mic = _FakeLiveMicRecorder();
+    final provider = _BufferedStartProvider(
+      audioListenerLoader: (_, __) async => null,
+      microphonePermissionRequester: () async => true,
+      phoneMicRecorder: mic,
+    );
+    addTearDown(provider.dispose);
+    final start = provider.streamRecording();
+    await pumpEventQueue();
+    expect(provider.gates, hasLength(1));
+    provider.connect(0, codec: BleAudioCodec.pcm16);
+    await start;
+    expect(provider.recordingState, RecordingState.record, reason: 'native onRecording can precede PCM');
+    expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+    mic.receive!(Uint8List(0));
+    expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+    final oldReceive = mic.receive!;
+    fakeAsync((async) {
+      mic.receive!(Uint8List(320));
+      expect(provider.localCapturePhase, LocalCapturePhase.recording);
+      async.elapse(const Duration(seconds: 3));
+      expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+      expect(provider.recordingState, RecordingState.record, reason: 'expiry must not stop capture');
+    });
+    mic.receive!(Uint8List(320));
+    expect(provider.localCapturePhase, LocalCapturePhase.recording);
+    provider.onClosed(1006);
+    expect(provider.recordingState, RecordingState.interrupted);
+    final reconnect = provider.reconnectActiveCaptureForTesting();
+    await pumpEventQueue();
+    expect(provider.gates, hasLength(2));
+    provider.connect(1, codec: BleAudioCodec.pcm16);
+    await reconnect;
+    expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+    mic.receive!(Uint8List(320));
+    expect(provider.localCapturePhase, LocalCapturePhase.recording);
+    await provider.stopStreamRecording();
+    expect(provider.localCapturePhase, LocalCapturePhase.idle);
+    oldReceive(Uint8List(320));
+    expect(provider.localCapturePhase, LocalCapturePhase.idle);
+    final next = provider.streamRecording();
+    await pumpEventQueue();
+    expect(provider.gates, hasLength(3));
+    provider.connect(2, codec: BleAudioCodec.pcm16);
+    await next;
+    expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+    oldReceive(Uint8List(320));
+    expect(provider.localCapturePhase, LocalCapturePhase.waitingAudio);
+    mic.receive!(Uint8List(320));
+    expect(provider.localCapturePhase, LocalCapturePhase.recording);
+    await provider.stopStreamRecording();
+  });
+
   test('local phone start keeps Bluetooth connected and stops device input before permission', () async {
     Env.setRuntimeModeForTesting(OmiRuntimeMode.offline);
     addTearDown(() => Env.setRuntimeModeForTesting(null));
@@ -2433,6 +2538,11 @@ void main() {
 
     expect(micRecorder.startBatchCalls, 1);
     expect(provider.recordingState, RecordingState.record);
+    Env.setRuntimeModeForTesting(OmiRuntimeMode.offline);
+    expect(provider.localCapturePhase, LocalCapturePhase.recording, reason: 'batch has no live PCM callbacks');
+    provider.updateRecordingState(RecordingState.systemAudioRecord);
+    expect(provider.localCapturePhase, LocalCapturePhase.recording, reason: 'system audio has its own liveness path');
+    Env.setRuntimeModeForTesting(null);
     expect(locationCapture.calls, 1);
     var preferences = await SharedPreferences.getInstance();
     expect(preferences.getString('phoneBatchGeolocation'), isNull);

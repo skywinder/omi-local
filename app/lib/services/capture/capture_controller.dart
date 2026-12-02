@@ -343,8 +343,11 @@ class CaptureController extends ChangeNotifier
     if (_phoneMicRestartInFlight || _phoneStop != null) return;
     _phoneMicRestartInFlight = true;
     try {
+      // stop() may synchronously deliver onStop for the old native session.
+      // It is an internal restart, not the end of the durable recording.
+      ++_phoneMicCallbackGeneration;
+      _resetLocalPhoneAudioEvidence();
       _phoneMic.stop();
-      // Re-assert interrupted so the recorder's stop callback doesn't overwrite it.
       updateRecordingState(RecordingState.interrupted);
       // _activeSource is cleared if the user manually stopped — bail in that case.
       if (_activeSource is! PhoneMicSource) return;
@@ -360,15 +363,18 @@ class CaptureController extends ChangeNotifier
   // Restarts mic only — preserves existing socket and conversation segments.
   Future<void> _resumeMicRecording() async {
     final generation = _phoneGeneration;
-    if (_phoneStop != null) return;
+    if (_phoneStop != null || _activeSource is! PhoneMicSource) return;
+    _resetLocalPhoneAudioEvidence();
+    final micGeneration = ++_phoneMicCallbackGeneration;
     updateRecordingState(RecordingState.initialising);
-    _activeSource = PhoneMicSource();
+    // Keep the existing source: it owns the partial PCM frame and WAL index.
     _phoneMicWalActive = true;
     await _phoneMic.start(
       onByteReceived: (bytes) {
-        if (generation != _phoneGeneration) return;
+        if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
         final frames = _activeSource?.processBytes(bytes) ?? [];
         for (final frame in frames) {
+          if (frame.payload.isNotEmpty) _receiveLocalPhoneAudioEvidence(generation, micGeneration);
           if (_localDurableRecording != null) {
             _persistLocalAudio(frame.payload);
             continue;
@@ -381,25 +387,29 @@ class CaptureController extends ChangeNotifier
         }
       },
       onRecording: () {
-        if (generation != _phoneGeneration) return;
+        if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
         updateRecordingState(RecordingState.record);
         if (_localDurableRecording != null && _socket?.state != SocketServiceState.connected) {
           unawaited(_recoverLocalPreview());
         }
       },
       onStop: () {
-        if (generation != _phoneGeneration) return;
+        if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
         if (!_micInterrupted) {
           updateRecordingState(RecordingState.stop);
           if (_localDurableRecording != null) unawaited(stopStreamRecording(reason: 'input_stopped'));
         }
       },
       onInitializing: () {
-        if (generation != _phoneGeneration) return;
+        if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
         updateRecordingState(RecordingState.initialising);
       },
-      onStalled: _onMicStalled,
-      onInterruption: _onMicInterruption,
+      onStalled: () {
+        if (generation == _phoneGeneration && micGeneration == _phoneMicCallbackGeneration) _onMicStalled();
+      },
+      onInterruption: (began) {
+        if (generation == _phoneGeneration && micGeneration == _phoneMicCallbackGeneration) _onMicInterruption(began);
+      },
     );
   }
 
@@ -651,6 +661,10 @@ class CaptureController extends ChangeNotifier
   bool _hasRecentLocalAudio = false;
   Timer? _localAudioFreshnessTimer;
   int _localAudioGeneration = 0;
+  bool _hasRecentLocalPhoneAudio = false;
+  Timer? _localPhoneAudioFreshnessTimer;
+  int _localPhoneAudioEvidenceGeneration = 0;
+  int _phoneMicCallbackGeneration = 0;
 
   // A short gap is normal; sustained absence must not look like live audio.
   static const localAudioFreshness = Duration(seconds: 3);
@@ -675,7 +689,14 @@ class CaptureController extends ChangeNotifier
         SharedPreferencesUtil().batchModeEnabled || _hasRecentLocalAudio
             ? LocalCapturePhase.recording
             : LocalCapturePhase.waitingAudio,
-      RecordingState.record || RecordingState.systemAudioRecord => LocalCapturePhase.recording,
+      RecordingState.record =>
+        !TemporaryCaptureControls.enabled ||
+                _phoneMicBatchActive ||
+                _activeSource is! PhoneMicSource ||
+                _hasRecentLocalPhoneAudio
+            ? LocalCapturePhase.recording
+            : LocalCapturePhase.waitingAudio,
+      RecordingState.systemAudioRecord => LocalCapturePhase.recording,
       _ => LocalCapturePhase.idle,
     };
   }
@@ -699,6 +720,37 @@ class CaptureController extends ChangeNotifier
     _localAudioFreshnessTimer = Timer(localAudioFreshness, () {
       _localAudioFreshnessTimer = null;
       _hasRecentLocalAudio = false;
+      notifyListeners();
+    });
+    if (!wasReceiving) notifyListeners();
+  }
+
+  void _resetLocalPhoneAudioEvidence() {
+    _localPhoneAudioEvidenceGeneration++;
+    _hasRecentLocalPhoneAudio = false;
+    _localPhoneAudioFreshnessTimer?.cancel();
+    _localPhoneAudioFreshnessTimer = null;
+  }
+
+  void _receiveLocalPhoneAudioEvidence(int phoneGeneration, int micGeneration) {
+    if (!TemporaryCaptureControls.enabled ||
+        phoneGeneration != _phoneGeneration ||
+        micGeneration != _phoneMicCallbackGeneration ||
+        _phoneStop != null ||
+        _activeSource is! PhoneMicSource ||
+        _phoneMicBatchActive ||
+        isPaused ||
+        (recordingState != RecordingState.record && recordingState != RecordingState.initialising)) {
+      return;
+    }
+    final wasReceiving = _hasRecentLocalPhoneAudio;
+    _hasRecentLocalPhoneAudio = true;
+    _localPhoneAudioFreshnessTimer?.cancel();
+    final evidenceGeneration = _localPhoneAudioEvidenceGeneration;
+    _localPhoneAudioFreshnessTimer = Timer(localAudioFreshness, () {
+      if (evidenceGeneration != _localPhoneAudioEvidenceGeneration) return;
+      _localPhoneAudioFreshnessTimer = null;
+      _hasRecentLocalPhoneAudio = false;
       notifyListeners();
     });
     if (!wasReceiving) notifyListeners();
@@ -1964,6 +2016,8 @@ class CaptureController extends ChangeNotifier
     _localButtonFeedbackTimer?.cancel();
     _localButtonEventTimer?.cancel();
     _resetLocalAudioEvidence();
+    _resetLocalPhoneAudioEvidence();
+    _phoneMicCallbackGeneration++;
     _localDeviceAudioStart?.discard();
     _websocketInitGeneration++;
     _phoneBatchGeolocationPreference.invalidateSession();
@@ -1986,6 +2040,7 @@ class CaptureController extends ChangeNotifier
 
   void updateRecordingState(RecordingState state) {
     if (state != RecordingState.deviceRecord) _resetLocalAudioEvidence();
+    if (state != RecordingState.record && state != RecordingState.initialising) _resetLocalPhoneAudioEvidence();
     if (state == RecordingState.initialising || state == RecordingState.record) _localButtonFailed = false;
     recordingState = state;
     notifyListeners();
@@ -2161,14 +2216,17 @@ class CaptureController extends ChangeNotifier
 
     if (generation != _phoneGeneration) return;
     // record
+    _resetLocalPhoneAudioEvidence();
+    final micGeneration = ++_phoneMicCallbackGeneration;
     try {
       await _phoneMic.start(
         onByteReceived: (bytes) {
-          if (generation != _phoneGeneration) return;
+          if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
           // Process through AudioSource for frame splitting and sync key generation
           final frames = _activeSource?.processBytes(bytes) ?? [];
 
           for (final frame in frames) {
+            if (frame.payload.isNotEmpty) _receiveLocalPhoneAudioEvidence(generation, micGeneration);
             if (_localDurableRecording != null) {
               _persistLocalAudio(frame.payload);
               continue;
@@ -2182,7 +2240,7 @@ class CaptureController extends ChangeNotifier
           }
         },
         onRecording: () {
-          if (generation != _phoneGeneration) return;
+          if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
           updateRecordingState(RecordingState.record);
           _recordingTelemetry.markStarted();
           if (_localDurableRecording != null && _socket?.state != SocketServiceState.connected) {
@@ -2190,18 +2248,22 @@ class CaptureController extends ChangeNotifier
           }
         },
         onStop: () {
-          if (generation != _phoneGeneration) return;
+          if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
           if (!_micInterrupted) {
             updateRecordingState(RecordingState.stop);
             if (_localDurableRecording != null) unawaited(stopStreamRecording(reason: 'input_stopped'));
           }
         },
         onInitializing: () {
-          if (generation != _phoneGeneration) return;
+          if (generation != _phoneGeneration || micGeneration != _phoneMicCallbackGeneration) return;
           updateRecordingState(RecordingState.initialising);
         },
-        onStalled: _onMicStalled,
-        onInterruption: _onMicInterruption,
+        onStalled: () {
+          if (generation == _phoneGeneration && micGeneration == _phoneMicCallbackGeneration) _onMicStalled();
+        },
+        onInterruption: (began) {
+          if (generation == _phoneGeneration && micGeneration == _phoneMicCallbackGeneration) _onMicInterruption(began);
+        },
       );
       if (generation == _phoneGeneration &&
           _localDurableRecording != null &&
@@ -2234,6 +2296,8 @@ class CaptureController extends ChangeNotifier
   Future<void> stopStreamRecording({String reason = 'user_stopped'}) async {
     if (_phoneStop != null) return _phoneStop;
     ++_phoneGeneration;
+    ++_phoneMicCallbackGeneration;
+    _resetLocalPhoneAudioEvidence();
     ++_websocketInitGeneration;
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;

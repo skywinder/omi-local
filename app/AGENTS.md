@@ -72,6 +72,7 @@ interruption. Route it through stopLocalCapture so the owning journal is sealed.
 Show monotonic session elapsed time through silence, mute and interruptions;
 reset only for a new recording. Keep capture status and journal sample duration
 separate: a running timer is not evidence of incoming or saved audio.
+Legacy phone capture waits for current mic frames and ignores callbacks from a retired mic instance.
 Paired Process Now checkpoints parts; never clear its active draft or invoke the
 cloud in-progress Conversation API. Native running may follow the start reply;
 start preview on that callback too, without reopening an already connected socket.
