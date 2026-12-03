@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -294,10 +295,15 @@ def test_managed_installer_checks_model_access_before_creating_environment(tmp_p
     monkeypatch.setattr(installer.platform, 'system', lambda: 'Darwin')
     monkeypatch.setattr(installer.platform, 'machine', lambda: 'arm64')
     monkeypatch.setattr(installer.shutil, 'which', lambda _: '/synthetic/tool')
+    sandbox_exec = tmp_path / 'sandbox-exec'
+    sandbox_exec.touch()
+    monkeypatch.setattr(installer, 'Path', lambda _: sandbox_exec)
     monkeypatch.setattr(installer.shutil, 'disk_usage', lambda _: SimpleNamespace(free=9 * 1024**3))
-    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(get_token=lambda: None))
+    get_token = Mock(return_value=None)
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(get_token=get_token))
     with pytest.raises(installer.InstallError, match='authenticate'):
         installer.preflight(tmp_path)
+    get_token.assert_called_once_with()
     assert not (tmp_path / '.local').exists()
 
 
