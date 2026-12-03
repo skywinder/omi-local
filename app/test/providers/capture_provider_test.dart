@@ -199,9 +199,18 @@ class _BufferedStartProvider extends CaptureProvider {
   }) : super(inProgressConversationLoader: () async {});
 
   final gates = <Completer<TranscriptSegmentSocketService?>>[];
+  final firstSocketRequest = Completer<void>();
   final sockets = <_AudioPacketSocket>[];
   final stopOperations = <Future<dynamic>>[];
   final requestedForces = <bool>[];
+  Future<dynamic>? lastUserStart;
+
+  @override
+  Future streamDeviceRecording({BtDevice? device, DeviceRecordingRequest request = DeviceRecordingRequest.attach}) {
+    final start = super.streamDeviceRecording(device: device, request: request);
+    if (request == DeviceRecordingRequest.userStart) lastUserStart = start;
+    return start;
+  }
 
   @override
   Future<dynamic> stopStreamDeviceRecording({bool cleanDevice = false}) {
@@ -223,6 +232,7 @@ class _BufferedStartProvider extends CaptureProvider {
     final gate = Completer<TranscriptSegmentSocketService?>();
     gates.add(gate);
     requestedForces.add(force);
+    if (gates.length == 1) firstSocketRequest.complete();
     return gate.future;
   }
 
@@ -1765,7 +1775,7 @@ void main() {
         phoneMicRecorder: mic,
       );
       final starting = provider.streamRecording();
-      await pumpEventQueue();
+      await provider.firstSocketRequest.future;
       final socket = provider.connect(0, codec: BleAudioCodec.pcm16);
       await starting;
       expect(outbox.activeRecordings, 1);
@@ -1961,18 +1971,15 @@ void main() {
         expect(audio.hasListener, isFalse);
         expect(provider.gates, isEmpty);
 
-        Future<dynamic>? manualStart;
         if (startWithButton) {
           buttons.add([OmiButtonEvent.singleTap.code, 0, 0, 0]);
         } else {
-          manualStart = provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart);
+          unawaited(provider.streamDeviceRecording(request: DeviceRecordingRequest.userStart));
         }
-        await pumpEventQueue();
+        await provider.firstSocketRequest.future;
         final second = provider.connect(0);
-        await manualStart;
-        await pumpEventQueue();
+        await provider.lastUserStart!;
         audio.add([0, 0, 0, 33]);
-        await pumpEventQueue();
         expect(second.packets, [
           [33],
         ]);
