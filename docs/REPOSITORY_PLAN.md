@@ -29,7 +29,7 @@ it does not mean every feature runs without a server or on the phone.
 | Capture and delivery | Phone/CV1 recording, shared durable phone journal, exact server receipts, Finish without stopping listening, reconnect and retry status | Long locked-screen runs, iOS call interruption and system termination need their own acceptance |
 | Live | Draft/final text, translation, silence boundaries, capture timer and controls | Verify language corrections and recovery on the selected iPhone artifact |
 | CV1 archive | Oldest fragment, bounded series and full sync; checkpoints, overlap checks and resume after Bluetooth reconnect | Legacy firmware can release data before phone persistence; full-sync code is not proof of lossless recovery |
-| Archive | Playback and transcript seek, edits, categories, favorites, archive/restore, folders, manual speaker names | Automatic recognition of the same person across recordings is not implemented |
+| Archive | Playback and transcript seek, edits, categories, favorites, archive/restore, folders, manual speaker names | Enrolled voices can be recognized in Live and across recordings with a compatible paired server |
 | Offline use and export | Cached cards, explicitly downloaded recordings with a 1 GiB phone budget, TXT/WAV export | Downloaded audio is distinct from on-device speech recognition |
 | Search | Full-transcript keyword search and a local semantic index with cited timestamps | Measure relevance and latency on a representative archive; keyword search still scans pages |
 | Summaries | Structured notes and sources, templates, provider selection, regeneration and one resumable background queue shared by web and Next | Published template/model and inline choices implemented; verify long-job return on iPhone |
@@ -93,7 +93,6 @@ standalone MCP server.
 
 | Feature | Decision and dependency |
 | --- | --- |
-| Automatic speaker identity | Separate enrollment, consent and correction flow after manual labels; reuse the configured diarization service and preserve uncertain matches |
 | Memory graph and full Review | Build on accepted, source-linked memory and deletion semantics; start with review of proposed facts before graph visualization |
 | Episodes and merged recordings | First define recorded-time grouping, source audio ownership and citation offsets; a logical collection is a smaller first slice than destructive audio merging |
 | Dream and autonomous goal progress | Require trustworthy memory, review, bounded local jobs and visible evidence; never silently turn model suggestions into facts or progress |

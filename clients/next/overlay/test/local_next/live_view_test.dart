@@ -349,6 +349,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(bubble('first'), isNot(bubble('second')));
     expect(bubble('unknown'), OmiColors.surface3);
+    snapshot(4, [
+      {...segment('first', 'SPEAKER_00', 0), 'is_user': true, 'speaker_label_source': 'auto'},
+      {...segment('second', 'SPEAKER_01', 1), 'person_id': 'ada', 'person_name': 'Ada', 'speaker_label_source': 'auto'},
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('You'), findsOneWidget);
+    expect(find.text('Ada'), findsOneWidget);
+    snapshot(5, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1)]);
+    await tester.pumpAndSettle();
+    expect(find.text('You'), findsNothing);
+    expect(find.text('Ada'), findsNothing);
   });
 
   testWidgets('saving a speaker limit requires confirmation and leaves the current stream status intact', (

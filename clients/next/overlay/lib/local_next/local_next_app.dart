@@ -36,6 +36,7 @@ import 'recording_page.dart';
 import 'server_catalog.dart';
 import 'server_session.dart';
 import 'servers_page.dart';
+import 'voice_profiles_page.dart';
 import 'settings_labels.dart';
 
 class LocalNextApp extends StatelessWidget {
@@ -127,7 +128,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { refresh, offline, tasks, recaps, goals, memories, select, about }
+enum _ArchiveAction { voices, refresh, offline, tasks, recaps, goals, memories, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -468,6 +469,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             tooltip: l.moreOptions,
             onSelected: (action) {
               switch (action) {
+                case _ArchiveAction.voices:
+                  open(VoiceProfilesPage(library: library));
                 case _ArchiveAction.refresh:
                   archive.refresh();
                 case _ArchiveAction.offline:
@@ -492,6 +495,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                 value: _ArchiveAction.offline,
                 child: Text(pairedSettingsLabel(context, 'nextOfflineRecordings')),
               ),
+              if (library.voiceProfilesAvailable)
+                PopupMenuItem(value: _ArchiveAction.voices, child: Text(pairedSettingsLabel(context, 'voiceProfiles'))),
               if (library.tasksAvailable) PopupMenuItem(value: _ArchiveAction.tasks, child: Text(l.tasks)),
               if (library.dailyRecapsAvailable) PopupMenuItem(value: _ArchiveAction.recaps, child: Text(l.dailyRecaps)),
               if (library.memoriesAvailable)

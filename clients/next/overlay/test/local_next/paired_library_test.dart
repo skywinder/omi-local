@@ -18,6 +18,66 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final key = List.filled(43, 'A').join();
   const id = '00000000-0000-4000-8000-000000000001';
+  test('paired HTTP requires capability and sends only segment IDs and the reviewed revision', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final library = PairedLibrary('http://127.0.0.1:${server.port}', key);
+    addTearDown(library.close);
+    var enabled = false;
+    var queued = true;
+    final seen = <String>[];
+    server.listen((req) async {
+      expect(req.headers.value(HttpHeaders.authorizationHeader), 'Bearer $key');
+      final path = req.uri.path;
+      seen.add('${req.method} $path');
+      final response = req.response..headers.contentType = ContentType.json;
+      switch (path) {
+        case '/v1/users/profile':
+          response.write(
+            jsonEncode({
+              'uid': 'alice',
+              'local_speaker_labels_version': 1,
+              if (enabled) 'local_voice_profiles_version': 1,
+            }),
+          );
+        case '/v1/local/voice-profiles':
+          response.write('{"profiles":[{"target_id":"self","sample_count":2}]}');
+        case '/v1/local/voice-profiles/self/samples':
+          expect(jsonDecode(await utf8.decoder.bind(req).join()), {
+            'conversation_id': id,
+            'segment_ids': ['00000000-0000-4000-8000-000000000002'],
+            'revision': 'verified',
+          });
+          response.write('{"target_id":"self","sample_count":3}');
+        case '/v1/local/voice-profiles/self':
+          expect(req.method, 'DELETE');
+          response.write('{"target_id":"self","sample_count":0}');
+        case '/v1/local/recordings/$id/recognize-voices':
+          expect(jsonDecode(await utf8.decoder.bind(req).join()), {'revision': 'verified'});
+          if (queued) {
+            response.statusCode = 202;
+            response.write('{"status":"pending"}');
+          } else {
+            response.write('{"matched_segments":4}');
+          }
+        default:
+          response.statusCode = 404;
+      }
+      await response.close();
+    });
+    await library.verify();
+    expect(library.voiceProfilesAvailable, isFalse);
+    await expectLater(library.readVoiceProfiles(), throwsA(VoiceProfileFailure.unavailable));
+    expect(seen, ['GET /v1/users/profile']);
+    enabled = true;
+    await library.verify();
+    expect(await library.readVoiceProfiles(), {'self': 2});
+    await library.addVoiceSample('self', id, ['00000000-0000-4000-8000-000000000002'], 'verified');
+    expect(await library.recognizeVoices(id, 'verified'), isNull);
+    queued = false;
+    expect(await library.recognizeVoices(id, 'verified'), 4);
+    await library.removeVoiceProfile('self');
+  });
   test('recording playback probes only one byte and relays a late seek through the authenticated origin', () async {
     final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => upstream.close(force: true));

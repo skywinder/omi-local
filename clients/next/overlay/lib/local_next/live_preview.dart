@@ -126,6 +126,10 @@ class NextPreviewLine {
     required this.audioStart,
     required this.audioEnd,
     this.speaker,
+    this.isUser = false,
+    this.personId,
+    this.personName,
+    this.labelSource,
     this.isDraft = false,
     this.translations = const {},
   });
@@ -134,7 +138,8 @@ class NextPreviewLine {
   final double start;
   final double end;
   final double audioStart, audioEnd;
-  final String? speaker;
+  final String? speaker, personId, personName, labelSource;
+  final bool isUser;
   final bool isDraft;
   final Map<String, String> translations;
 
@@ -148,6 +153,10 @@ class NextPreviewLine {
           audioStart: audioStart,
           audioEnd: audioEnd,
           speaker: speaker,
+          isUser: isUser,
+          personId: personId,
+          personName: personName,
+          labelSource: labelSource,
           isDraft: isDraft,
         );
 }
@@ -618,6 +627,11 @@ class NextLivePreview extends ChangeNotifier {
           old.audioEnd == audioEnd) {
         translations.addAll(old.translations);
       }
+      final named = row['person_id'];
+      final name = row['person_name'];
+      final auto = row['speaker_label_source'] == 'auto' && row['is_draft'] != true;
+      final isUser = auto && row['is_user'] == true && named == null;
+      final personId = auto && row['is_user'] != true && named is String && named.isNotEmpty ? named : null;
       next.add(
         NextPreviewLine(
           id: rowId,
@@ -628,6 +642,10 @@ class NextLivePreview extends ChangeNotifier {
           audioEnd: audioEnd,
           isDraft: row['is_draft'] == true,
           speaker: row['speaker'] is String ? row['speaker'] as String : null,
+          isUser: isUser,
+          personId: personId,
+          personName: personId != null && name is String && name.trim().isNotEmpty ? name.trim() : null,
+          labelSource: isUser || personId != null ? 'auto' : null,
           translations: Map.unmodifiable(translations),
         ),
       );

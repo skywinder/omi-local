@@ -6,17 +6,20 @@ import 'paired_library.dart';
 import 'recording_edit.dart';
 import 'settings_labels.dart';
 
+enum VoiceEnrollment { self, contact }
+
 class SpeakerChoice {
-  const SpeakerChoice({this.person, this.isUser = false, this.group = false});
+  const SpeakerChoice({this.person, this.isUser = false, this.group = false, this.enrollment});
+  final VoiceEnrollment? enrollment;
   final Person? person;
   final bool isUser;
   final bool group;
 }
 
 class LocalSpeakerPicker extends StatefulWidget {
-  const LocalSpeakerPicker({super.key, required this.library, required this.canGroup});
+  const LocalSpeakerPicker({super.key, required this.library, required this.canGroup, this.canEnroll = false});
   final PairedLibrary library;
-  final bool canGroup;
+  final bool canGroup, canEnroll;
 
   @override
   State<LocalSpeakerPicker> createState() => _LocalSpeakerPickerState();
@@ -78,6 +81,19 @@ class _LocalSpeakerPickerState extends State<LocalSpeakerPicker> {
                     onTap: () => _choose(isUser: true),
                   ),
                   ListTile(title: Text(pairedSettingsLabel(context, 'localSpeakerClear')), onTap: () => _choose()),
+                  if (widget.canEnroll) ...[
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.record_voice_over_outlined),
+                      title: Text(pairedSettingsLabel(context, 'voiceSetUpSelf')),
+                      onTap: () => Navigator.pop(context, const SpeakerChoice(enrollment: VoiceEnrollment.self)),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.person_add_alt_1_outlined),
+                      title: Text(pairedSettingsLabel(context, 'voiceSetUpContact')),
+                      onTap: () => Navigator.pop(context, const SpeakerChoice(enrollment: VoiceEnrollment.contact)),
+                    ),
+                  ],
                   if (snapshot.connectionState != ConnectionState.done) const LinearProgressIndicator(),
                   if (snapshot.hasError)
                     TextButton(

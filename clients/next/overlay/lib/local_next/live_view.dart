@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/ui/format/omi_duration.dart';
@@ -225,9 +226,12 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
         (true, _, NextPreviewPhase.connecting) => (NextAccent.amber, Icons.hourglass_top),
         _ => (NextAccent.slate, Icons.subtitles_outlined),
       };
-      final line = recording && !muted && preview.phase == NextPreviewPhase.listening && preview.lines.isNotEmpty
-          ? preview.lines.last.text.replaceAll(RegExp(r'\s+'), ' ').trim()
-          : '';
+      final latest = recording && !muted && preview.phase == NextPreviewPhase.listening
+          ? preview.lines.lastOrNull
+          : null;
+      final name = latest?.isUser == true ? context.l10n.you : latest?.personName;
+      final words = latest?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+      final line = name == null || words.isEmpty ? words : '$name · $words';
       final notice = recording ? widget.inputNotice?.call(context) : null;
       final waitingForInput = notice != null && preview.phase == NextPreviewPhase.idle;
       final secondary = waitingForInput ? null : notice ?? (line.isEmpty ? null : line);
@@ -605,6 +609,7 @@ class _TranscriptState extends State<_Transcript> {
     if (lines.isEmpty && withdrawn == null) return const SizedBox.shrink();
     final committed = <TranscriptSegment>[];
     final drafts = <NextPreviewLine>[];
+    final people = <String, Person>{};
     var unknownSpeaker = false;
     for (final line in lines) {
       if (line.isDraft) {
@@ -612,15 +617,22 @@ class _TranscriptState extends State<_Transcript> {
         continue;
       }
       final speaker = line.speaker ?? '';
-      unknownSpeaker |= speaker.isEmpty;
+      unknownSpeaker |= speaker.isEmpty && !line.isUser && line.personId == null;
+      if (line.personId case final id?) {
+        if (line.personName case final name?) {
+          final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+          people[id] = Person(id: id, name: name, createdAt: epoch, updatedAt: epoch);
+        }
+      }
       committed.add(
         TranscriptSegment(
           id: line.id,
           text: line.text,
           speaker: speaker,
           speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
-          isUser: false,
-          personId: null,
+          isUser: line.isUser,
+          personId: line.personId,
+          speakerLabelSource: line.labelSource,
           start: line.start,
           end: line.end,
           translations: [
@@ -673,6 +685,7 @@ class _TranscriptState extends State<_Transcript> {
       segments: committed,
       contentVersion: widget.contentVersion,
       liveSpeakerColors: true,
+      localPeople: people.values.toList(),
       unresolvedSpeakers: unknownSpeaker,
       followLatest: true,
       topMargin: false,

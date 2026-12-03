@@ -38,6 +38,8 @@ enum NextServerConnection { checking, connected, unreachable, rejected, invalid 
 
 enum LibraryFailure implements Exception { address, key, unavailable, malformed, storage }
 
+enum VoiceProfileFailure implements Exception { full, unsuitable, stale, missingAudio, unavailable, uncertain }
+
 enum CategoryBackfillFailure implements Exception { unavailable, providerChanged, invalidResult }
 
 enum CategoryBackfillState { updated, alreadyClassified, unclassified, unavailable, changed }
@@ -103,6 +105,7 @@ class PairedLibrary {
   bool categoryBackfill = false;
   bool processingRetryAvailable = false;
   bool speakerLabelsAvailable = false;
+  bool voiceProfilesAvailable = false;
   bool tasksAvailable = false;
   bool taskRemindersAvailable = false;
   bool taskSuggestionsAvailable = false;
@@ -158,6 +161,7 @@ class PairedLibrary {
     categoryBackfill = false;
     processingRetryAvailable = false;
     speakerLabelsAvailable = false;
+    voiceProfilesAvailable = false;
     tasksAvailable = false;
     taskRemindersAvailable = false;
     _taskDues.clear();
@@ -280,6 +284,7 @@ class PairedLibrary {
     Duration? overallTimeout,
     Object Function(int status)? statusFailure,
     bool readHttpErrors = false,
+    bool acceptQueued = false,
     Map<String, String> headers = const {},
   }) async {
     if (_closed) throw LibraryFailure.key;
@@ -301,7 +306,9 @@ class PairedLibrary {
         _rejectKey();
         throw LibraryFailure.key;
       }
-      if (status != 200 && !readHttpErrors) throw statusFailure?.call(status) ?? LibraryFailure.unavailable;
+      if (status != 200 && !(acceptQueued && status == 202) && !readHttpErrors) {
+        throw statusFailure?.call(status) ?? LibraryFailure.unavailable;
+      }
       return read(response);
     }
 
@@ -596,6 +603,7 @@ class PairedLibrary {
     categoryBackfill = recordingCategories && data['local_category_backfill_version'] == 1;
     processingRetryAvailable = data['local_processing_retry_version'] == 1;
     speakerLabelsAvailable = data['local_speaker_labels_version'] == 1;
+    voiceProfilesAvailable = speakerLabelsAvailable && data['local_voice_profiles_version'] == 1;
     tasksAvailable = data['local_tasks_version'] == 1;
     taskRemindersAvailable = tasksAvailable && data['local_task_reminders_version'] == 1;
     taskSuggestionsAvailable = data['local_task_suggestions_version'] == 1;
@@ -1271,6 +1279,91 @@ class PairedLibrary {
     );
     if (!isSignedIn) throw LibraryFailure.key;
     return person;
+  }
+
+  Future<Map<String, dynamic>> _voiceRequest(
+    String path, {
+    String method = 'GET',
+    Map<String, Object?>? body,
+    bool acceptQueued = false,
+  }) async {
+    if (!isSignedIn || !voiceProfilesAvailable) throw VoiceProfileFailure.unavailable;
+    try {
+      final result = await _request(
+        path,
+        (response) async => await _json(response, 512 << 10),
+        method: method,
+        body: body == null ? null : Uint8List.fromList(utf8.encode(jsonEncode(body))),
+        bodyType: ContentType.json,
+        overallTimeout: const Duration(minutes: 3),
+        acceptQueued: acceptQueued,
+        statusFailure: (status) => switch (status) {
+          409 => VoiceProfileFailure.stale,
+          413 => VoiceProfileFailure.full,
+          422 => VoiceProfileFailure.unsuitable,
+          404 => VoiceProfileFailure.missingAudio,
+          503 => VoiceProfileFailure.unavailable,
+          _ => method == 'GET' ? VoiceProfileFailure.unavailable : VoiceProfileFailure.uncertain,
+        },
+      );
+      if (!isSignedIn || result is! Map<String, dynamic>) throw LibraryFailure.malformed;
+      return result;
+    } on VoiceProfileFailure {
+      rethrow;
+    } catch (_) {
+      throw method == 'GET' ? VoiceProfileFailure.unavailable : VoiceProfileFailure.uncertain;
+    }
+  }
+
+  Future<Map<String, int>> readVoiceProfiles() async {
+    final data = await _voiceRequest('/v1/local/voice-profiles');
+    final rows = data['profiles'];
+    if (rows is! List) throw VoiceProfileFailure.unavailable;
+    final profiles = <String, int>{};
+    for (final item in rows) {
+      if (item is! Map) throw VoiceProfileFailure.unavailable;
+      final id = item['target_id'], count = item['sample_count'];
+      if (id is! String || !_folderId.hasMatch(id) || count is! int || count < 0 || profiles.containsKey(id)) {
+        throw VoiceProfileFailure.unavailable;
+      }
+      profiles[id] = count;
+    }
+    return profiles;
+  }
+
+  Future<void> addVoiceSample(String target, String id, List<String> segments, String revision) async {
+    _conversation(id);
+    if (!_folderId.hasMatch(target) || segments.isEmpty || segments.length > 12 || revision.isEmpty) {
+      throw VoiceProfileFailure.unsuitable;
+    }
+    final saved = await _voiceRequest(
+      '/v1/local/voice-profiles/$target/samples',
+      method: 'POST',
+      body: {'conversation_id': id, 'segment_ids': segments, 'revision': revision},
+    );
+    if (saved['target_id'] != target || saved['sample_count'] is! int || (saved['sample_count'] as int) < 1) {
+      throw VoiceProfileFailure.uncertain;
+    }
+  }
+
+  Future<void> removeVoiceProfile(String target) async {
+    if (!_folderId.hasMatch(target)) throw VoiceProfileFailure.unavailable;
+    final saved = await _voiceRequest('/v1/local/voice-profiles/$target', method: 'DELETE');
+    if (saved['target_id'] != target || saved['sample_count'] != 0) throw VoiceProfileFailure.uncertain;
+  }
+
+  Future<int?> recognizeVoices(String id, String revision) async {
+    _conversation(id);
+    final saved = await _voiceRequest(
+      '/v1/local/recordings/$id/recognize-voices',
+      acceptQueued: true,
+      method: 'POST',
+      body: {'revision': revision},
+    );
+    if (saved['status'] == 'pending') return null;
+    final count = saved['matched_segments'];
+    if (count is! int || count < 0) throw VoiceProfileFailure.uncertain;
+    return count;
   }
 
   Folder _decodeFolder(dynamic body) {
