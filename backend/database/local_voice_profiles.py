@@ -43,6 +43,8 @@ def person_exists(uid, target):
 
 
 def _vector(payload):
+    if isinstance(payload, dict):
+        payload = payload['vector']
     raw = base64.b64decode(payload, validate=True)
     return [n for n, in struct.iter_unpack('<f', raw)]
 
@@ -81,20 +83,23 @@ def _change(tx, uid, target, token, sample, conversation_id, version):
             person = db.collection('users').document(uid).collection('people').document(target)
             if not person.get(transaction=tx, timeout=5).exists:
                 raise VoiceConflict('voice_person_unavailable')
-        key, space, vector = sample
+        key, space, vector, *source = sample
         profile = profiles.setdefault(target, {'space': space, 'samples': {}})
         samples = profile['samples']
         if profile['space'] != space:
             raise VoiceConflict('voice_profile_model_changed')
-        if key in samples:
+        existing = samples.get(key)
+        if existing is not None and (not source or isinstance(existing, dict)):
             return len(samples)
         if raw.get('generation', '') != token:
             raise VoiceConflict('voice_profiles_changed')
-        if any(key in other['samples'] for other in profiles.values()):
+        if any(key in other['samples'] for name, other in profiles.items() if name != target):
             raise VoiceConflict('voice_sample_already_assigned')
-        if len(samples) >= 24:
+        if existing is None and len(samples) >= 24:
             raise ProfileFull()
-        samples[key] = base64.b64encode(struct.pack(f'<{len(vector)}f', *vector)).decode('ascii')
+        encoded_vector = base64.b64encode(struct.pack(f'<{len(vector)}f', *vector)).decode('ascii')
+        samples[key] = ({'vector': encoded_vector, 'conversation_id': conversation_id, 'segment_ids': source[0]}
+                        if source else encoded_vector)
         count = len(samples)
     encoded = encryption.encrypt(json.dumps(profiles, separators=(',', ':'), allow_nan=False), uid)
     if len(encoded) > 800_000:
@@ -133,3 +138,33 @@ def _queue(tx, uid, identifier, version, requested, current, token):
 
 def queue_recognition(uid, identifier, version, requested, current, token):
     return run_transactional(db, _queue, uid, identifier, version, requested, current, token)
+
+
+def list_samples(uid):
+    row = _catalog(uid).get(timeout=5).to_dict() or {}
+    profiles = _read(row, uid)
+    return {target: [
+        {'id': key, **({'conversation_id': value['conversation_id'], 'segment_ids': value['segment_ids']}
+                       if isinstance(value, dict) else {})}
+        for key, value in profile['samples'].items()
+    ] for target, profile in profiles.items()}
+
+
+@firestore.transactional
+def _delete_sample(tx, uid, target, sample_id):
+    ref = _catalog(uid)
+    row = ref.get(transaction=tx, timeout=5).to_dict() or {}
+    profiles = _read(row, uid)
+    profile = profiles.get(target)
+    if profile is None or sample_id not in profile['samples']:
+        raise VoiceConflict('voice_sample_unavailable')
+    del profile['samples'][sample_id]
+    if not profile['samples']:
+        del profiles[target]
+    payload = encryption.encrypt(json.dumps(profiles, separators=(',', ':'), allow_nan=False), uid)
+    tx.set(ref, {'generation': uuid.uuid4().hex, 'count': len(profiles), 'payload': payload})
+    return len(profile['samples'])
+
+
+def delete_sample(uid, target, sample_id):
+    return run_transactional(db, _delete_sample, uid, target, sample_id)

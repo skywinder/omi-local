@@ -1326,7 +1326,7 @@ def _publish_local_voices(tx, uid, identifier, version, token, assignments, stop
     if stopped():
         raise InterruptedError()
     from utils.local_voice_archive import transcript_revision
-    patch = {'local_voice_job': 'ready', 'local_voice_matches_count': matched,
+    patch = {'local_voice_job': 'ready', 'local_voice_generation': token, 'local_voice_matches_count': matched,
              'local_voice_result_revision': transcript_revision(row), 'local_voice_due': firestore.DELETE_FIELD,
              'local_voice_attempts': firestore.DELETE_FIELD}
     if changed:

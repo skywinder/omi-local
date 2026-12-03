@@ -29,6 +29,8 @@ import 'paired_library.dart';
 import 'processing_page.dart';
 import 'server_status_page.dart';
 import 'settings_labels.dart';
+import 'voice_profiles_page.dart';
+import 'voice_index_page.dart';
 
 String _storageSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -846,6 +848,20 @@ class LocalNextCaptureControls extends StatelessWidget {
                 listenable: Listenable.merge([capture, link, journal]),
                 builder: (context, _) => ListView(
                   children: [
+                    if (library.voiceProfilesAvailable)
+                      ListTile(
+                        leading: const Icon(Icons.record_voice_over_outlined),
+                        title: Text(pairedSettingsLabel(context, 'voiceProfiles')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => open(VoiceProfilesPage(library: library)),
+                      ),
+                    if (library.voiceProfilesAvailable)
+                      ListTile(
+                        leading: const Icon(Icons.manage_search),
+                        title: Text(pairedSettingsLabel(context, 'voiceIndex')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => open(VoiceIndexPage(library: library)),
+                      ),
                     if (openOfflineRecordings != null)
                       ListTile(
                         leading: const Icon(Icons.download_outlined),

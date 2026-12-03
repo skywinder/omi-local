@@ -18,6 +18,38 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final key = List.filled(43, 'A').join();
   const id = '00000000-0000-4000-8000-000000000001';
+  test('participant filter honors the scanned cursor even on an empty page', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final library = PairedLibrary('http://127.0.0.1:${server.port}', key);
+    addTearDown(library.close);
+    final seen = <String>[];
+    server.listen((request) async {
+      final response = request.response..headers.contentType = ContentType.json;
+      if (request.uri.path == '/v1/users/profile') {
+        response.write(jsonEncode({'uid': 'alice', 'local_speaker_labels_version': 1, 'local_voice_profiles_version': 1}));
+      } else {
+        expect(request.uri.queryParameters['local_speaker'], 'self');
+        seen.add(request.uri.queryParameters['offset']!);
+        response.headers.set('x-omi-conversation-page-size', '0');
+        response.headers.set('x-omi-next-offset', seen.length == 1 ? '100' : '200');
+        if (seen.length == 1) {
+          response.headers.set('x-omi-list-truncated', 'true');
+        } else {
+          response.headers.set('x-omi-has-more', 'false');
+        }
+        response.write('[]');
+      }
+      await response.close();
+    });
+    await library.verify();
+    final first = await library.listForSpeaker(0, 'self');
+    expect((first.consumed, first.more, first.partial), (100, true, true));
+    final last = await library.listForSpeaker(first.consumed, 'self');
+    expect((last.consumed, last.more), (100, false));
+    expect(seen, ['0', '100']);
+  });
+
   test('paired HTTP requires capability and sends only segment IDs and the reviewed revision', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

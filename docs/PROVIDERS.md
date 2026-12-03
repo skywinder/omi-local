@@ -105,7 +105,8 @@ in that embedding space.
 The service compares the strongest clean turns with the saved profiles and
 requires five seconds of evidence and a clear margin against competing
 voices and people. Live updates are provisional. Final recognition uses the
-saved WAV and keeps manual corrections. Quality and latency depend on the
+saved WAV and keeps manual corrections. An owner-initiated archive pass processes
+older recordings one at a time and resumes after restart. Quality and latency depend on the
 recording source, voices, and available inference capacity.
 
 ## Connections and keys

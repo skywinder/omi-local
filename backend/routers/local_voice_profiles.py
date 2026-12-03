@@ -42,7 +42,9 @@ def _run(call, *args):
 def list_profiles(response: Response, uid: str = Depends(require_paired_owner)):
     response.headers['Cache-Control'] = 'private, no-store'
     _, profiles = catalog.snapshot(uid)
-    return {'profiles': [{'target_id': k, 'sample_count': len(p['vectors'])} for k, p in profiles.items()]}
+    samples = catalog.list_samples(uid)
+    return {'profiles': [{'target_id': k, 'sample_count': len(p['vectors']), 'samples': samples.get(k, [])}
+                         for k, p in profiles.items()]}
 
 
 @router.post('/v1/local/voice-profiles/{target_id}/samples')
@@ -68,3 +70,14 @@ def recognize(conversation_id: UUID, body: Source, response: Response, uid: str 
         response.status_code = 202
         return {'status': 'pending'}
     return {'matched_segments': matched}
+
+
+@router.delete('/v1/local/voice-profiles/{target_id}/samples/{sample_id}')
+def delete_sample(target_id: Target, sample_id: str, uid: str = Depends(require_paired_owner)):
+    import re
+    from utils.local_live_voice import invalidate
+    if not re.fullmatch(r'[0-9a-f]{64}', sample_id):
+        raise HTTPException(400, 'voice_sample_unavailable')
+    count = _run(catalog.delete_sample, uid, target_id, sample_id)
+    invalidate(uid)
+    return {'target_id': target_id, 'sample_count': count}

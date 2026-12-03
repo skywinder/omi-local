@@ -826,6 +826,7 @@ def get_conversations(
     starred: Optional[bool] = Query(None, description="Filter by starred status"),
     list_fields_only: bool = False,
     archived_only: bool = False,
+    local_speaker: Optional[str] = Query(None, max_length=128),
     uid: str = Depends(auth.get_current_user_uid),
 ):
     if start_date is not None and end_date is not None and _ensure_aware(start_date) > _ensure_aware(end_date):
@@ -867,12 +868,52 @@ def get_conversations(
     if is_offline_runtime():
         from utils.local_recording_rows import read_local_archive_page
 
+        if local_speaker and not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', local_speaker):
+            raise HTTPException(400, 'Invalid speaker filter')
+        scan_limit = max(limit, 100) if local_speaker else limit
         conversations, has_more = read_local_archive_page(
-            conversations_db.get_conversations_without_photos, uid, limit, offset, budget=budget,
-            list_fields_only=list_fields_only, archived_only=archived_only, **filters,
+            conversations_db.get_conversations_without_photos, uid, scan_limit, offset, budget=budget,
+            list_fields_only=False, archived_only=archived_only, **filters,
         )
+        annotated = []
+        consumed = 0
+        for row in conversations:
+            row = dict(row)
+            consumed += 1
+            if not row.get('is_locked'):
+                detail = _paired_detail(row, uid)
+                segments = detail.get('transcript_segments') or []
+                participants = {
+                    'self': any(segment.get('is_user') is True for segment in segments),
+                    'unknown': any(not segment.get('is_user') and not segment.get('person_id') for segment in segments),
+                    'person_ids': sorted({segment['person_id'] for segment in segments if segment.get('person_id')}),
+                }
+                row['external_data'] = dict(row.get('external_data') or {})
+                local = dict(row['external_data'].get('local_transcript') or {})
+                local['participants'] = participants
+                row['external_data']['local_transcript'] = local
+                if local_speaker and not (
+                    participants['self'] if local_speaker == 'self' else
+                    participants['unknown'] if local_speaker == 'unknown' else
+                    local_speaker in participants['person_ids']
+                ):
+                    continue
+            elif local_speaker:
+                continue
+            annotated.append(row)
+            if local_speaker and len(annotated) == limit:
+                break
+        if local_speaker and consumed < len(conversations):
+            has_more = True
+        conversations = annotated
+        if list_fields_only:
+            for row in conversations:
+                row.pop('transcript_segments', None)
+                row.pop('transcript_segments_compressed', None)
         if response is not None:
             response.headers['X-Omi-Conversation-Page-Size'] = str(len(conversations))
+            if local_speaker:
+                response.headers['X-Omi-Next-Offset'] = str(offset + consumed)
             if has_more is not None:
                 response.headers['X-Omi-Has-More'] = 'true' if has_more else 'false'
     else:

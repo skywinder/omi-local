@@ -26,6 +26,17 @@ class _VoiceLibrary extends PairedLibrary {
   Future<Map<String, int>> readVoiceProfiles() async => {...samples};
 
   @override
+  Future<List<Map<String, Object?>>> readVoiceSamples(String target) async => [
+    {'id': 'a' * 64, 'conversation_id': _id, 'segment_ids': [_part]},
+    {'id': 'b' * 64},
+  ];
+
+  @override
+  Future<void> removeVoiceSample(String target, String sample) async {
+    samples[target] = (samples[target] ?? 1) - 1;
+  }
+
+  @override
   Future<void> removeVoiceProfile(String target) async {
     samples.remove(target);
   }
@@ -58,10 +69,34 @@ class _VoiceLibrary extends PairedLibrary {
     bool starredOnly = false,
     bool archivedOnly = false,
     String? folderId,
+    String? localSpeaker,
   }) async => (rows: [await detail(_id)], more: false, partial: false, consumed: 1);
 }
 
 void main() {
+  testWidgets('review saved samples and identify unavailable legacy sources', (tester) async {
+    final library = _VoiceLibrary()..samples['self'] = 2;
+    addTearDown(library.close);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: VoiceProfilesPage(library: library),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My voice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample 1'), findsOneWidget);
+    expect(find.text('Source unavailable for this saved sample'), findsOneWidget);
+    await tester.tap(find.text('Sample 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample phrase'), findsOneWidget);
+    expect(find.byTooltip('Listen to this turn'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete sample').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(library.samples['self'], 1);
+  });
+
   testWidgets('set up my voice from a transcript badge preselects only the tapped turn', (tester) async {
     final library = _VoiceLibrary()
       ..voiceProfilesAvailable = true

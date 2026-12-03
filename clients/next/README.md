@@ -513,6 +513,16 @@ or **Add this person’s voice**. The tapped turn is preselected. Listen and sel
 from the archive menu to manage the paired directory. Save to enroll them on this server. The same screen lets you add
 another sample or remove the profile. Manually naming a turn never enrolls it.
 
+Open **Settings → Voice profiles** to review profiles and their saved samples.
+Samples added after this feature update link to their source turns, which can
+be played from the review screen. Older samples can be removed individually
+but do not contain a source link.
+
+The archive filter includes **You**, known people and **Unknown**. Participant
+tags under a recording reflect its current transcript labels. Under **Settings
+→ Recognize voices in archive**, start a resumable pass over older saved WAVs
+and check its progress. Existing manual labels and cleared labels take priority.
+
 The paired server uses its selected Mycelia diarization provider. Live displays
 **You** or the person's name after enough clear speech. Overlap and uncertain
 matches can retain their anonymous speaker label. New imports check the

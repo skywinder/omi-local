@@ -37,6 +37,7 @@ import 'server_catalog.dart';
 import 'server_session.dart';
 import 'servers_page.dart';
 import 'voice_profiles_page.dart';
+import 'voice_index_page.dart';
 import 'settings_labels.dart';
 
 class LocalNextApp extends StatelessWidget {
@@ -128,7 +129,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { voices, refresh, offline, tasks, recaps, goals, memories, select, about }
+enum _ArchiveAction { voiceIndex, voices, refresh, offline, tasks, recaps, goals, memories, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -366,6 +367,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     _archive = PairedArchiveProvider(widget.library, canRefreshRecordings: _canRefreshRecordings)
       ..addListener(_changed);
     _archive.refresh();
+    unawaited(_archive.loadPeople());
     _watchServer();
   }
 
@@ -469,7 +471,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             tooltip: l.moreOptions,
             onSelected: (action) {
               switch (action) {
-                case _ArchiveAction.voices:
+                case _ArchiveAction.voiceIndex:
+            open(VoiceIndexPage(library: library));
+          case _ArchiveAction.voices:
                   open(VoiceProfilesPage(library: library));
                 case _ArchiveAction.refresh:
                   archive.refresh();
@@ -497,6 +501,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               ),
               if (library.voiceProfilesAvailable)
                 PopupMenuItem(value: _ArchiveAction.voices, child: Text(pairedSettingsLabel(context, 'voiceProfiles'))),
+              if (library.voiceProfilesAvailable)
+                PopupMenuItem(value: _ArchiveAction.voiceIndex, child: Text(pairedSettingsLabel(context, 'voiceIndex'))),
               if (library.tasksAvailable) PopupMenuItem(value: _ArchiveAction.tasks, child: Text(l.tasks)),
               if (library.dailyRecapsAvailable) PopupMenuItem(value: _ArchiveAction.recaps, child: Text(l.dailyRecaps)),
               if (library.memoriesAvailable)
@@ -590,6 +596,47 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                           }
                         },
                 ),
+                if (library.voiceProfilesAvailable)
+                  _LibraryControl(
+                    key: const ValueKey('archive-people'),
+                    icon: Icons.people_outline,
+                    activeIcon: Icons.people,
+                    accent: NextAccent.teal,
+                    label: archive.speaker == null
+                        ? pairedSettingsLabel(context, 'archivePeople')
+                        : archive.speaker == 'self'
+                        ? pairedSettingsLabel(context, 'localSpeakerSelf')
+                        : archive.speaker == 'unknown'
+                        ? pairedSettingsLabel(context, 'archiveUnknownSpeaker')
+                        : archive.people.where((p) => p.id == archive.speaker).firstOrNull?.name
+                            ?? pairedSettingsLabel(context, 'archivePeople'),
+                    selected: archive.speaker != null,
+                    onPressed: archive.busy ? null : () async {
+                      await archive.loadPeople();
+                      if (!context.mounted) return;
+                      final choice = await showModalBottomSheet<String>(
+                        context: context,
+                        builder: (context) => SafeArea(
+                          child: ListView(
+                            shrinkWrap: true,
+                            children: [
+                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveAllPeople')),
+                                  onTap: () => Navigator.pop(context, 'all')),
+                              ListTile(title: Text(pairedSettingsLabel(context, 'localSpeakerSelf')),
+                                  onTap: () => Navigator.pop(context, 'self')),
+                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveUnknownSpeaker')),
+                                  onTap: () => Navigator.pop(context, 'unknown')),
+                              for (final person in archive.people)
+                                ListTile(title: Text(person.name), onTap: () => Navigator.pop(context, person.id)),
+                            ],
+                          ),
+                        ),
+                      );
+                      if (mounted && identical(archive, _archive) && choice != null) {
+                        await archive.filterSpeaker(choice == 'all' ? null : choice);
+                      }
+                    },
+                  ),
                 _LibraryControl(
                   key: const ValueKey('archive-visibility'),
                   icon: Icons.tune,

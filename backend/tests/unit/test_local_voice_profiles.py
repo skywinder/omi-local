@@ -192,12 +192,17 @@ def test_paired_enroll_list_recognize_forget_round_trip(monkeypatch):
     body = {'conversation_id': recording, 'segment_ids': [sample['id']], 'revision': revision}
     assert client.post(root + '/self/samples', json=body).json() == {'target_id': 'self', 'sample_count': 1}
     assert client.post(root + '/self/samples', json=body).json()['sample_count'] == 1
-    assert client.get(root).json() == {'profiles': [{'target_id': 'self', 'sample_count': 1}]}
+    profile = client.get(root).json()['profiles'][0]
+    assert profile['target_id'] == 'self' and profile['sample_count'] == 1
+    assert profile['samples'][0]['conversation_id'] == recording
+    assert profile['samples'][0]['segment_ids'] == [sample['id']]
     monkeypatch.setattr(catalog, 'queue_recognition', lambda *_: None)
     queued = client.post('/v1/local/recordings/' + recording + '/recognize-voices', json={'revision': revision})
     assert queued.status_code == 202 and queued.json() == {'status': 'pending'}
     assert archive.recognize(uid, recording, revision) == 1
     assert publish.call_args.args[4] == {sample['id']: 'self'}
+    sample_id = profile['samples'][0]['id']
+    assert client.delete(root + '/self/samples/' + sample_id).json() == {'target_id': 'self', 'sample_count': 0}
     assert client.delete(root + '/self').json() == {'target_id': 'self', 'sample_count': 0}
     assert client.get(root).json() == {'profiles': []}
 
@@ -248,3 +253,29 @@ def test_duplicate_reruns_share_job_and_fenced_completion_receipt(monkeypatch):
     with pytest.raises(catalog.VoiceConflict):
         request('initial', 'manual-edit')
     assert tx.update.call_count == 1
+
+
+def test_legacy_sample_has_no_source_and_deleting_last_invalidates_generation(monkeypatch):
+    from database import local_voice_profiles as catalog
+    uid = 'synthetic-owner'
+    doc, tx = MagicMock(), MagicMock()
+    stored = {}
+    doc.get.return_value.to_dict.side_effect = lambda: dict(stored)
+    tx.set.side_effect = lambda _ref, data: stored.update(data)
+    monkeypatch.setattr(catalog, '_catalog', lambda _uid: doc)
+    monkeypatch.setattr(catalog, 'run_transactional', lambda _db, fn, *args: fn.to_wrap(tx, *args))
+    monkeypatch.setattr(catalog, 'check_recording', lambda *_: None)
+    key = 'a' * 64
+    assert catalog.change(uid, 'self', token='', sample=(key, 'space', [1., 0.]),
+                          conversation_id='synthetic', version=1) == 1
+    previous = stored['generation']
+    assert catalog.list_samples(uid) == {'self': [{'id': key}]}
+    assert catalog.change(uid, 'self', token=previous, sample=(key, 'space', [1., 0.], ['turn']),
+                          conversation_id='synthetic', version=1) == 1
+    assert catalog.list_samples(uid) == {'self': [
+        {'id': key, 'conversation_id': 'synthetic', 'segment_ids': ['turn']}
+    ]}
+    previous = stored['generation']
+    assert catalog.delete_sample(uid, 'self', key) == 0
+    assert stored['count'] == 0 and stored['generation'] != previous
+    assert catalog.list_samples(uid) == {}

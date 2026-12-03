@@ -33,6 +33,8 @@ _ALLOWED_HTTP = frozenset(
         ("POST", "/v1/local/folders/move"),
         ("GET", "/v1/local/people"),
         ("GET", "/v1/local/voice-profiles"),
+        ("GET", "/v1/local/voice-index"),
+        ("POST", "/v1/local/voice-index"),
         ("POST", "/v1/local/people"),
         ("POST", "/v1/local/action-items"),
         ("GET", "/v1/local/action-items/reminders/schedule"),
@@ -83,7 +85,9 @@ def is_offline_http_route_allowed(method: str, path: str) -> bool:
     ):
         return True
     if method == 'DELETE' and (
-        path == '/v1/local/voice-profiles/{target_id}'
+        path == '/v1/local/voice-profiles/{target_id}/samples/{sample_id}'
+        or re.fullmatch(r'/v1/local/voice-profiles/[A-Za-z0-9_-]{1,128}/samples/[0-9a-f]{64}', path)
+        or path == '/v1/local/voice-profiles/{target_id}'
         or re.fullmatch(r'/v1/local/voice-profiles/[A-Za-z0-9_-]{1,128}', path)
     ):
         return True

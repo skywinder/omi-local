@@ -123,7 +123,7 @@ def enroll(uid, target, identifier, identifiers, revision):
     if not math.isfinite(clean_seconds) or clean_seconds < 5:
         raise VoiceArchiveError(422, 'voice_sample_unsuitable')
     key = hashlib.sha256(clip).hexdigest()
-    return profiles.change(uid, target, token=token, sample=(key, space, vector),
+    return profiles.change(uid, target, token=token, sample=(key, space, vector, identifiers),
                            conversation_id=identifier, version=version)
 
 

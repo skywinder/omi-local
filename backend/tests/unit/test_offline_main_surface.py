@@ -201,7 +201,28 @@ assert first_archive.headers['X-Omi-Conversation-Page-Size'] == '1'
 assert first_archive.headers['X-Omi-Has-More'] == 'false'
 cards = client.get('/v1/conversations?limit=1&list_fields_only=true', headers=archive_headers)
 assert cards.status_code == 200 and cards.json()[0]['id'] == archive_fixture['id']
-assert projection_requests == [False, True]
+assert projection_requests == [False, False]
+# Advance through 100 anonymous rows before a named speaker. The continuation
+# represents the scanned source position even when a filtered page is empty.
+from copy import deepcopy
+def speaker_page(_reader, owner, limit, offset, **kwargs):
+    rows = [dict(archive_fixture, transcript_segments=[{'text': 'x', 'is_user': False, 'person_id': None}])
+            for _ in range(100)]
+    rows.append(dict(archive_fixture, external_data={'local_transcript': {'segment_storage': 'result-file'}}))
+    return deepcopy(rows[offset:offset + limit]), offset + limit < len(rows)
+def speaker_detail(row, owner):
+    if (row.get('external_data') or {}).get('local_transcript', {}).get('segment_storage') == 'result-file':
+        row['transcript_segments'] = [{'text': 'x', 'is_user': False, 'person_id': 'friend'}]
+    return row
+with patch_notes.object(local_recording_rows, 'read_local_archive_page', speaker_page), \
+     patch_notes.object(main.conversations, '_paired_detail', speaker_detail):
+    empty = client.get('/v1/conversations?limit=2&local_speaker=friend&list_fields_only=true', headers=archive_headers)
+    assert empty.status_code == 200 and empty.json() == []
+    assert empty.headers['x-omi-next-offset'] == '100' and empty.headers['x-omi-has-more'] == 'true'
+    last = client.get('/v1/conversations?limit=2&offset=100&local_speaker=friend&list_fields_only=true', headers=archive_headers)
+    assert last.status_code == 200 and len(last.json()) == 1
+    assert last.json()[0]['external_data']['local_transcript']['participants']['person_ids'] == ['friend']
+    assert last.headers['x-omi-next-offset'] == '101' and last.headers['x-omi-has-more'] == 'false'
 cut_archive = client.get('/v1/conversations?limit=1&offset=1', headers=archive_headers)
 assert cut_archive.status_code == 200 and cut_archive.json() == []
 assert cut_archive.headers['X-Omi-List-Truncated'] == 'true'
@@ -1096,6 +1117,8 @@ print(json.dumps({
         '/v1/local/folders/reorder',
         '/v1/local/people',
         '/v1/local/voice-profiles',
+        '/v1/local/voice-profiles/{target_id}/samples/{sample_id}',
+        '/v1/local/voice-index',
         '/v1/local/voice-profiles/{target_id}',
         '/v1/local/voice-profiles/{target_id}/samples',
         '/v1/local/recordings/{conversation_id}/recognize-voices',

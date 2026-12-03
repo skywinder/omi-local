@@ -87,6 +87,9 @@ class ArchiveVoiceWorker:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     if run_one(stop.is_set):
                         continue
+                    from utils.local_voice_index import run_one as run_index
+                    if run_index(load_pairing()['owner_uid'], stop.is_set):
+                        continue
             except BlockingIOError:
                 pass
             except InterruptedError:

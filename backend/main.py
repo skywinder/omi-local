@@ -196,11 +196,12 @@ app.add_middleware(
 )
 
 if _OFFLINE_RUNTIME:
-    from routers import local_archive, local_memories, local_daily_recaps, local_folders, local_goals, local_library_notes, local_recording_chat, local_summary, local_tasks, local_voice_profiles
+    from routers import local_archive, local_memories, local_daily_recaps, local_folders, local_goals, local_library_notes, local_recording_chat, local_summary, local_tasks, local_voice_profiles, local_voice_index
 
     _router_modules = (
         local_archive,
         local_voice_profiles,
+        local_voice_index,
         local_memories,
         local_recording_chat,
         local_daily_recaps,

@@ -143,6 +143,16 @@ class _VoiceProfilesState extends State<VoiceProfilesPage> {
     }
   }
 
+  Future<void> _review(String target, String name) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _SavedVoiceSamples(
+        library: widget.library, target: target, name: name,
+        add: () => _select(target, name),
+      ),
+    ));
+    if (mounted) _refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final choosing = widget.recordingId != null;
@@ -180,13 +190,21 @@ class _VoiceProfilesState extends State<VoiceProfilesPage> {
                           ).replaceFirst('{count}', '${data.profiles[entry.key]}')
                         : pairedSettingsLabel(context, 'voiceAddSamples'),
                   ),
-                  onTap: _busy ? null : () => _select(entry.key, entry.value),
+                  onTap: _busy ? null : () => !choosing && (data.profiles[entry.key] ?? 0) > 0
+                      ? _review(entry.key, entry.value) : _select(entry.key, entry.value),
                   trailing: !choosing && (data.profiles[entry.key] ?? 0) > 0
-                      ? IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: pairedSettingsLabel(context, 'voiceRemove'),
-                          onPressed: _busy ? null : () => _remove(entry.key, entry.value),
-                        )
+                      ? Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            icon: const Icon(Icons.queue_music),
+                            tooltip: pairedSettingsLabel(context, 'voiceReview'),
+                            onPressed: _busy ? null : () => _review(entry.key, entry.value),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: pairedSettingsLabel(context, 'voiceRemove'),
+                            onPressed: _busy ? null : () => _remove(entry.key, entry.value),
+                          ),
+                        ])
                       : const Icon(Icons.chevron_right),
                 ),
             ],
@@ -195,6 +213,119 @@ class _VoiceProfilesState extends State<VoiceProfilesPage> {
       ),
     );
   }
+}
+
+class _SavedVoiceSamples extends StatefulWidget {
+  const _SavedVoiceSamples({required this.library, required this.target, required this.name, required this.add});
+  final PairedLibrary library;
+  final String target, name;
+  final Future<void> Function() add;
+  @override
+  State<_SavedVoiceSamples> createState() => _SavedVoiceSamplesState();
+}
+
+class _SavedVoiceSamplesState extends State<_SavedVoiceSamples> {
+  late Future<List<Map<String, Object?>>> samples = widget.library.readVoiceSamples(widget.target);
+  AudioPlayer? player;
+  RecordingPlayback? source;
+  String? playing;
+  bool busy = false;
+
+  Future<void> _listen(String id, String recording, TranscriptSegment turn) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final p = player ??= AudioPlayer();
+      final stop = playing == id;
+      await p.stop();
+      await source?.close();
+      source = null;
+      if (stop) {
+        if (mounted) setState(() => playing = null);
+        return;
+      }
+      final audio = await RecordingPlayback.open(widget.library, recording);
+      if (!mounted) { await audio.close(); return; }
+      source = audio;
+      await p.setAudioSource(ClippingAudioSource(child: AudioSource.uri(audio.uri),
+        start: Duration(microseconds: (turn.start * 1000000).round()),
+        end: Duration(microseconds: (turn.end * 1000000).round())));
+      if (!mounted) return;
+      setState(() => playing = id);
+      unawaited(p.play().then<void>((_) {
+        if (mounted && playing == id) setState(() => playing = null);
+      }, onError: (Object _) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.audioPlaybackUnavailable)));
+      }));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.audioPlaybackUnavailable)));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _delete(String id) async {
+    final yes = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(pairedSettingsLabel(context, 'voiceDeleteSample')),
+      content: Text(pairedSettingsLabel(context, 'voiceDeleteSampleConfirm')),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: Text(context.l10n.cancel)),
+        TextButton(onPressed: () => Navigator.pop(context, true), child: Text(context.l10n.delete))],
+    ));
+    if (!mounted || yes != true) return;
+    setState(() => busy = true);
+    try {
+      await widget.library.removeVoiceSample(widget.target, id);
+      if (mounted) setState(() => samples = widget.library.readVoiceSamples(widget.target));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(voiceError(context, error))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(player?.dispose());
+    unawaited(source?.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.name), actions: [IconButton(
+      icon: const Icon(Icons.add), tooltip: pairedSettingsLabel(context, 'voiceAddSamples'),
+      onPressed: busy ? null : () async { await widget.add(); if (mounted) setState(() => samples = widget.library.readVoiceSamples(widget.target)); },
+    )]),
+    body: FutureBuilder<List<Map<String, Object?>>>(future: samples, builder: (context, snapshot) {
+      if (snapshot.hasError) return _VoiceRetry(error: snapshot.error, retry: () => setState(() => samples = widget.library.readVoiceSamples(widget.target)));
+      final rows = snapshot.data;
+      if (rows == null) return const Center(child: CircularProgressIndicator());
+      return ListView.builder(itemCount: rows.length, itemBuilder: (context, index) {
+        final row = rows[index], sampleId = row['id'], recording = row['conversation_id'], ids = row['segment_ids'];
+        return ExpansionTile(
+          title: Text(pairedSettingsLabel(context, 'voiceSample').replaceFirst('{number}', '${index + 1}')),
+          subtitle: recording is String && ids is List ? null : Text(pairedSettingsLabel(context, 'voiceLegacySample')),
+          trailing: sampleId is String ? IconButton(icon: const Icon(Icons.delete_outline),
+            tooltip: pairedSettingsLabel(context, 'voiceDeleteSample'), onPressed: busy ? null : () => _delete(sampleId)) : null,
+          children: recording is String && ids is List ? [
+            FutureBuilder<ServerConversation>(future: widget.library.detail(recording), builder: (context, detail) {
+              if (!detail.hasData) {
+                return Padding(padding: const EdgeInsets.all(16), child: detail.hasError
+                  ? Text(pairedSettingsLabel(context, 'voiceSourceUnavailable')) : const CircularProgressIndicator());
+              }
+              final turns = detail.data!.transcriptSegments.where((line) => ids.contains(line.id) && isVoiceTurn(line)).toList();
+              if (turns.length != ids.length) return Text(pairedSettingsLabel(context, 'voiceSourceUnavailable'));
+              return Column(children: [for (final line in turns) ListTile(
+                title: Text(line.text), subtitle: Text('${OmiDuration.offset(line.start)} – ${OmiDuration.offset(line.end)}'),
+                trailing: IconButton(icon: Icon(playing == line.id ? Icons.stop : Icons.play_arrow),
+                  tooltip: pairedSettingsLabel(context, 'voiceListen'), onPressed: busy ? null : () => _listen(line.id, recording, line)),
+              )]);
+            }),
+          ] : [],
+        );
+      });
+    }),
+  );
 }
 
 class _VoiceRetry extends StatelessWidget {
