@@ -10,7 +10,7 @@ tunnel. The server keeps the audio library; the phone retains pending audio
 locally until the server confirms storage. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.2.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Release notes](docs/releases/v0.3.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
@@ -20,7 +20,7 @@ explicitly selected servers.
 ## Features
 
 - **Record from CV1 or the phone mic.** Start, stop and mute from the app, or finish one conversation while keeping CV1 listening. Optional CV1 auto-start respects explicit Stop and Mute. Turn on the on-device speech filter for Live and archive uploads in Settings and diagnostics. Live shows the source, elapsed time, CV1 battery, device identity and connection diagnostics.
-- **Keep audio through connection loss.** The mobile outbox retains received audio until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can reopen recent archive cards offline, with audio and full transcripts fetched from the server. See [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
+- **Keep audio through connection loss.** The mobile outbox retains received audio until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can download finished audio and full transcripts for offline playback, manually or automatically. See [offline recordings](clients/next/README.md#offline-recordings) and [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
 - **Follow the live transcript.** Browse incoming text without losing your place. Choose speech and silence settings, show speaker labels where supported, and use live translation with a configured provider.
 - **Review and share saved recordings.** Search the archive and open the matching transcript. Jump to a timestamp, follow the active line, change playback speed, seek ten seconds at a time, and share audio or text. Edit supported recording fields, name speakers, and organize recordings into folders and emoji categories.
 - **See what happened during processing.** The archive shows pending recordings, stage outcomes, and failures with recovery guidance. Retry supported failures from the recording. Configure live transcription, final transcription, diarization and summaries separately.
@@ -61,7 +61,7 @@ inside the containers. Installing the iPhone app still requires a Mac with Xcode
 | Recording device | Omi CV1 |
 | Transport | Tailscale on the server and iPhone; optional ngrok |
 | iOS development | Flutter 3.47.4, CocoaPods, and an Apple account for signing |
-| Initial setup | Internet access for dependencies and models; at least 4 GiB of free space for model preparation |
+| Initial setup | Internet access, Hugging Face access to Community-1, and at least 8 GiB of free space for model preparation |
 
 The Mac must remain awake while receiving recordings. A free Apple Personal Team
 can be used for local signing; see [iPhone setup](docs/LOCAL_SETUP.md) for
@@ -83,8 +83,9 @@ You can also open `start.command` in Finder. The launcher runs the same
 `bootstrap`, `up`, and `open` commands:
 
 1. Installs missing Mac dependencies and checks prerequisites.
-2. Prepares and verifies WhisperKit for final transcription and Parakeet for live
-   preview. The first setup may take several minutes.
+2. Prepares Parakeet and pyannote Community-1 for final processing, and Parakeet
+   for live preview. Community-1 requires prior Hugging Face access; see
+   [transcription setup](docs/LOCAL_STT.md). The first setup may take several minutes.
 3. Discovers the connected Tailscale address and prepares the app key for your
    iPhone; existing ngrok settings remain supported.
 4. Starts the services and opens the audio library.

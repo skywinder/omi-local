@@ -8,7 +8,7 @@ import uuid
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from utils.local_recording_rows import local_recording_rows, _optional_json
+from utils.local_recording_rows import local_recording_rows, _is_group_child, _optional_json
 from utils.local_transport_auth import load_pairing
 
 _DIGEST = re.compile(r'[0-9a-f]{64}')
@@ -78,7 +78,11 @@ def open_playback(uid, conversation_id, storage, state, get_conversation):
                 continue
             if saved is None:
                 delivery = meta.get('delivery')
-                if not isinstance(delivery, dict) or delivery.get('id') != capture_id:
+                grouped = meta.get('conversation_group')
+                group_id = grouped.get('recording_id') if isinstance(grouped, dict) else None
+                paired_part = isinstance(delivery, dict) and delivery.get('id') == capture_id
+                paired_group = isinstance(group_id, str) and _is_group_child(capture_id, meta, group_id)
+                if not (paired_part or paired_group):
                     continue
             elif capture_key is None and meta.get('started_at') != started_at:
                 continue

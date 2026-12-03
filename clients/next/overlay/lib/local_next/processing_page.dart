@@ -13,12 +13,14 @@ class LocalNextProcessingPage extends StatefulWidget {
     required this.serverLabel,
     required this.isRecording,
     this.capture,
+    this.initialStage,
   });
 
   final NextProcessingClient client;
   final String serverLabel;
   final bool Function() isRecording;
   final Listenable? capture;
+  final NextProcessingStage? initialStage;
 
   @override
   State<LocalNextProcessingPage> createState() => _ProcessingPageState();
@@ -242,7 +244,12 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
     final state = _settings;
     return Scaffold(
       appBar: AppBar(
-        title: Text('${l.processing} · ${widget.serverLabel}', overflow: TextOverflow.ellipsis),
+        title: Text(
+          widget.initialStage == null
+              ? '${l.processing} · ${widget.serverLabel}'
+              : processingStageLabel(context, widget.initialStage!),
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [IconButton(tooltip: l.refresh, onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))],
       ),
       body: ListView(
@@ -259,21 +266,25 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
           if (state != null) ...[
             Text(pairedSettingsLabel(context, 'localProcessingApplyHelp')),
             const SizedBox(height: 8),
-            if (widget.client.summaryTemplatesRequest case final request?)
-              ListTile(
-                title: Text(l.summaryTemplate),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _busy
-                    ? null
-                    : () async {
-                        await Navigator.of(
-                          context,
-                        ).push<void>(MaterialPageRoute(builder: (_) => SummaryTemplatesPage(request: request)));
-                        if (mounted) await _refresh();
-                      },
-              ),
+            if (widget.initialStage == null || widget.initialStage == NextProcessingStage.summary)
+              if (widget.client.summaryTemplatesRequest case final request?)
+                ListTile(
+                  title: Text(l.summaryTemplate),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _busy
+                      ? null
+                      : () async {
+                          await Navigator.of(
+                            context,
+                          ).push<void>(MaterialPageRoute(builder: (_) => SummaryTemplatesPage(request: request)));
+                          if (mounted) await _refresh();
+                        },
+                ),
             for (final stage in NextProcessingStage.values)
-              if (state.supports(stage)) _stage(context, state, stage),
+              if ((widget.initialStage == null || widget.initialStage == stage) && state.supports(stage))
+                _stage(context, state, stage),
+            if (widget.initialStage != null && !state.supports(widget.initialStage!))
+              Text(pairedSettingsLabel(context, 'processingServerManaged')),
           ],
         ],
       ),

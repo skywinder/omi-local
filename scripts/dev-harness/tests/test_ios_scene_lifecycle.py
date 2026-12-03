@@ -39,6 +39,43 @@ def assert_scene_manifest(info):
     assert info['FlutterDeepLinkingEnabled'] is False
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='host Swift/Foundation required')
+def test_native_batch_respects_durable_omi_stop_before_flutter_attaches(tmp_path):
+    main = tmp_path / 'main.swift'
+    main.write_text(r'''import Foundation
+
+final class OmiBleManager {
+    static let shared = OmiBleManager()
+    var flutterApi: OmiBleManager? { nil }
+    func onBatchRecordingFinalized(fileName: String, completion: (Bool) -> Void) {}
+}
+
+let defaults = UserDefaults.standard
+let writer = OmiBatchAudioWriter.shared
+var config: [String: Any] = [
+    "flutter.batchModeEnabled": true,
+    "flutter.batchMuted": true,
+    "flutter.batchAudioDir": CommandLine.arguments[1],
+    "flutter.nativeBleStreamConfig": #"{"deviceId":"omi","serviceUuid":"s","characteristicUuid":"c"}"#
+]
+func receivesAudio() -> Bool {
+    defaults.setVolatileDomain(config, forName: UserDefaults.argumentDomain)
+    return writer.handle(peripheralUuid: "omi", serviceUuid: "s", characteristicUuid: "c", value: Data([0,0,0,1]))
+}
+precondition(receivesAudio())
+config["flutter.localDeviceCaptureStopped"] = true
+precondition(!receivesAudio())
+config["flutter.localDeviceCaptureStopped"] = false
+precondition(receivesAudio())
+''')
+    batch = APP / 'ios/Runner/Batch'
+    executable = tmp_path / 'batch-stop'
+    subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), str(main),
+                    str(batch / 'BaseBatchAudioWriter.swift'), str(batch / 'BatchAudioWriter.swift'),
+                    '-o', str(executable)], check=True, timeout=90)
+    subprocess.run([str(executable), str(tmp_path)], check=True, timeout=10)
+
+
 def test_scene_manifest_and_all_app_target_membership():
     for name in ('Info.plist', 'Info-Dev.plist'):
         assert_scene_manifest(plistlib.loads((APP / 'ios/Runner' / name).read_bytes()))
@@ -148,3 +185,175 @@ def test_scene_routing_executes_production_delegate_with_framework_doubles(tmp_p
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     assert '11 scene routing scenarios passed' in result.stdout
+
+
+@pytest.mark.skipif(shutil.which('swiftc') is None, reason='Swift toolchain')
+def test_legacy_ble_recovers_restored_discovery_and_replays_ready(tmp_path):
+    """Run the production GATT transitions against a controllable radio and clock."""
+    source = (APP / 'ios/Runner/Ble/OmiBleManager.swift').read_text()
+    signatures = [
+        'func connectPeripheral(uuid: String)',
+        'private func resumeManagedPeripheral(_ key: String, replayReady: Bool = false)',
+        'func disconnectPeripheral(uuid: String)',
+        'func reconnectStalePeripherals()',
+        'func centralManagerDidUpdateState(_ central: CBCentralManager)',
+        'func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any])',
+        'private func canDiscover(_ peripheral: CBPeripheral) -> Bool',
+        'private func resetDiscovery(_ key: String)',
+        'private func hasRestoredCv1Capture(_ services: [CBService]) -> Bool',
+        'private func beginDiscovery(_ peripheral: CBPeripheral, reuseCached: Bool = false)',
+        'private func scheduleDiscoveryRetry(_ peripheral: CBPeripheral, remaining: Int)',
+        'private func discoverCharacteristics(_ peripheral: CBPeripheral, services: [CBService], reuseCached: Bool = true)',
+        'private func publishDiscovery(_ peripheral: CBPeripheral, services: [CBService])',
+        'func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?)',
+        'func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?)',
+    ]
+    methods = '\n'.join(sig + ' {' + swift_body(source, sig) + '}' for sig in signatures)
+    main = tmp_path / 'main.swift'
+    main.write_text(r'''
+import Foundation
+
+final class Timer {
+    static var pending: [Timer] = []
+    private let action: (Timer) -> Void
+    private var active = true
+    init(_ action: @escaping (Timer) -> Void) { self.action = action }
+    static func scheduledTimer(withTimeInterval: TimeInterval, repeats: Bool, block: @escaping (Timer) -> Void) -> Timer {
+        let timer = Timer(block)
+        pending.append(timer)
+        return timer
+    }
+    func invalidate() { active = false }
+    static func tick() {
+        let timers = pending
+        pending.removeAll()
+        for timer in timers where timer.active { timer.action(timer) }
+    }
+}
+
+typealias CBUUID = String
+struct Characteristic { let uuid: CBUUID }
+final class CBService {
+    let uuid: CBUUID
+    var characteristics: [Characteristic]?
+    init(_ uuid: String, _ chars: [String]? = nil) {
+        self.uuid = uuid
+        self.characteristics = chars?.map { Characteristic(uuid: $0) }
+    }
+}
+final class CBPeripheral {
+    enum State { case connected, connecting, disconnected }
+    let identifier = UUID()
+    var state = State.connected
+    weak var delegate: Manager?
+    var services: [CBService]?
+    var discovery = 0
+    var characteristicRequests: [String] = []
+    var rssiReads = 0
+    func discoverServices(_ uuids: [CBUUID]?) { discovery += 1 }
+    func discoverCharacteristics(_ uuids: [CBUUID]?, for service: CBService) {
+        characteristicRequests.append(service.uuid)
+    }
+    func readRSSI() { rssiReads += 1 }
+}
+final class CBCentralManager {
+    enum State { case unknown, poweredOn }
+    var state = State.unknown
+    var connects = 0
+    func connect(_ peer: CBPeripheral, options: [String: Any]?) { connects += 1 }
+    func cancelPeripheralConnection(_ peer: CBPeripheral) {}
+    func retrievePeripherals(withIdentifiers: [UUID]) -> [CBPeripheral] { [] }
+}
+let CBCentralManagerRestoredStatePeripheralsKey = "peers"
+struct UIApplication {
+    enum State { case active }
+    static let shared = UIApplication()
+    let applicationState = State.active
+}
+struct BleService: Equatable {
+    let uuid: String
+    let characteristicUuids: [String]
+}
+final class Flutter {
+    var inventories: [[BleService]] = []
+    func onDeviceReady(peripheralUuid: String, services: [BleService], _ reply: (Bool) -> Void) {
+        inventories.append(services)
+    }
+    func onBluetoothStateChanged(state: String, _ reply: (Bool) -> Void) {}
+    func onStateRestored(peripheralUuids: [String], _ reply: (Bool) -> Void) {}
+}
+final class LimitlessFlashDrainEngine {
+    static let shared = LimitlessFlashDrainEngine()
+    var ready = 0
+    func onDeviceReady(_ key: String) { ready += 1 }
+}
+final class Manager {
+    static let cv1AudioService = "audioService", cv1Audio = "audio", cv1Codec = "codec"
+    static let cv1ButtonService = "buttonService", cv1Button = "button"
+    let centralManager = CBCentralManager()
+    let flutterApi: Flutter? = Flutter()
+    var peripherals: [String: CBPeripheral] = [:]
+    var readyServices: [String: [BleService]] = [:]
+    var discoveredServices: [String: [CBService]] = [:]
+    var awaitingBluetooth: Set<String> = []
+    var discoveryTimers: [String: Timer] = [:]
+    var pendingCharacteristics: [String: Set<ObjectIdentifier>] = [:]
+    var manuallyDisconnected: Set<String> = []
+    var everConnected: Set<String> = []
+    var connectionStartTimes: [String: Int64] = [:]
+    var pendingScan: (timeout: Int, serviceUuids: [String])?
+    var diagnosticsRssiPeripheralUuid: String?
+    func getBluetoothState() -> String { "fixture" }
+    func fullUuidString(_ key: String) -> String { key }
+    func peripheralUuidString(_ peer: CBPeripheral) -> String { peer.identifier.uuidString }
+    func startScan(timeout: Int, serviceUuids: [String]) {}
+    func markBackgroundTelemetryStart() {}
+    func startRssiDiagnosticsPolling(for peer: CBPeripheral) {}
+    func persistDisconnectEvent(uuid: String, reason: String, reasonCode: Int, isManual: Bool, eventType: String) {}
+''' + methods + r'''
+}
+let manager = Manager(), peer = CBPeripheral(), stopped = CBPeripheral()
+let central = manager.centralManager
+let key = peer.identifier.uuidString
+manager.centralManager(central, willRestoreState: ["peers": [peer, stopped]])
+manager.disconnectPeripheral(uuid: stopped.identifier.uuidString)
+precondition(peer.discovery == 0 && manager.flutterApi!.inventories.isEmpty)
+central.state = .poweredOn
+manager.centralManagerDidUpdateState(central)
+precondition(peer.discovery == 1 && stopped.discovery == 0)
+manager.connectPeripheral(uuid: key)
+precondition(peer.discovery == 1)
+Timer.tick()
+precondition(peer.discovery == 2)
+let audio = CBService("audioService"), buttons = CBService("buttonService"), optional = CBService("optional")
+peer.services = [audio, buttons, optional]
+manager.peripheral(peer, didDiscoverServices: nil)
+audio.characteristics = [Characteristic(uuid: "audio"), Characteristic(uuid: "codec")]
+manager.peripheral(peer, didDiscoverCharacteristicsFor: audio, error: nil)
+precondition(manager.flutterApi!.inventories.isEmpty)
+Timer.tick()
+precondition(peer.characteristicRequests == ["audioService", "buttonService", "optional", "buttonService", "optional"])
+buttons.characteristics = [Characteristic(uuid: "button")]
+manager.peripheral(peer, didDiscoverCharacteristicsFor: buttons, error: nil)
+precondition(manager.flutterApi!.inventories.count == 1)
+manager.connectPeripheral(uuid: key)
+precondition(manager.flutterApi!.inventories.count == 2 && peer.rssiReads == 1)
+optional.characteristics = []
+manager.peripheral(peer, didDiscoverCharacteristicsFor: optional, error: nil)
+precondition(manager.flutterApi!.inventories.count == 3 && LimitlessFlashDrainEngine.shared.ready == 1)
+Timer.tick()
+precondition(peer.characteristicRequests.count == 5)
+manager.disconnectPeripheral(uuid: key)
+manager.peripheral(peer, didDiscoverServices: nil)
+precondition(manager.flutterApi!.inventories.count == 3)
+
+let cached = CBPeripheral()
+cached.services = [audio, buttons, CBService("battery")]
+manager.centralManager(central, willRestoreState: ["peers": [cached]])
+precondition(cached.discovery == 0 && cached.characteristicRequests == ["battery"])
+precondition(manager.flutterApi!.inventories.count == 4)
+''')
+    binary = tmp_path / 'legacy-ble'
+    subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), main, '-o', binary],
+                   check=True, timeout=60)
+    subprocess.run([binary], check=True, timeout=10)

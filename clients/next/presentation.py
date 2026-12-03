@@ -122,9 +122,22 @@ def apply_presentation(repository, revision, app):
         ("import 'package:provider/provider.dart';\n", ''),
         ("import 'package:omi/utils/platform/platform_manager.dart';\n", ''),
         ('  final bool followLatest;',
-         '  final bool followLatest;\n  final bool showTranslationNotice;\n  final List<Person> localPeople;'),
+         '  final bool followLatest;\n  final bool liveSpeakerColors;\n  final bool showTranslationNotice;\n  final List<Person> localPeople;'),
         ('    this.followLatest = false,',
-         '    this.followLatest = false,\n    this.showTranslationNotice = true,\n    this.localPeople = const [],'),
+         '    this.followLatest = false,\n    this.liveSpeakerColors = false,\n    this.showTranslationNotice = true,\n    this.localPeople = const [],'),
+        ('  Color _getSpeakerBubbleColor(bool isUser, int speakerId, Person? person) {',
+         '  Color _getSpeakerBubbleColor(bool isUser, int speakerId, Person? person, {bool knownLiveSpeaker = true}) {\n'
+         '    if (widget.liveSpeakerColors && !isUser && person == null) {\n'
+         '      if (!knownLiveSpeaker) return OmiColors.active == OmiPalette.light ? OmiColors.surface2 : OmiColors.surface3;\n'
+         '      const colors = <Color>[Color(0xff174d85), Color(0xff23633b), Color(0xff794b00), '
+         'Color(0xff973d27), Color(0xff006153), Color(0xff415475), Color(0xff9a2b34)];\n'
+         '      final color = colors[speakerId % colors.length];\n'
+         '      return OmiColors.active == OmiPalette.light\n'
+         '          ? Color.alphaBlend(color.withValues(alpha: 0.18), OmiColors.surface1)\n'
+         '          : color.withValues(alpha: 0.8);\n'
+         '    }'),
+        ('_getSpeakerBubbleColor(isUser, data.speakerId, person)',
+         '_getSpeakerBubbleColor(isUser, data.speakerId, person, knownLiveSpeaker: data.speaker?.isNotEmpty == true)'),
         ('Positioned.fill(child: transcriptList),',
          'Positioned.fill(child: Scrollbar(controller: _scrollController, thumbVisibility: true, '
          'interactive: true, child: transcriptList)),'),

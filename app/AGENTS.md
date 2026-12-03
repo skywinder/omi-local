@@ -16,14 +16,23 @@ at the repo root covers pairing, network policy, legacy auth, and the analyzer.
 After deletion from the local web library, pull down the Conversations list to
 refresh. A successful empty server page must clear the cache; cached rows may
 be restored only after a failed request, never after a confirmed empty response.
+Home initializes the selected tab for every navigation entry point and retains visited pages.
 Local input selection is independent of Bluetooth connection. Starting the phone mic
 finishes the Omi session without disconnecting Bluetooth; an explicit Omi Start
 finishes the phone session. Home entry/BLE reconnect must not take over phone audio.
 Local Omi starts automatically on device connection unless explicitly stopped or
 muted; transient BLE loss must invalidate the old subscription/state without
 changing that intent. A selected phone mic keeps ownership across BLE reconnect.
+Explicit legacy Omi Stop persists across relaunch and prevents native batch capture;
+only an explicit Start clears it. Reconnect and screen attachment must preserve it.
 Adapter-off/reset events invalidate the transport even without a peripheral
 disconnect callback; queued device-ready cannot restore it while the radio is off.
+For the legacy native Omi transport, each new audio-listener group renews the
+notification request and its bounded first-packet retry; concurrent listeners share
+the request, and the last cancellation stops the retry timer.
+An iOS CV1 handshake replays the same native request on a bounded foreground
+schedule. Restored peripherals wait for Bluetooth power; GATT discovery retries
+only unfinished work and never replays flash-drain or RSSI setup on readiness refresh.
 On iOS radio-on, retry known peripherals through the existing native reconnect
 policy; preserve manual disconnect and rebuild notification subscriptions.
 A paired live-preview socket belongs to its durable recording. After BLE loss
@@ -63,6 +72,7 @@ interruption. Route it through stopLocalCapture so the owning journal is sealed.
 Show monotonic session elapsed time through silence, mute and interruptions;
 reset only for a new recording. Keep capture status and journal sample duration
 separate: a running timer is not evidence of incoming or saved audio.
+Legacy phone capture waits for current mic frames and ignores callbacks from a retired mic instance.
 Paired Process Now checkpoints parts; never clear its active draft or invoke the
 cloud in-progress Conversation API. Native running may follow the start reply;
 start preview on that callback too, without reopening an already connected socket.

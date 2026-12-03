@@ -8,6 +8,15 @@ import 'package:path_provider/path_provider.dart';
 
 enum OfflineRecordingFailure implements Exception { limit, unavailable }
 
+bool canDownloadOffline(ServerConversation row) =>
+    row.status == ConversationStatus.completed &&
+    !row.isLocked &&
+    !row.deleted &&
+    row.externalIntegration?.localTranscript != null &&
+    row.externalIntegration?.localRecording?['group'] != true &&
+    row.externalIntegration?.localRecording?['results'] == null &&
+    row.externalIntegration?.localRecording?['status'] != 'waiting_for_parts';
+
 class OfflineRecording {
   OfflineRecording._(this._directory, this.card, this.bytes);
 
@@ -27,7 +36,7 @@ class OfflineRecording {
   }
 }
 
-/// Explicit downloads are distinct from the temporary archive list and the capture outbox.
+/// Offline copies are distinct from the temporary archive list and the capture outbox.
 class NextOfflineRecordings {
   NextOfflineRecordings(this.owner, {Future<Directory> Function()? directory, this.limit = byteLimit})
     : _directory = directory ?? _deviceDirectory;
@@ -106,7 +115,9 @@ class NextOfflineRecordings {
     return rows;
   }
 
-  Future<int> _bytesUsed(Directory root) async {
+  Future<int> bytesUsed() async => _bytesUsed(await _directory());
+
+  Future<int> _bytesUsed(Directory root, {bool cleanPartial = false}) async {
     if (!await root.exists()) return 0;
     var used = 0;
     await for (final ownerFolder in root.list(followLinks: false)) {
@@ -114,7 +125,7 @@ class NextOfflineRecordings {
       await for (final folder in ownerFolder.list(followLinks: false)) {
         if (folder is! Directory) continue;
         if (folder.path.split('/').last.startsWith('.partial-')) {
-          await folder.delete(recursive: true);
+          if (cleanPartial) await folder.delete(recursive: true);
           continue;
         }
         await for (final file in folder.list(followLinks: false)) {
@@ -125,18 +136,20 @@ class NextOfflineRecordings {
     return used;
   }
 
-  Future<void> save(
+  Future<bool> save(
     String id, {
     required Future<ServerConversation> Function() load,
     required Future<int> Function(File file, int remaining) download,
     required bool Function() canPublish,
+    bool automatic = false,
   }) => _serial(() async {
     if (!canPublish()) throw OfflineRecordingFailure.unavailable;
     final root = await _directory();
     final target = _recordingDirectory(root, id);
-    if (await _read(target) != null) return;
+    if (automatic && await File('${target.parent.path}/.removed-$id').exists()) return false;
+    if (await _read(target) != null) return false;
     final row = await load();
-    if (row.id != id || row.isLocked || row.deleted || row.status != ConversationStatus.completed) {
+    if (!canPublish() || row.id != id || !canDownloadOffline(row)) {
       throw OfflineRecordingFailure.unavailable;
     }
     final local = row.externalIntegration?.localTranscript;
@@ -167,7 +180,7 @@ class NextOfflineRecordings {
       }),
     );
     if (detail.length > _detailLimit) throw OfflineRecordingFailure.limit;
-    final used = await _bytesUsed(root);
+    final used = await _bytesUsed(root, cleanPartial: true);
     final remaining = limit - used - detail.length;
     if (remaining <= 0) throw OfflineRecordingFailure.limit;
     final ownerFolder = _ownerDirectory(root);
@@ -184,6 +197,7 @@ class NextOfflineRecordings {
       if (!canPublish()) throw OfflineRecordingFailure.unavailable;
       if (await target.exists()) await target.delete(recursive: true); // An incomplete older copy is unusable.
       await stage.rename(target.path);
+      return true;
     } finally {
       if (await stage.exists()) await stage.delete(recursive: true);
     }
@@ -191,7 +205,30 @@ class NextOfflineRecordings {
 
   Future<void> remove(String id) => _serial(() async {
     final folder = _recordingDirectory(await _directory(), id);
-    if (await folder.exists()) await folder.delete(recursive: true);
+    if (!await folder.exists()) return;
+    await _removeCopy(folder, id);
+  });
+
+  Future<void> _removeCopy(Directory folder, String id) async {
+    await File('${folder.parent.path}/.removed-$id').writeAsBytes(const [], flush: true);
+    await folder.delete(recursive: true);
+  }
+
+  Future<void> clearAll() => _serial(() async {
+    final root = await _directory();
+    if (!await root.exists()) return;
+    await for (final ownerFolder in root.list(followLinks: false)) {
+      if (ownerFolder is! Directory || !_ownerId.hasMatch(ownerFolder.path.split('/').last)) continue;
+      await for (final folder in ownerFolder.list(followLinks: false)) {
+        if (folder is! Directory) continue;
+        final name = folder.path.split('/').last;
+        if (_recordingId.hasMatch(name)) {
+          await _removeCopy(folder, name);
+        } else if (name.startsWith('.partial-')) {
+          await folder.delete(recursive: true);
+        }
+      }
+    }
   });
 
   Future<void> clear() => _serial(() async {

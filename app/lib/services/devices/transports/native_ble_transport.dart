@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/logger.dart';
+
 import 'device_transport.dart';
 
-/// After reconnect, one CCCD re-subscribe is allowed if no audio bytes arrive.
+/// Allow one notification retry while a consumer waits for its first audio packet.
 const _captureAudioLivenessWindow = Duration(seconds: 4);
 const _captureAudioSilenceResubscribeLimit = 1;
 
@@ -16,9 +19,16 @@ const _captureAudioSilenceResubscribeLimit = 1;
 /// Uses the intent-based manageDevice/unmanageDevice API.
 /// Native owns the connection lifecycle (retry, reconnect, bonding).
 /// This transport is long-lived
-class NativeBleTransport extends DeviceTransport {
+class NativeBleTransport extends DeviceTransport with WidgetsBindingObserver {
   final String _peripheralUuid;
   final bool requiresBond;
+  final bool recoverForegroundReadiness;
+  static const _readinessDelays = [Duration(seconds: 3), Duration(seconds: 10), Duration(seconds: 30)];
+  Future<void>? _connecting;
+  Timer? _readinessRetry;
+  int _readinessAttempt = 0;
+  bool _observingReadiness = false;
+  bool _disposed = false;
   final BleHostApi _hostApi;
   final StreamController<DeviceTransportState> _connectionStateController =
       StreamController<DeviceTransportState>.broadcast();
@@ -29,7 +39,7 @@ class NativeBleTransport extends DeviceTransport {
   /// Discovered services from native.
   List<BleService> _services = [];
 
-  Completer<List<BleService>>? _deviceReadyCompleter;
+  Completer<void>? _deviceReadyCompleter;
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
   BluetoothAdapterState? _adapterState;
@@ -37,8 +47,12 @@ class NativeBleTransport extends DeviceTransport {
   Timer? _audioLivenessTimer;
   int _audioSilenceResubscribes = 0;
 
-  NativeBleTransport(this._peripheralUuid, {this.requiresBond = false, BleHostApi? hostApi})
-    : _hostApi = hostApi ?? BleHostApi() {
+  NativeBleTransport(
+    this._peripheralUuid, {
+    this.requiresBond = false,
+    this.recoverForegroundReadiness = false,
+    BleHostApi? hostApi,
+  }) : _hostApi = hostApi ?? BleHostApi() {
     BleBridge.instance.registerPeripheral(
       peripheralUuid: _peripheralUuid,
       onConnectionState: _handleConnectionState,
@@ -66,45 +80,109 @@ class NativeBleTransport extends DeviceTransport {
   // MARK: - Connection
 
   @override
-  Future<void> connect() async {
+  Future<void> connect() => _connecting ??= _connect().whenComplete(() => _connecting = null);
+
+  Future<void> _connect() async {
+    if (_disposed) throw StateError('BLE transport disposed');
     _observeAdapter();
     if (_state == DeviceTransportState.connected) return;
 
-    if (!await BluetoothReadiness.instance.ensureReady(BluetoothUse.connection)) {
-      throw BluetoothAdapterUnavailableException(BluetoothReadiness.instance.state);
-    }
-    _adapterState = BluetoothAdapterState.on;
-
     _updateState(DeviceTransportState.connecting);
-
-    _deviceReadyCompleter = Completer<List<BleService>>();
-
+    final ready = Completer<void>();
+    _deviceReadyCompleter = ready;
+    // Start the native request without awaiting its acknowledgement. Ready and
+    // disconnect callbacks can arrive before that acknowledgement.
+    unawaited(_requestInitialReadiness(ready));
     try {
-      _hostApi.manageDevice(_peripheralUuid, requiresBond);
-    } catch (e) {
-      Logger.debug('[NativeBleTransport] manageDevice failed: $e');
-      _deviceReadyCompleter = null;
-      _updateState(DeviceTransportState.disconnected);
-      rethrow;
-    }
-
-    try {
-      _services = await _deviceReadyCompleter!.future.timeout(
-        const Duration(seconds: 60),
-        onTimeout: () => throw TimeoutException('Device ready timeout after 60s'),
-      );
-      _deviceReadyCompleter = null;
+      await ready.future.timeout(const Duration(seconds: 60));
+      if (!identical(_deviceReadyCompleter, ready) || _state != DeviceTransportState.connecting) {
+        throw StateError('BLE link changed before readiness');
+      }
       _updateState(DeviceTransportState.connected);
-    } catch (e) {
-      Logger.debug('[NativeBleTransport] connect failed: $e');
-      _deviceReadyCompleter = null;
-      _updateState(DeviceTransportState.disconnected);
+      _armAudioLivenessWatch();
+    } catch (_) {
+      if (_state == DeviceTransportState.connecting) _updateState(DeviceTransportState.disconnected);
       rethrow;
+    } finally {
+      if (identical(_deviceReadyCompleter, ready)) _deviceReadyCompleter = null;
+      _stopReadinessRetry();
+    }
+  }
+
+  Future<void> _requestInitialReadiness(Completer<void> ready) async {
+    try {
+      final available = await BluetoothReadiness.instance.ensureReady(BluetoothUse.connection);
+      if (!identical(_deviceReadyCompleter, ready) || ready.isCompleted) return;
+      if (!available) throw BluetoothAdapterUnavailableException(BluetoothReadiness.instance.state);
+      _adapterState = BluetoothAdapterState.on;
+      if (recoverForegroundReadiness) {
+        _readinessAttempt = 0;
+        _observingReadiness = true;
+        WidgetsBinding.instance.addObserver(this);
+        _scheduleReadinessRetry();
+      }
+      await _hostApi.manageDevice(_peripheralUuid, requiresBond);
+    } catch (error, stack) {
+      if (!ready.isCompleted) ready.completeError(error, stack);
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _scheduleReadinessRetry();
+    } else {
+      _readinessRetry?.cancel();
+      _readinessRetry = null;
+    }
+  }
+
+  void _scheduleReadinessRetry() {
+    final ready = _deviceReadyCompleter;
+    if (!_observingReadiness ||
+        ready == null ||
+        ready.isCompleted ||
+        _readinessRetry != null ||
+        _readinessAttempt >= _readinessDelays.length ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _readinessRetry = Timer(_readinessDelays[_readinessAttempt], () {
+      _readinessRetry = null;
+      if (!identical(_deviceReadyCompleter, ready) ||
+          ready.isCompleted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      _readinessAttempt++;
+      // Replay the request through the original transport while DeviceService
+      // awaits this same handshake. Do not call connect or acquire its mutex.
+      unawaited(
+        _hostApi.manageDevice(_peripheralUuid, requiresBond).catchError((Object error) {
+          Logger.debug('[NativeBleTransport] Readiness replay failed: ${error.runtimeType}');
+        }),
+      );
+      _scheduleReadinessRetry();
+    });
+  }
+
+  void _stopReadinessRetry() {
+    _readinessRetry?.cancel();
+    _readinessRetry = null;
+    if (_observingReadiness) WidgetsBinding.instance.removeObserver(this);
+    _observingReadiness = false;
+  }
+
+  void _cancelPendingReadiness() {
+    _stopReadinessRetry();
+    final ready = _deviceReadyCompleter;
+    _deviceReadyCompleter = null;
+    if (ready != null && !ready.isCompleted) ready.completeError(StateError('BLE link closed before readiness'));
+  }
+
+  @override
   Future<void> disconnect() async {
+    _cancelPendingReadiness();
     _removeAdapterListener?.call();
     _removeAdapterListener = null;
     if (_state == DeviceTransportState.disconnected && _streamControllers.isEmpty) return;
@@ -174,10 +252,22 @@ class NativeBleTransport extends DeviceTransport {
   Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
 
-    if (!_streamControllers.containsKey(key)) {
-      _streamControllers[key] = StreamController<List<int>>.broadcast();
+    if (_streamControllers[key]?.isClosed != false) {
+      final omiAudio = characteristicUuid.toLowerCase() == audioDataStreamCharacteristicUuid;
+      _streamControllers[key] = StreamController<List<int>>.broadcast(
+        onListen: omiAudio
+            ? () {
+                _audioSilenceResubscribes = 0;
+                if (_hasCharacteristic(serviceUuid, characteristicUuid)) {
+                  unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid, force: true));
+                }
+                _armAudioLivenessWatch();
+              }
+            : null,
+        onCancel: omiAudio ? () => _audioLivenessTimer?.cancel() : null,
+      );
       _activeSubscriptionKeys.add(key);
-      if (_hasCharacteristic(serviceUuid, characteristicUuid)) {
+      if (!omiAudio && _hasCharacteristic(serviceUuid, characteristicUuid)) {
         unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
       }
     }
@@ -238,6 +328,8 @@ class NativeBleTransport extends DeviceTransport {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    _cancelPendingReadiness();
     _removeAdapterListener?.call();
     _removeAdapterListener = null;
     _audioLivenessTimer?.cancel();
@@ -290,6 +382,7 @@ class NativeBleTransport extends DeviceTransport {
       }
 
       _subscribedSubscriptionKeys.clear();
+      _stopReadinessRetry();
       _audioLivenessTimer?.cancel();
       _audioSilenceResubscribes = 0;
       _services = [];
@@ -304,11 +397,17 @@ class NativeBleTransport extends DeviceTransport {
 
   void _handleDeviceReady(List<BleService> services) {
     // A queued discovery callback cannot resurrect a link while its radio is off.
-    if (_adapterState != null && _adapterState != BluetoothAdapterState.on) return;
-    if (_deviceReadyCompleter != null && !_deviceReadyCompleter!.isCompleted) {
+    if (_disposed ||
+        _state == DeviceTransportState.disconnecting ||
+        (_adapterState != null && _adapterState != BluetoothAdapterState.on)) {
+      return;
+    }
+    final pending = _deviceReadyCompleter;
+    if (pending != null) {
+      if (_state != DeviceTransportState.connecting) return;
       // Initial connection
       _services = services;
-      _deviceReadyCompleter!.complete(services);
+      if (!pending.isCompleted) pending.complete();
       _subscribeActiveCharacteristics();
     } else {
       // Auto-reconnect from native — re-subscribe to characteristics
@@ -340,7 +439,7 @@ class NativeBleTransport extends DeviceTransport {
         if (parts.length == 2) {
           final controller = _streamControllers[key];
           if (controller == null || controller.isClosed) {
-            _streamControllers[key] = StreamController<List<int>>.broadcast();
+            getCharacteristicStream(parts[0], parts[1]);
           }
           if (_hasCharacteristic(parts[0], parts[1])) {
             unawaited(_subscribeCharacteristic(parts[0], parts[1]));
@@ -370,7 +469,9 @@ class NativeBleTransport extends DeviceTransport {
   bool get _hasAudioSubscription {
     return _activeSubscriptionKeys.any((key) {
       final parts = key.split(':');
-      return parts.length == 2 && isBleAudioCharacteristicUuid(parts[1]);
+      return parts.length == 2 &&
+          isBleAudioCharacteristicUuid(parts[1]) &&
+          (parts[1] != audioDataStreamCharacteristicUuid || (_streamControllers[key]?.hasListener ?? false));
     });
   }
 

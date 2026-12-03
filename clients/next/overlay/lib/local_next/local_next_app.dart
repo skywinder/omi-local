@@ -27,6 +27,7 @@ import 'capture_panel.dart';
 import 'cv1_capture.dart';
 import 'device_diagnostics_page.dart';
 import 'home_shortcuts.dart';
+import 'offline_downloads.dart';
 import 'offline_recordings_page.dart';
 import 'task_editor.dart';
 import 'task_reminder_sync.dart';
@@ -214,8 +215,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
   Timer? _heartbeat;
   void _watchServer() {
     _heartbeat?.cancel();
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state != null && state != AppLifecycleState.resumed) return;
+    if (!_foreground) return;
     final paired = widget.library;
     Future<void> check({required bool periodic}) async {
       try {
@@ -224,6 +224,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
         return; // The profile check publishes its own connection status.
       }
       if (!mounted || paired != widget.library) return;
+      unawaited(_offlineDownloads.sync());
       if (widget.reminders case final reminders?) {
         final title = pairedSettingsLabel(context, 'localReminderTitle');
         unawaited(reminders.sync(paired, title));
@@ -239,6 +240,11 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
   void didChangeAppLifecycleState(AppLifecycleState state) => _watchServer();
 
   late PairedArchiveProvider _archive;
+  late NextOfflineDownloads _offlineDownloads;
+  bool get _foreground => switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => true,
+    _ => false,
+  };
   Map<String, String?>? _selection;
   _ArchiveSelectionActivity? _selectionActivity;
   bool get _selectionBusy => _selectionActivity != null;
@@ -355,6 +361,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
   }
 
   void _attach() {
+    _offlineDownloads = NextOfflineDownloads(widget.library, isForeground: () => mounted && _foreground);
     _archive = PairedArchiveProvider(widget.library, canRefreshRecordings: _canRefreshRecordings)
       ..addListener(_changed);
     _archive.refresh();
@@ -381,6 +388,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
       _selection = null;
       _selectionActivity = null;
       _archive.dispose();
+      _offlineDownloads.dispose();
       _attach();
     }
   }
@@ -393,6 +401,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     _inputs?.cv1.removeListener(_queueShortcuts);
     widget.shortcuts?.publish('', {});
     _archive.dispose();
+    _offlineDownloads.dispose();
     super.dispose();
   }
 
@@ -405,6 +414,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     final selection = _selection;
     final serverName = widget.serverName ?? library.origin.authority;
     void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    void openOfflineRecordings() => open(OfflineRecordingsPage(library: library, downloads: _offlineDownloads));
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
@@ -445,7 +455,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               key: const ValueKey('next-mobile-settings'),
               tooltip: pairedSettingsLabel(context, 'nextMobileSettings'),
               icon: const Icon(Icons.settings_outlined),
-              onPressed: _inputs == null ? null : () => _panel.currentState?.openSettings(),
+              onPressed: _inputs == null
+                  ? null
+                  : () => _panel.currentState?.openSettings(openOfflineRecordings: openOfflineRecordings),
             ),
           IconButton(
             tooltip: l.searchConversations,
@@ -459,7 +471,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                 case _ArchiveAction.refresh:
                   archive.refresh();
                 case _ArchiveAction.offline:
-                  open(OfflineRecordingsPage(library: library));
+                  openOfflineRecordings();
                 case _ArchiveAction.tasks:
                   open(LocalTasksPage(library: library, reminders: widget.reminders));
                 case _ArchiveAction.recaps:

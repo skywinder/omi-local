@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/stt_provider.dart';
@@ -59,11 +60,46 @@ class LocalNextLiveButton extends StatefulWidget {
   State<LocalNextLiveButton> createState() => _LocalNextLiveButtonState();
 }
 
+class _TranslationPreferences {
+  const _TranslationPreferences({this.enabled = false, this.twoWay = false, this.target = '', this.other = ''});
+
+  final bool enabled, twoWay;
+  final String target, other;
+
+  static _TranslationPreferences? decode(List<String>? values) {
+    if (values == null || (values.length != 2 && values.length != 4)) return null;
+    final [target, other, ...flags] = values;
+    final code = RegExp(r'^[a-z]{2,3}$');
+    if ((target.isNotEmpty && !code.hasMatch(target)) ||
+        (other.isNotEmpty && (!code.hasMatch(other) || other == target)) ||
+        flags.any((flag) => flag != '0' && flag != '1')) {
+      return null;
+    }
+    return _TranslationPreferences(
+      enabled: target.isNotEmpty && (flags.isEmpty || flags.first == '1'),
+      twoWay: other.isNotEmpty && (flags.isEmpty || flags.last == '1'),
+      target: target,
+      other: other,
+    );
+  }
+
+  List<String> encode() => [target, other, enabled ? '1' : '0', twoWay ? '1' : '0'];
+
+  _TranslationPreferences copyWith({bool? enabled, bool? twoWay, String? target, String? other}) =>
+      _TranslationPreferences(
+        enabled: enabled ?? this.enabled,
+        twoWay: twoWay ?? this.twoWay,
+        target: target ?? this.target,
+        other: other ?? this.other,
+      );
+}
+
 class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   MaterialPageRoute<void>? _route;
   bool _routeHadCapture = false;
   int _changes = 0;
   Future<void> _saving = Future.value();
+  final _translation = ValueNotifier(const _TranslationPreferences());
   String get _key => 'next.live.translation.${widget.preview.owner}';
 
   @override
@@ -77,30 +113,37 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
     final preview = widget.preview;
     final key = _key;
     final changes = _changes;
+    var restored = const _TranslationPreferences();
     try {
+      await _saving;
       final settings = await SharedPreferences.getInstance();
-      final values = settings.getStringList(key);
-      if (!mounted || preview != widget.preview || changes != _changes || values == null || values.length != 2) return;
-      final code = RegExp(r'^[a-z]{2,3}$');
-      if (code.hasMatch(values.first) &&
-          (values.last.isEmpty || (values.last != values.first && code.hasMatch(values.last)))) {
-        preview.setTranslation(values.first, other: values.last);
-      }
+      restored = _TranslationPreferences.decode(settings.getStringList(key)) ?? restored;
     } catch (_) {
       // An unreadable preference leaves translation off for this pairing.
     }
+    if (mounted && preview == widget.preview && changes == _changes) {
+      _applyTranslation(restored);
+    }
   }
 
-  void _change(String target, String other) {
+  void _applyTranslation(_TranslationPreferences settings) {
+    _translation.value = settings;
+    widget.preview.setTranslation(
+      settings.enabled ? settings.target : '',
+      other: settings.enabled && settings.twoWay ? settings.other : '',
+    );
+  }
+
+  void _change(_TranslationPreferences settings) {
     _changes++;
-    widget.preview.setTranslation(target, other: other);
+    _applyTranslation(settings);
     final key = _key;
     final messenger = ScaffoldMessenger.of(context);
     final label = context.l10n.failedToSaveCheckConnection;
     _saving = _saving
         .then((_) async {
           final prefs = await SharedPreferences.getInstance();
-          if (!await prefs.setStringList(key, [target, other])) throw StateError('Translation settings unavailable');
+          if (!await prefs.setStringList(key, settings.encode())) throw StateError('Translation settings unavailable');
         })
         .catchError((Object _) {
           if (mounted && messenger.mounted) messenger.showSnackBar(SnackBar(content: Text(label)));
@@ -145,6 +188,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   void dispose() {
     widget.capture.removeListener(_captureChanged);
     _endRoute();
+    _translation.dispose();
     super.dispose();
   }
 
@@ -152,11 +196,13 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
     if (_route != null) return;
     final view = widget;
     _routeHadCapture = view.isRecording();
-    final route = _route = MaterialPageRoute<void>(
+    late final MaterialPageRoute<void> route;
+    route = _route = MaterialPageRoute<void>(
       builder: (_) => _LivePage(
         view: view,
-        change: (target, other) {
-          if (mounted && widget.preview == view.preview) _change(target, other);
+        translation: _translation,
+        change: (settings) {
+          if (mounted && widget.preview == view.preview && _route == route) _change(settings);
         },
       ),
     );
@@ -204,7 +250,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                 child: Row(
                   spacing: 8,
                   children: [
-                    Icon(icon, color: accent.of(context), size: 20),
+                    if (!muted) Icon(icon, color: accent.of(context), size: 20),
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -222,6 +268,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                         ],
                       ),
                     ),
+                    if (recording) ...?widget.captureControls?.call(context),
                     const Icon(Icons.chevron_right, size: 18),
                   ],
                 ),
@@ -255,9 +302,10 @@ String _liveStatus(BuildContext context, NextLivePreview preview, {required bool
 }
 
 class _LivePage extends StatefulWidget {
-  const _LivePage({required this.view, required this.change});
+  const _LivePage({required this.view, required this.translation, required this.change});
   final LocalNextLiveButton view;
-  final void Function(String target, String other) change;
+  final ValueListenable<_TranslationPreferences> translation;
+  final ValueChanged<_TranslationPreferences> change;
   @override
   State<_LivePage> createState() => _LivePageState();
 }
@@ -268,10 +316,12 @@ class _LivePageState extends State<_LivePage> {
 
   Future<int?> _readSpeakerLimit() async => (await widget.view.library?.readLiveTuning())?.speakers;
 
-  Future<void> _openSpeakerSettings(BuildContext context, PairedLibrary library) async {
+  Future<void> _openLiveTuning(BuildContext context, PairedLibrary library) async {
     await showModalBottomSheet<void>(
       context: context,
-      builder: (_) => NextLiveTuningSheet(library: library),
+      isScrollControlled: true,
+      builder: (_) =>
+          NextLiveTuningSheet(library: library, preview: widget.view.isRecording() ? widget.view.preview : null),
     );
     if (!mounted) return;
     final configured = _readSpeakerLimit();
@@ -300,22 +350,28 @@ class _LivePageState extends State<_LivePage> {
               if (view.library case final library?)
                 ListTile(
                   leading: const Icon(Icons.groups_outlined),
-                  title: Text(pairedSettingsLabel(context, 'liveSpeakerLimit')),
+                  title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _openSpeakerSettings(context, library),
+                  onTap: () => _openLiveTuning(context, library),
                 ),
               if (view.captureSettings case final settings?) settings(context),
-              Expanded(
-                child: ListenableBuilder(
-                  listenable: view.preview,
-                  builder: (context, _) => _TranslationSettings(preview: view.preview, change: widget.change),
-                ),
-              ),
+              Expanded(child: _translationSettings()),
             ],
           ),
         ),
       ),
     ),
+  );
+
+  Future<void> _openTranslation(BuildContext context) =>
+      showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => _translationSettings());
+
+  Widget _translationSettings() =>
+      _TranslationSettings(preview: widget.view.preview, preferences: widget.translation, change: widget.change);
+
+  Future<void> _openSilence(BuildContext context, WidgetBuilder settings) => showModalBottomSheet<void>(
+    context: context,
+    builder: (context) => SafeArea(child: settings(context)),
   );
 
   Widget _limits(BuildContext context, LocalNextLiveButton view, {required bool recording}) {
@@ -324,7 +380,7 @@ class _LivePageState extends State<_LivePage> {
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
       child: Row(
         spacing: OmiSpacing.md,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             flex: 3,
@@ -346,7 +402,7 @@ class _LivePageState extends State<_LivePage> {
                   pairedSettingsLabel(context, label).replaceFirst('{count}', speakers?.toString() ?? ''),
                   style: Theme.of(context).textTheme.bodySmall,
                 );
-                return switch (status?.state) {
+                final described = switch (status?.state) {
                   'failed' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerApplyFailed'), child: text),
                   'unsupported' => Tooltip(
                     message: pairedSettingsLabel(context, 'liveSpeakerUnsupported'),
@@ -354,22 +410,63 @@ class _LivePageState extends State<_LivePage> {
                   ),
                   _ => text,
                 };
+                return InkWell(
+                  key: const ValueKey('next-live-speaker-control'),
+                  onTap: view.library == null ? null : () => _openLiveTuning(context, view.library!),
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: described),
+                );
               },
             ),
           ),
           if (view.silenceThreshold != null)
             Expanded(
               flex: 2,
-              child: Text(
-                seconds != null && seconds > 0
-                    ? pairedSettingsLabel(
-                        context,
-                        'nextSplitAfterSilence',
-                      ).replaceFirst('{seconds}', seconds.toString())
-                    : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
-                style: Theme.of(context).textTheme.bodySmall,
+              child: InkWell(
+                key: const ValueKey('next-live-silence-control'),
+                onTap: view.captureSettings == null ? null : () => _openSilence(context, view.captureSettings!),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    seconds != null && seconds > 0
+                        ? pairedSettingsLabel(
+                            context,
+                            'nextSplitAfterSilence',
+                          ).replaceFirst('{seconds}', seconds.toString())
+                        : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               ),
             ),
+          Builder(
+            builder: (context) {
+              final enabled = view.preview.targetLanguage.isNotEmpty;
+              final status = view.preview.translationStatus;
+              final label = !enabled
+                  ? 'nextTranslationOff'
+                  : status == 'failed' || status == 'unconfigured'
+                  ? 'nextTranslationUnavailable'
+                  : status == 'ready'
+                  ? 'nextTranslationReady'
+                  : 'nextTranslationWaiting';
+              return IconButton(
+                key: const ValueKey('next-live-translation-control'),
+                tooltip: pairedSettingsLabel(context, label),
+                iconSize: 18,
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.translate),
+                    if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 11)),
+                    if (enabled && (status == 'failed' || status == 'unconfigured'))
+                      const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 11)),
+                  ],
+                ),
+                color: enabled && status == 'ready' ? OmiColors.success : OmiColors.textTertiary,
+                onPressed: () => _openTranslation(context),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -432,18 +529,6 @@ class _LivePageState extends State<_LivePage> {
                     _ => null,
                   },
                 ),
-                if (preview.translationStatus == 'unconfigured' || preview.translationStatus == 'failed')
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-                    child: Text(
-                      pairedSettingsLabel(
-                        context,
-                        preview.translationStatus == 'unconfigured'
-                            ? 'liveTranslationUnconfigured'
-                            : 'liveTranslationFailed',
-                      ),
-                    ),
-                  ),
                 if (preview.savedGroupId case final group?)
                   ListTile(
                     dense: true,
@@ -476,17 +561,18 @@ class _LivePageState extends State<_LivePage> {
                 if (recording)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-                    child: Wrap(
+                    child: Row(
                       key: const ValueKey('next-live-actions'),
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.max,
                       children: [
-                        TextButton.icon(
+                        ...?view.captureControls?.call(context),
+                        IconButton(
+                          key: const ValueKey('next-live-stop'),
+                          tooltip: l.stopRecording,
                           onPressed: _stopping ? null : _stop,
                           icon: const Icon(Icons.stop),
-                          label: Text(l.stopRecording),
                         ),
-                        ...?view.captureControls?.call(context),
                       ],
                     ),
                   ),
@@ -499,16 +585,24 @@ class _LivePageState extends State<_LivePage> {
   }
 }
 
-class _Transcript extends StatelessWidget {
+class _Transcript extends StatefulWidget {
   const _Transcript({required this.lines, required this.contentVersion, this.withdrawn});
   final int contentVersion;
   final String? withdrawn;
   final List<NextPreviewLine> lines;
 
   @override
+  State<_Transcript> createState() => _TranscriptState();
+}
+
+class _TranscriptState extends State<_Transcript> {
+  final ordinals = <String, int>{};
+
+  @override
   Widget build(BuildContext context) {
+    final lines = widget.lines;
+    final withdrawn = widget.withdrawn;
     if (lines.isEmpty && withdrawn == null) return const SizedBox.shrink();
-    final ordinals = <String, int>{};
     final committed = <TranscriptSegment>[];
     final drafts = <NextPreviewLine>[];
     var unknownSpeaker = false;
@@ -524,7 +618,7 @@ class _Transcript extends StatelessWidget {
           id: line.id,
           text: line.text,
           speaker: speaker,
-          speakerId: ordinals.putIfAbsent(speaker, () => ordinals.length),
+          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
           isUser: false,
           personId: null,
           start: line.start,
@@ -564,7 +658,7 @@ class _Transcript extends StatelessWidget {
                       withdrawn == null ? context.l10n.preview : pairedSettingsLabel(context, 'nextLiveWithdrawn'),
                       style: OmiType.subhead.copyWith(color: accent.of(context)),
                     ),
-                    if (withdrawn != null) Text(withdrawn!, style: OmiType.body),
+                    if (withdrawn != null) Text(withdrawn, style: OmiType.body),
                     for (final line in drafts) ...[
                       Text(line.text, style: OmiType.body),
                       for (final translation in line.translations.values)
@@ -577,7 +671,8 @@ class _Transcript extends StatelessWidget {
           );
     return TranscriptWidget(
       segments: committed,
-      contentVersion: contentVersion,
+      contentVersion: widget.contentVersion,
+      liveSpeakerColors: true,
       unresolvedSpeakers: unknownSpeaker,
       followLatest: true,
       topMargin: false,
@@ -590,19 +685,20 @@ class _Transcript extends StatelessWidget {
 }
 
 class _TranslationSettings extends StatelessWidget {
-  const _TranslationSettings({required this.preview, required this.change});
+  const _TranslationSettings({required this.preview, required this.preferences, required this.change});
   final NextLivePreview preview;
-  final void Function(String target, String other) change;
+  final ValueListenable<_TranslationPreferences> preferences;
+  final ValueChanged<_TranslationPreferences> change;
 
   @override
   Widget build(BuildContext context) {
     final localeCode = Localizations.localeOf(context).languageCode;
     return SafeArea(
       child: ListenableBuilder(
-        listenable: preview,
+        listenable: Listenable.merge([preview, preferences]),
         builder: (context, _) {
-          final target = preview.targetLanguage;
-          final other = preview.otherLanguage;
+          final settings = preferences.value;
+          final target = settings.target, other = settings.other;
           final options = {...SttLanguages.common}..removeWhere((code, _) => !RegExp(r'^[a-z]{2,3}$').hasMatch(code));
           if (target.isNotEmpty) options.putIfAbsent(target, () => target.toUpperCase());
           if (other.isNotEmpty) options.putIfAbsent(other, () => other.toUpperCase());
@@ -613,33 +709,68 @@ class _TranslationSettings extends StatelessWidget {
               if (b == localeCode) return 1;
               return options[a]!.compareTo(options[b]!);
             });
+          final primary = _LanguagePicker(
+            value: target,
+            options: options,
+            codes: codes.where((code) => code != other).toList(),
+            title: pairedSettingsLabel(context, 'liveTranslationTargetLanguage'),
+          );
+          final secondary = _LanguagePicker(
+            value: other,
+            options: options,
+            codes: codes.where((code) => code != target).toList(),
+            title: pairedSettingsLabel(context, 'nextTranslationSecondLanguage'),
+          );
+
           return SingleChildScrollView(
             padding: const EdgeInsets.all(OmiSpacing.md),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(pairedSettingsLabel(context, 'liveTranslationTargetLanguage'), style: OmiType.headline),
-                _LanguageChoice(
-                  key: const ValueKey('next-live-target'),
-                  value: target,
-                  options: options,
-                  codes: codes,
-                  title: pairedSettingsLabel(context, 'liveTranslationTargetLanguage'),
-                  onSelected: (code) => change(code, code.isEmpty || code == other ? '' : other),
-                ),
-                if (target.isNotEmpty) ...[
-                  Text(pairedSettingsLabel(context, 'liveTranslationBidirectional'), style: OmiType.headline),
-                  Text(pairedSettingsLabel(context, 'liveTranslationPairHelp')),
-                  _LanguageChoice(
-                    key: const ValueKey('next-live-other'),
-                    value: other,
-                    options: options,
-                    codes: codes.where((code) => code != target).toList(),
-                    title: pairedSettingsLabel(context, 'liveTranslationBidirectional'),
-                    onSelected: (code) => change(target, code),
+                if (settings.enabled &&
+                    (preview.translationStatus == 'unconfigured' || preview.translationStatus == 'failed'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                    child: Text(
+                      pairedSettingsLabel(
+                        context,
+                        preview.translationStatus == 'unconfigured'
+                            ? 'liveTranslationUnconfigured'
+                            : 'liveTranslationFailed',
+                      ),
+                    ),
                   ),
-                ],
+                SwitchListTile(
+                  key: const ValueKey('next-live-translation-enabled'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(pairedSettingsLabel(context, 'liveTranslation')),
+                  value: settings.enabled,
+                  onChanged: (enabled) async {
+                    final code = enabled && target.isEmpty ? await primary.pick(context) : target;
+                    if (context.mounted && code != null) change(settings.copyWith(enabled: enabled, target: code));
+                  },
+                ),
+                SwitchListTile(
+                  key: const ValueKey('next-live-translation-two-way'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(pairedSettingsLabel(context, 'liveTranslationBidirectional')),
+                  value: settings.twoWay,
+                  onChanged: (twoWay) async {
+                    final code = twoWay && other.isEmpty ? await secondary.pick(context) : other;
+                    if (context.mounted && code != null) change(settings.copyWith(twoWay: twoWay, other: code));
+                  },
+                ),
+                primary.field(
+                  context,
+                  const ValueKey('next-live-target'),
+                  (code) => change(settings.copyWith(target: code)),
+                ),
+                secondary.field(
+                  context,
+                  const ValueKey('next-live-other'),
+                  (code) => change(settings.copyWith(other: code)),
+                ),
               ],
             ),
           );
@@ -649,84 +780,81 @@ class _TranslationSettings extends StatelessWidget {
   }
 }
 
-class _LanguageChoice extends StatelessWidget {
-  const _LanguageChoice({
-    super.key,
-    required this.value,
-    required this.options,
-    required this.codes,
-    required this.title,
-    required this.onSelected,
-  });
+class _LanguagePicker {
+  const _LanguagePicker({required this.value, required this.options, required this.codes, required this.title});
   final String value;
   final Map<String, String> options;
   final List<String> codes;
   final String title;
-  final ValueChanged<String> onSelected;
 
   String _name(String code) {
     final native = LocaleProvider.getDisplayName(Locale(code));
     return native == code ? options[code]! : native;
   }
 
-  @override
-  Widget build(BuildContext context) => ListTile(
+  Widget field(BuildContext context, Key key, ValueChanged<String> onSelected) => ListTile(
+    key: key,
     contentPadding: EdgeInsets.zero,
-    title: Text(value.isEmpty ? context.l10n.off : _name(value)),
+    title: Text(title),
+    subtitle: Text(value.isEmpty ? context.l10n.selectLanguage : _name(value)),
     trailing: const Icon(Icons.expand_more),
     onTap: () async {
-      var query = '';
-      final selected = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          builder: (context) => StatefulBuilder(
-            builder: (context, refresh) {
-              final l = context.l10n;
-              final matches = codes.where(
-                (code) => '$code ${options[code]} ${_name(code)}'.toLowerCase().contains(query),
-              );
-              final visible = [if (query.isEmpty || l.off.toLowerCase().contains(query)) '', ...matches];
-              return Scaffold(
-                appBar: AppBar(title: Text(title)),
-                body: SafeArea(
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.all(OmiSpacing.md),
-                        child: TextField(
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.search),
-                            hintText: l.searchLanguageHint,
-                          ),
-                          onChanged: (text) => refresh(() => query = text.trim().toLowerCase()),
-                        ),
-                      ),
-                      Expanded(
-                        child: visible.isEmpty
-                            ? Center(child: Text(l.noResultsFound))
-                            : ListView.builder(
-                                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                                itemCount: visible.length,
-                                itemBuilder: (context, i) {
-                                  final code = visible[i];
-                                  return ListTile(
-                                    title: Text(code.isEmpty ? l.off : _name(code)),
-                                    subtitle: code.isEmpty ? null : Text(code),
-                                    trailing: value == code ? const Icon(Icons.check) : null,
-                                    onTap: () => Navigator.pop(context, code),
-                                  );
-                                },
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
+      final selected = await pick(context);
       if (context.mounted && selected != null) onSelected(selected);
     },
   );
+
+  Future<String?> pick(BuildContext context) {
+    var query = '';
+    return Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (context) => StatefulBuilder(
+          builder: (context, refresh) {
+            final l = context.l10n;
+            final matches = codes.where(
+              (code) => '$code ${options[code]} ${_name(code)}'.toLowerCase().contains(query),
+            );
+            final visible = matches.toList();
+            return Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(OmiSpacing.md),
+                      child: TextField(
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          hintText: l.searchLanguageHint,
+                        ),
+                        onChanged: (text) => refresh(() => query = text.trim().toLowerCase()),
+                      ),
+                    ),
+                    Expanded(
+                      child: visible.isEmpty
+                          ? Center(child: Text(l.noResultsFound))
+                          : ListView.builder(
+                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                              itemCount: visible.length,
+                              itemBuilder: (context, i) {
+                                final code = visible[i];
+                                return ListTile(
+                                  title: Text(_name(code)),
+                                  subtitle: Text(code),
+                                  trailing: value == code ? const Icon(Icons.check) : null,
+                                  onTap: () => Navigator.pop(context, code),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 }

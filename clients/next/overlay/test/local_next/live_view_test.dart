@@ -11,6 +11,7 @@ import 'package:omi/local_next/live_view.dart';
 import 'package:omi/local_next/paired_library.dart';
 import 'package:omi/local_next/processing.dart';
 import 'package:omi/widgets/transcript.dart';
+import 'package:omi/ui/omi_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Socket extends Fake implements WebSocket {
@@ -67,19 +68,35 @@ class _TuningPair extends PairedLibrary {
   _TuningPair() : super('100.64.0.1', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
 
   var revision = 4, speakers = 2;
-  final writes = <(int, int)>[];
+  var buffer = 1.5;
+  var drafts = true;
+  final writes = <(int, int, double, bool)>[];
 
   @override
-  Future<({int revision, int speakers})?> readLiveTuning() async => (revision: revision, speakers: speakers);
+  Future<NextLiveTuning?> readLiveTuning() async => (
+    revision: revision,
+    speakers: speakers,
+    bufferSeconds: buffer,
+    includeDrafts: drafts,
+    supportsLiveUpdates: true,
+    activeStreams: 1,
+  );
 
   @override
-  Future<({int revision, int speakers})> setLiveSpeakerLimit(int expected, int value) async {
-    writes.add((expected, value));
-    expect(expected, revision);
+  Future<NextLiveTuning> saveLiveTuning(
+    NextLiveTuning current, {
+    required int speakers,
+    required double bufferSeconds,
+    required bool includeDrafts,
+  }) async {
+    writes.add((current.revision, speakers, bufferSeconds, includeDrafts));
+    expect(current.revision, revision);
     revision++;
-    speakers = value;
+    this.speakers = speakers;
+    buffer = bufferSeconds;
+    drafts = includeDrafts;
     if (writes.length == 1) throw NextProcessingFailure.indeterminate;
-    return (revision: revision, speakers: speakers);
+    return (await readLiveTuning())!;
   }
 }
 
@@ -201,7 +218,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Previous wording · unconfirmed'), findsNothing);
     expect(find.text('Conversation audio saved'), findsOneWidget);
-    expect(find.widgetWithText(TextButton, 'Stop Recording'), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
     expect(capture.value, isTrue);
     await tester.tap(find.text('Conversation audio saved'));
     await tester.pumpAndSettle();
@@ -265,7 +282,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(warning), findsOneWidget);
     expect(find.text('CV1 · 02:00'), findsOneWidget);
-    expect(find.widgetWithText(TextButton, 'Stop Recording'), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
+  });
+
+  testWidgets('live speaker colors remain distinct and stable across revisions', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final socket = _Socket();
+    final preview = NextLivePreview('colors', (owner, source, codec, {silence}) async => socket);
+    final recording = ValueNotifier(true);
+    addTearDown(preview.dispose);
+    addTearDown(recording.dispose);
+    addTearDown(() => OmiColors.active = OmiPalette.light);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: LocalNextLiveButton(
+            preview: preview,
+            capture: recording,
+            isRecording: () => recording.value,
+            serverLabel: 'fixture',
+            onStop: () async {},
+          ),
+        ),
+      ),
+    );
+    preview.begin('recording', 'phone', 'pcm16');
+    await tester.tap(find.byKey(const ValueKey('next-live-strip')));
+    await tester.pumpAndSettle();
+    void snapshot(int revision, List<Map<String, Object>> segments) => socket.send({
+      'type': 'local_transcript_snapshot',
+      'preview_id': 'preview-fixture',
+      'revision': revision,
+      'segments': segments,
+    });
+    Map<String, Object> segment(String id, String? speaker, int start) => {
+      'id': id,
+      'text': id,
+      'start': start,
+      'end': start + 1,
+      if (speaker != null) 'speaker': speaker,
+    };
+    Color bubble(String text) {
+      final containers = tester.widgetList<Container>(
+        find.ancestor(of: find.text(text, findRichText: true), matching: find.byType(Container)),
+      );
+      return containers
+          .map((container) => container.decoration)
+          .whereType<BoxDecoration>()
+          .firstWhere((decoration) => decoration.borderRadius != null)
+          .color!;
+    }
+
+    snapshot(1, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    final first = bubble('first');
+    final second = bubble('second');
+    expect(first, isNot(second));
+    expect(bubble('unknown'), OmiColors.surface2);
+    snapshot(2, [segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    expect(bubble('second'), second);
+    OmiColors.active = OmiPalette.dark;
+    snapshot(3, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1), segment('unknown', null, 2)]);
+    await tester.pumpAndSettle();
+    expect(bubble('first'), isNot(bubble('second')));
+    expect(bubble('unknown'), OmiColors.surface3);
   });
 
   testWidgets('saving a speaker limit requires confirmation and leaves the current stream status intact', (
@@ -324,11 +407,12 @@ void main() {
     await tester.pump();
     final speaker = find.text('Speaker limit: 2');
     final cutoff = find.text('Silence cutoff: 120 s');
-    expect(tester.getTopLeft(speaker).dy, tester.getTopLeft(cutoff).dy);
+    expect(tester.getCenter(speaker).dy, tester.getCenter(cutoff).dy);
+    final translation = find.byKey(const ValueKey('next-live-translation-control'));
+    expect(tester.getCenter(translation).dy, closeTo(tester.getCenter(speaker).dy, 3));
+    expect(tester.widget<IconButton>(translation).iconSize, 18);
     expect(tester.getBottomLeft(cutoff).dy, lessThan(tester.getTopLeft(find.textContaining('fixture.local')).dy));
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Live speaker limit'));
+    await tester.tap(find.byKey(const ValueKey('next-live-speaker-control')));
     await tester.pumpAndSettle();
 
     Future<void> select(String value) async {
@@ -342,24 +426,40 @@ void main() {
     await select('3');
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(library.writes, [(4, 3)]);
+    expect(library.writes, [(4, 3, 1.5, true)]);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await tester.tap(find.text('Refresh'));
     await tester.pumpAndSettle();
     await select('4');
+    final buffer = find.byKey(const ValueKey('next-live-buffer'));
+    final drafts = find.byKey(const ValueKey('next-live-drafts-visible'));
+    expect(tester.widget<Slider>(buffer).value, 1.5);
+    expect(tester.widget<SwitchListTile>(drafts).value, isTrue);
+    await tester.tapAt(tester.getCenter(buffer));
+    await tester.tap(drafts);
+    await tester.pumpAndSettle();
+    final editedBuffer = tester.widget<Slider>(buffer).value;
+    expect(editedBuffer, isNot(1.5));
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(library.writes, [(4, 3), (5, 4)]);
-    expect(find.text('Saved for the next recognition stream.'), findsOneWidget);
+    expect(library.writes, [(4, 3, 1.5, true), (5, 4, editedBuffer, false)]);
+    expect(find.text('Saved. Waiting for the current stream to confirm…'), findsOneWidget);
+    socket.send({
+      'type': 'service_status',
+      'provider': 'local_live_tuning',
+      'status': 'applied',
+      'revision': 6,
+      'max_speakers': 4,
+    });
+    await tester.pump();
+    expect(find.text('Applied to this stream.'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('Speaker limit: 2'), findsOneWidget);
+    expect(find.text('Speaker limit: 4'), findsOneWidget);
     preview.end('fixture');
     await tester.pump();
     expect(find.text('Speaker limit: 4 (configured)'), findsOneWidget);
-    await tester.tap(find.text('Stop Recording'));
+    await tester.tap(find.byKey(const ValueKey('next-live-stop')));
     await tester.pumpAndSettle();
     expect(find.text('Speaker limit: 2'), findsNothing);
     await tester.tap(find.text('Live Transcript'));
@@ -407,12 +507,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('next-live-strip')));
     await tester.pumpAndSettle();
     expect(find.text('fixture.local'), findsOneWidget);
-    expect(find.text('Stop Recording'), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
+    expect(find.byTooltip('Translation enabled, waiting'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('next-live-translation-control')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('next-live-target')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     muted.value = true;
     await tester.pump();
     expect(find.text('Muted'), findsOneWidget);
-    expect(find.text('Stop Recording'), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
     muted.value = false;
+    socket.send({'type': 'service_status', 'provider': 'local_live_translation', 'status': 'ready'});
+    await tester.pump();
+    expect(find.byTooltip('Translation ready'), findsOneWidget);
     socket.snapshot(1, 'Old sentence', translation: 'Первый перевод', draft: true);
     await tester.pumpAndSettle();
     expect(tester.widget<TranscriptWidget>(find.byType(TranscriptWidget)).followLatest, isTrue);
@@ -430,7 +539,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Исправленный перевод', findRichText: true), findsOneWidget);
     expect(find.text('Первый перевод', findRichText: true), findsNothing);
+    expect(find.textContaining('No translation model is configured'), findsNothing);
+    expect(find.byTooltip('Translation unavailable'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('next-live-translation-control')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('No translation model is configured'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
 
     void longSnapshot(int revision, int count, {String? tail}) => socket.send({
       'type': 'local_transcript_snapshot',
@@ -486,10 +601,10 @@ void main() {
     expect(latest.overflow, TextOverflow.ellipsis);
     await tester.tap(find.byKey(const ValueKey('next-live-strip')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Stop Recording'));
+    await tester.tap(find.byKey(const ValueKey('next-live-stop')));
     await tester.pumpAndSettle();
     expect(stops, 1);
-    expect(find.text('Stop Recording'), findsNothing);
+    expect(find.byKey(const ValueKey('next-live-stop')), findsNothing);
     expect(find.text('fixture.local'), findsNothing);
     await tester.tap(find.text('Live Transcript'));
     await tester.pumpAndSettle();
@@ -516,12 +631,55 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
+    final enabled = find.byKey(const ValueKey('next-live-translation-enabled'));
+    final twoWay = find.byKey(const ValueKey('next-live-translation-two-way'));
+    Future<void> flip(Finder toggle) async {
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+    }
+
+    expect(preview.otherLanguage, isEmpty);
+    await flip(twoWay);
     expect(preview.otherLanguage, 'en');
-    await tester.tap(find.byKey(const ValueKey('next-live-target')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Off'));
-    await tester.pumpAndSettle();
+    await flip(twoWay);
+    expect(preview.otherLanguage, isEmpty);
+    await flip(twoWay);
+    expect(preview.otherLanguage, 'en');
+    await flip(enabled);
     expect(preview.targetLanguage, isEmpty);
-    expect((await SharedPreferences.getInstance()).getStringList('next.live.translation.fixture-owner'), ['', '']);
+    expect(preview.otherLanguage, isEmpty);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('next-live-target')), matching: find.text('Français (French)')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('next-live-other')), matching: find.text('English')),
+      findsOneWidget,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Translation off'), findsOneWidget);
+    expect((await SharedPreferences.getInstance()).getStringList('next.live.translation.fixture-owner'), [
+      'fr',
+      'en',
+      '0',
+      '1',
+    ]);
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Live Transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('next-live-translation-control')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(enabled).value, isFalse);
+    expect(tester.widget<SwitchListTile>(twoWay).value, isTrue);
+    await flip(enabled);
+    expect(preview.targetLanguage, 'fr');
+    expect(preview.otherLanguage, 'en');
   });
 }

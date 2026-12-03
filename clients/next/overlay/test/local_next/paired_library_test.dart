@@ -230,26 +230,54 @@ void main() {
         final (revision, speakers) = switch (response) {
           2 || 3 => (5, 2),
           4 => (6, 3),
+          7 => (8, 2),
           _ => (7, 4),
         };
         request.response.write(
           jsonEncode({
             'available': true,
             'revision': revision,
-            'settings': {'max_speakers': speakers},
+            'supports_live_updates': response <= 5,
+            'settings': {'max_speakers': speakers, 'asr_coalesce_min_s': 1.5, 'preview_mode': 'draft'},
           }),
         );
       }
       await request.response.close();
     });
     expect(await library.readLiveTuning(), isNull);
-    expect(await library.readLiveTuning(), (revision: 5, speakers: 2));
-    await expectLater(library.setLiveSpeakerLimit(5, 3), throwsA(NextProcessingFailure.indeterminate));
-    expect(await library.readLiveTuning(), (revision: 6, speakers: 3));
-    expect(await library.setLiveSpeakerLimit(6, 4), (revision: 7, speakers: 4));
+    final initial = (await library.readLiveTuning())!;
+    expect(initial.revision, 5);
+    expect(initial.speakers, 2);
+    expect(initial.bufferSeconds, 1.5);
+    expect(initial.includeDrafts, isTrue);
+    await expectLater(
+      library.saveLiveTuning(initial, speakers: 3, bufferSeconds: 2, includeDrafts: false),
+      throwsA(NextProcessingFailure.indeterminate),
+    );
+    final latest = (await library.readLiveTuning())!;
+    expect(latest.revision, 6);
+    final saved = await library.saveLiveTuning(latest, speakers: 4, bufferSeconds: 1.5, includeDrafts: true);
+    expect(saved.speakers, 4);
+    expect(saved.revision, 7);
+    final legacy = (await library.readLiveTuning())!;
+    expect(legacy.supportsLiveUpdates, isFalse);
+    await expectLater(
+      library.saveLiveTuning(legacy, speakers: 4, bufferSeconds: 2, includeDrafts: false),
+      throwsA(NextProcessingFailure.invalid),
+    );
+    expect((await library.saveLiveTuning(legacy, speakers: 2, bufferSeconds: 1.5, includeDrafts: true)).speakers, 2);
     expect(writes, [
-      {'revision': 5, 'max_speakers': 3},
-      {'revision': 6, 'max_speakers': 4},
+      {
+        'revision': 5,
+        'settings': {'max_speakers': 3, 'asr_coalesce_min_s': 2.0, 'preview_mode': 'stable'},
+        'changed_fields': ['max_speakers', 'asr_coalesce_min_s', 'preview_mode'],
+      },
+      {
+        'revision': 6,
+        'settings': {'max_speakers': 4, 'asr_coalesce_min_s': 1.5, 'preview_mode': 'draft'},
+        'changed_fields': ['max_speakers'],
+      },
+      {'revision': 7, 'max_speakers': 2},
     ]);
   });
 

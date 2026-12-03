@@ -21,6 +21,16 @@ final class OmiBleManager: NSObject {
 
     /// Discovered services per peripheral, keyed by peripheral UUID.
     private var discoveredServices: [String: [CBService]] = [:]
+    private var readyServices: [String: [BleService]] = [:]
+    private var awaitingBluetooth: Set<String> = []
+    private var discoveryTimers: [String: Timer] = [:]
+    private var pendingCharacteristics: [String: Set<ObjectIdentifier>] = [:]
+
+    private static let cv1AudioService = CBUUID(string: "19B10000-E8F2-537E-4F6C-D104768A1214")
+    private static let cv1Audio = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
+    private static let cv1Codec = CBUUID(string: "19B10002-E8F2-537E-4F6C-D104768A1214")
+    private static let cv1ButtonService = CBUUID(string: "23BA7924-0000-1000-7450-346EAC492E92")
+    private static let cv1Button = CBUUID(string: "23BA7925-0000-1000-7450-346EAC492E92")
 
     /// Pending read completions keyed by "peripheralUuid:serviceUuid:charUuid".
     private var readCompletions: [String: (Result<FlutterStandardTypedData, Error>) -> Void] = [:]
@@ -159,37 +169,52 @@ final class OmiBleManager: NSObject {
     // MARK: - Connection
 
     func connectPeripheral(uuid: String) {
-        manuallyDisconnected.remove(uuid)
+        guard let id = UUID(uuidString: uuid) else { return }
+        let key = id.uuidString
+        manuallyDisconnected.remove(key)
+        resumeManagedPeripheral(key, replayReady: true)
+    }
 
-        if let peripheral = peripherals[uuid] {
-            if peripheral.state == .connected {
-                NSLog("[OmiBle] connectPeripheral: \(uuid) already connected, skipping")
-                return
-            }
-            centralManager.connect(peripheral, options: nil)
+    private func resumeManagedPeripheral(_ key: String, replayReady: Bool = false) {
+        guard !manuallyDisconnected.contains(key), let id = UUID(uuidString: key) else { return }
+        guard centralManager.state == .poweredOn else {
+            awaitingBluetooth.insert(key)
             return
         }
-
-        // Try to retrieve a known peripheral
-        guard let cbUuid = UUID(uuidString: uuid) else { return }
-        let retrieved = centralManager.retrievePeripherals(withIdentifiers: [cbUuid])
-        if let peripheral = retrieved.first {
-            peripheral.delegate = self
-            peripherals[uuid] = peripheral
+        awaitingBluetooth.remove(key)
+        guard let peripheral = peripherals[key] ?? centralManager.retrievePeripherals(withIdentifiers: [id]).first else { return }
+        peripherals[key] = peripheral
+        peripheral.delegate = self
+        if peripheral.state == .connected {
+            if let services = readyServices[key] {
+                if replayReady { flutterApi?.onDeviceReady(peripheralUuid: key, services: services) { _ in } }
+            } else {
+                if connectionStartTimes[key] == nil {
+                    connectionStartTimes[key] = Int64(Date().timeIntervalSince1970 * 1000)
+                }
+                beginDiscovery(peripheral, reuseCached: true)
+            }
+        } else {
             centralManager.connect(peripheral, options: nil)
         }
     }
 
     func disconnectPeripheral(uuid: String) {
-        manuallyDisconnected.insert(uuid)
-        persistDisconnectEvent(uuid: uuid, reason: "manual", reasonCode: 0, isManual: true, eventType: "disconnect")
-        guard let peripheral = peripherals[uuid] else { return }
+        let key = UUID(uuidString: uuid)?.uuidString ?? uuid
+        manuallyDisconnected.insert(key)
+        awaitingBluetooth.remove(key)
+        resetDiscovery(key)
+        persistDisconnectEvent(uuid: key, reason: "manual", reasonCode: 0, isManual: true, eventType: "disconnect")
+        guard let peripheral = peripherals[key] else { return }
         centralManager.cancelPeripheralConnection(peripheral)
     }
 
     func disconnectAllPeripherals() {
+        manuallyDisconnected.formUnion(awaitingBluetooth)
+        awaitingBluetooth.removeAll()
         for (uuid, peripheral) in peripherals {
             manuallyDisconnected.insert(uuid)
+            resetDiscovery(uuid)
             centralManager.cancelPeripheralConnection(peripheral)
         }
     }
@@ -198,25 +223,12 @@ final class OmiBleManager: NSObject {
         return peripherals[uuid]?.state == .connected
     }
 
-    /// Re-issue `connect()` on any previously-connected peripheral that isn't
-    /// currently connected and wasn't manually disconnected. Scan-discovered
-    /// peripherals that never completed a connection are excluded via the
-    /// `everConnected` guard so we don't try to connect to unrelated devices
-    /// picked up during a scan. Safe to call whenever the app returns to the
-    /// foreground — `centralManager.connect` is idempotent and pending connects
-    /// cost nothing while iOS waits at the chipset level.
+    /// Resume managed peripherals after radio-on or foreground entry. This can
+    /// continue a pending connect or resume discovery on a restored live link.
     func reconnectStalePeripherals() {
         guard centralManager.state == .poweredOn else { return }
-        for (uuid, peripheral) in peripherals {
-            guard everConnected.contains(uuid) else { continue }
-            if manuallyDisconnected.contains(uuid) { continue }
-            // Only skip if already connected. For peripherals in .connecting state,
-            // re-issue connect() to kick CoreBluetooth — the pending attempt may be
-            // silently waiting in congested RF. connect() is idempotent on iOS.
-            if peripheral.state == .connected { continue }
-            NSLog("[OmiBle] Re-issuing connect on foreground for \(uuid), state=\(peripheral.state.rawValue)")
-            peripheral.delegate = self
-            centralManager.connect(peripheral, options: nil)
+        for uuid in awaitingBluetooth.union(everConnected) {
+            resumeManagedPeripheral(uuid)
         }
     }
 
@@ -621,7 +633,7 @@ final class OmiBleManager: NSObject {
             diagnosticsRssiPeripheralUuid = nil
             isRssiStreamingEnabled = false
         }
-        discoveredServices.removeValue(forKey: peripheralUuid)
+        resetDiscovery(peripheralUuid)
 
         // Clean up pending completions
         let completionKeys = readCompletions.keys.filter { $0.hasPrefix(peripheralUuid.lowercased()) }
@@ -648,6 +660,8 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
         if central.state == .poweredOn {
             reconnectStalePeripherals()
+        } else {
+            for key in Array(peripherals.keys) { resetDiscovery(key) }
         }
 
         // Execute queued scan if Bluetooth just became ready
@@ -678,12 +692,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 everConnected.insert(uuid)
                 uuids.append(uuid)
 
-                // Re-establish connection if not already connected
-                if peripheral.state != .connected {
-                    central.connect(peripheral, options: nil)
-                } else {
-                    peripheral.discoverServices(nil)
-                }
+                resumeManagedPeripheral(uuid)
             }
             flutterApi?.onStateRestored(peripheralUuids: uuids) { _ in }
         }
@@ -708,6 +717,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let uuid = peripheralUuidString(peripheral)
+        guard canDiscover(peripheral), discoveryTimers[uuid] == nil, readyServices[uuid] == nil else { return }
         NSLog("[OmiBle] didConnect: \(peripheral.name ?? "<nil>"), uuid=\(uuid)")
 
         // Track reconnections (not first connect)
@@ -720,7 +730,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         connectionStartTimes[uuid] = Int64(Date().timeIntervalSince1970 * 1000)
 
         peripheral.delegate = self
-        peripheral.discoverServices(nil)
+        beginDiscovery(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -729,6 +739,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         let pairingLost = (error as? CBError)?.code == .peerRemovedPairingInformation
         NSLog("[OmiBle] didFailToConnect: \(peripheral.name ?? "<nil>"), uuid=\(uuid), error=\(error?.localizedDescription ?? "nil")")
         cleanupPeripheral(uuid)
+        if pairingLost { manuallyDisconnected.insert(uuid) }
 
         if !isManual {
             let reason = Self.bleReasonString(from: error)
@@ -749,8 +760,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // drops the user. iOS queues this at the chipset level; it's free while waiting.
         if !isManual, !pairingLost, everConnected.contains(uuid) {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
-                guard let self = self else { return }
-                self.centralManager.connect(peripheral, options: nil)
+                self?.resumeManagedPeripheral(uuid)
             }
         }
     }
@@ -761,6 +771,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         let pairingLost = (error as? CBError)?.code == .peerRemovedPairingInformation
         NSLog("[OmiBle] didDisconnect: \(peripheral.name ?? "<nil>"), uuid=\(uuid), error=\(error?.localizedDescription ?? "nil")")
         cleanupPeripheral(uuid)
+        if pairingLost { manuallyDisconnected.insert(uuid) }
 
         // Finalize the in-progress batch recording so it's saved + ingestable right away
         // (a plain BLE disconnect never delivers another packet to trigger the gap finalize).
@@ -787,9 +798,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // Auto-reconnect unless manually disconnected
         if !isManual, !pairingLost {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
-                guard let self = self else { return }
-                // iOS handles this at the BLE chipset level — zero CPU/radio cost while waiting
-                self.centralManager.connect(peripheral, options: nil)
+                self?.resumeManagedPeripheral(uuid)
             }
         }
     }
@@ -799,42 +808,100 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
 extension OmiBleManager: CBPeripheralDelegate {
 
-    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        let uuid = peripheralUuidString(peripheral)
+    private func canDiscover(_ peripheral: CBPeripheral) -> Bool {
+        let key = peripheralUuidString(peripheral)
+        return centralManager.state == .poweredOn && peripheral.state == .connected
+            && peripherals[key] === peripheral && !manuallyDisconnected.contains(key)
+    }
 
-        guard let services = peripheral.services else { return }
-        discoveredServices[uuid] = services
+    private func resetDiscovery(_ key: String) {
+        discoveryTimers.removeValue(forKey: key)?.invalidate()
+        pendingCharacteristics.removeValue(forKey: key)
+        discoveredServices.removeValue(forKey: key)
+        readyServices.removeValue(forKey: key)
+    }
 
-        // Discover characteristics for all services
-        for service in services {
-            peripheral.discoverCharacteristics(nil, for: service)
+    private func hasRestoredCv1Capture(_ services: [CBService]) -> Bool {
+        let audio = services.first { $0.uuid == Self.cv1AudioService }?.characteristics ?? []
+        let buttons = services.first { $0.uuid == Self.cv1ButtonService }?.characteristics ?? []
+        return audio.contains { $0.uuid == Self.cv1Audio } && audio.contains { $0.uuid == Self.cv1Codec }
+            && buttons.contains { $0.uuid == Self.cv1Button }
+    }
+
+    private func beginDiscovery(_ peripheral: CBPeripheral, reuseCached: Bool = false) {
+        let key = peripheralUuidString(peripheral)
+        guard canDiscover(peripheral), discoveryTimers[key] == nil else { return }
+        scheduleDiscoveryRetry(peripheral, remaining: 2)
+        // Only reuse a cache with the full CV1 capture path. Other peripherals
+        // retain ordinary discovery, even when iOS restores part of their cache.
+        if reuseCached, let services = peripheral.services, hasRestoredCv1Capture(services) {
+            discoverCharacteristics(peripheral, services: services)
+        } else {
+            pendingCharacteristics.removeValue(forKey: key)
+            peripheral.discoverServices(nil)
         }
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        let uuid = peripheralUuidString(peripheral)
-
-        // Check if all services have had their characteristics discovered
-        guard let services = peripheral.services else { return }
-        let allDiscovered = services.allSatisfy { $0.characteristics != nil }
-
-        if allDiscovered {
-            let bleServices = services.map { svc in
-                BleService(
-                    uuid: self.fullUuidString(svc.uuid),
-                    characteristicUuids: svc.characteristics?.map { self.fullUuidString($0.uuid) } ?? []
-                )
-            }
-            
-            flutterApi?.onDeviceReady(peripheralUuid: uuid, services: bleServices) { _ in }
-            LimitlessFlashDrainEngine.shared.onDeviceReady(uuid)
-            // Retain one connection-time sample for disconnect diagnostics, but
-            // do not keep the radio polling unless the diagnostics UI asks.
-            peripheral.readRSSI()
-            if diagnosticsRssiPeripheralUuid == uuid {
-                startRssiDiagnosticsPolling(for: peripheral)
+    private func scheduleDiscoveryRetry(_ peripheral: CBPeripheral, remaining: Int) {
+        let key = peripheralUuidString(peripheral)
+        discoveryTimers[key] = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) {
+            [weak self, weak peripheral] timer in
+            guard let self, let peripheral, self.discoveryTimers[key] === timer else { return }
+            self.discoveryTimers.removeValue(forKey: key)
+            guard self.canDiscover(peripheral), remaining > 0 else { return }
+            self.scheduleDiscoveryRetry(peripheral, remaining: remaining - 1)
+            if let pending = self.pendingCharacteristics[key], let services = self.discoveredServices[key] {
+                for service in services where pending.contains(ObjectIdentifier(service)) {
+                    peripheral.discoverCharacteristics(nil, for: service)
+                }
+            } else {
+                peripheral.discoverServices(nil)
             }
         }
+    }
+
+    private func discoverCharacteristics(_ peripheral: CBPeripheral, services: [CBService], reuseCached: Bool = true) {
+        let key = peripheralUuidString(peripheral)
+        discoveredServices[key] = services
+        let missing = services.filter { !reuseCached || $0.characteristics == nil }
+        pendingCharacteristics[key] = Set(missing.map(ObjectIdentifier.init))
+        for service in missing { peripheral.discoverCharacteristics(nil, for: service) }
+        publishDiscovery(peripheral, services: services)
+    }
+
+    private func publishDiscovery(_ peripheral: CBPeripheral, services: [CBService]) {
+        let key = peripheralUuidString(peripheral)
+        let complete = pendingCharacteristics[key]?.isEmpty == true
+        let confirmed = services.filter { pendingCharacteristics[key]?.contains(ObjectIdentifier($0)) == false }
+        guard !services.isEmpty, complete || hasRestoredCv1Capture(confirmed) else { return }
+        if complete { discoveryTimers.removeValue(forKey: key)?.invalidate() }
+        let inventory = confirmed.compactMap { service -> BleService? in
+            guard let characteristics = service.characteristics else { return nil }
+            return BleService(uuid: fullUuidString(service.uuid),
+                              characteristicUuids: characteristics.map { fullUuidString($0.uuid) })
+        }
+        let previous = readyServices.updateValue(inventory, forKey: key)
+        guard previous != inventory else { return }
+        flutterApi?.onDeviceReady(peripheralUuid: key, services: inventory) { _ in }
+        guard previous == nil else { return }
+        LimitlessFlashDrainEngine.shared.onDeviceReady(key)
+        peripheral.readRSSI()
+        if diagnosticsRssiPeripheralUuid == key { startRssiDiagnosticsPolling(for: peripheral) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        let key = peripheralUuidString(peripheral)
+        guard error == nil, canDiscover(peripheral), pendingCharacteristics[key] == nil,
+              let services = peripheral.services, !services.isEmpty else { return }
+        discoverCharacteristics(peripheral, services: services, reuseCached: false)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        let key = peripheralUuidString(peripheral)
+        guard error == nil, canDiscover(peripheral), service.characteristics != nil,
+              let services = discoveredServices[key],
+              pendingCharacteristics[key]?.remove(ObjectIdentifier(service)) != nil else { return }
+        publishDiscovery(peripheral, services: services)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {

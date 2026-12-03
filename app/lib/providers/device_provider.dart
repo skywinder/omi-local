@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -116,10 +117,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     FindDeviceRunner? findDeviceRunner,
     ConnectionLoader? connectionLoader,
     Future<int> Function(String deviceId)? batteryLevelLoader,
-  })  : _bleDiagnosticsLoader = bleDiagnosticsLoader ?? BleHostApi().getDeviceDiagnostics,
-        _findDeviceRunner = findDeviceRunner ?? _defaultFindDeviceRunner,
-        _connectionLoader = connectionLoader ?? _defaultConnectionLoader,
-        _batteryLevelLoader = batteryLevelLoader ?? _retrieveBatteryLevel {
+  }) : _bleDiagnosticsLoader = bleDiagnosticsLoader ?? BleHostApi().getDeviceDiagnostics,
+       _findDeviceRunner = findDeviceRunner ?? _defaultFindDeviceRunner,
+       _connectionLoader = connectionLoader ?? _defaultConnectionLoader,
+       _batteryLevelLoader = batteryLevelLoader ?? _retrieveBatteryLevel {
     ServiceManager.instance().device.subscribe(this, this);
     BleBridge.instance.pairingLostCallback = _showPairingLostDialog;
   }
@@ -274,13 +275,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   static Future<bool> _defaultFindDeviceRunner(BtDevice device) async {
-    final connection = await ServiceManager.instance().device.ensureConnection(device.id).timeout(
-      const Duration(seconds: 5),
-      onTimeout: () {
-        Logger.debug('DeviceProvider: Timed out finding the active device connection');
-        return null;
-      },
-    );
+    final connection = await ServiceManager.instance().device
+        .ensureConnection(device.id)
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            Logger.debug('DeviceProvider: Timed out finding the active device connection');
+            return null;
+          },
+        );
     return await connection?.playFindDevicePattern() ?? false;
   }
 
@@ -416,8 +419,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     // Throttle notifyListeners to reduce battery drain from excessive UI rebuilds
     // Only notify when: first reading, >=5% change, 15min elapsed, or crosses 20% threshold
     final delta = (_lastNotifiedBatteryLevel - value).abs();
-    final elapsed =
-        _lastBatteryNotifyTime == null ? const Duration(minutes: 999) : currentTime.difference(_lastBatteryNotifyTime!);
+    final elapsed = _lastBatteryNotifyTime == null
+        ? const Duration(minutes: 999)
+        : currentTime.difference(_lastBatteryNotifyTime!);
     final crossedLowBatteryThreshold =
         (value < 20 && _lastNotifiedBatteryLevel >= 20) || (value >= 20 && _lastNotifiedBatteryLevel < 20);
     final shouldNotify =
@@ -633,9 +637,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final deviceSetup = setConnectedDevice(device);
     final connectionSession = _firmwareUpdateCheckSessionGuard.capture();
     await deviceSetup;
-    if (connectionSession == null ||
-        linkGeneration != _linkGeneration ||
-        !_isCurrentDeviceSession(connectionSession)) {
+    if (connectionSession == null || linkGeneration != _linkGeneration || !_isCurrentDeviceSession(connectionSession)) {
       Logger.debug('Discarding device setup continuation from a stale connection session');
       return;
     }
@@ -672,7 +674,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     await captureProvider?.streamDeviceRecording(
       device: device,
-      userInitiated: captureProvider?.shouldAutomaticallyStartDeviceRecording ?? false,
+      request: captureProvider?.shouldAutomaticallyStartDeviceRecording == true
+          ? DeviceRecordingRequest.reconnect
+          : DeviceRecordingRequest.attach,
     );
     if (!isCurrent()) return;
 

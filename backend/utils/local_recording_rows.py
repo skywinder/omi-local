@@ -34,12 +34,12 @@ def _safe_failure_code(value):
     return None
 
 
-def _optional_json(path: Path) -> dict:
+def _optional_json(path: Path, *, limit=4 * 1024 * 1024) -> dict:
     try:
-        limit = 4 * 1024 * 1024
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
                 raise ValueError('Invalid local recording state')
             raw = stream.read(limit + 1)
         if len(raw) > limit:
@@ -241,7 +241,8 @@ def local_recording_rows(uid: str, origins=None, *, retry_targets=None, resoluti
     if storage is None or not state:
         return []
     results = Path(state) / 'services' / 'local-transcripts'
-    queue = _optional_json(results / 'watch-queue.json')
+    # Unlike per-capture metadata, the queue retains one profile per recording.
+    queue = _optional_json(results / 'watch-queue.json', limit=32 * 1024 * 1024)
     failures = _failed_stages(results, queue)
     imported = {}
     for receipt in results.glob('*/import.json'):
@@ -404,7 +405,10 @@ def read_local_archive_page(read_canonical, uid, limit, offset, *, budget, archi
     else:
         page = canonical
     has_more = None if budget.truncated else len(page) > limit
-    return [attach_saved_origin(row, origins) for row in page[:limit]], has_more
+    shown = page[:limit]
+    if archived_only and any((row.get('external_data') or {}).get('local_transcript') is not None for row in shown):
+        local_recording_rows(uid, origins)
+    return [attach_saved_origin(row, origins) for row in shown], has_more
 
 
 def get_local_recording(uid: str, conversation_id: str, origins=None, *, resolution=None) -> dict | None:

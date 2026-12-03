@@ -255,7 +255,7 @@ def test_invalid_optional_job_state_does_not_hide_saved_audio(tmp_path, monkeypa
         queue.symlink_to(target)
         receipt.symlink_to(target)
     else:
-        payload = {'invalid_json': '{', 'non_object': '[]', 'oversized': ' ' * (4 * 1024 * 1024) + '{}'}[broken]
+        payload = {'invalid_json': '{', 'non_object': '[]', 'oversized': ' ' * (32 * 1024 * 1024) + '{}'}[broken]
         queue.write_text(payload)
         receipt.write_text(payload)
     pending = rows.local_recording_rows('synthetic-owner')
@@ -329,6 +329,9 @@ def test_saved_recording_stays_visible_until_import_succeeds(tmp_path, monkeypat
     key = hashlib.sha256(capture.session_id.encode()).hexdigest()
     queue = results / 'watch-queue.json'
     queue.write_text(json.dumps({key: {'state': state, 'profile': {'api_key': 'never-return'}}}))
+    if state == 'processing':
+        with queue.open('a') as large_queue:
+            large_queue.write(' ' * (5 * 1024 * 1024))
     processing = results / ('a' * 64)
     processing.mkdir()
     (processing / 'manifest.json').write_text(json.dumps({'capture_key': key, 'profile': {'api_key': 'never-return'}}))
@@ -366,6 +369,18 @@ def test_saved_recording_stays_visible_until_import_succeeds(tmp_path, monkeypat
     assert rows.local_recording_rows('synthetic-owner', origins) == []
     saved_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'omi-local-stt:' + 'b' * 64))
     assert rows.attach_saved_origin({'id': saved_id}, origins)['external_data']['local_transcript']['origin'] == origin
+    archived = {'id': saved_id, 'archived': True, 'external_data': {'local_transcript': {'segments': 1}}}
+
+    def read_archived(uid, limit, offset, *, budget, archived_only, **filters):
+        assert (uid, limit, offset, archived_only) == ('synthetic-owner', 21, 0, True)
+        return [archived]
+
+    from types import SimpleNamespace
+    page, more = rows.read_local_archive_page(
+        read_archived, 'synthetic-owner', 20, 0, archived_only=True, budget=SimpleNamespace(truncated=False),
+    )
+    assert page[0]['external_data']['local_transcript'] == {'segments': 1, 'origin': origin}
+    assert more is False
 
 
 

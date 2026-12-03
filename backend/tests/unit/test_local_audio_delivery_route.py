@@ -288,3 +288,34 @@ def test_pending_playback_requires_paired_delivery_and_refuses_linked_wav(tmp_pa
     other = wav.rename(tmp_path / 'outside.wav')
     wav.symlink_to(other)
     assert api.get(url, headers=headers).status_code == 404
+
+def test_finalized_group_playback_is_available_before_transcript_import(tmp_path, monkeypatch):
+    from uuid import NAMESPACE_URL, uuid4, uuid5
+
+    from routers import local_playback
+    from tests.unit.test_local_audio_delivery import group_message
+
+    api, key = client(tmp_path, monkeypatch)
+    monkeypatch.setattr(local_playback, 'get_playback_conversation', lambda uid, cid: None)
+    headers = {'Authorization': f'Bearer {key}'}
+    group = uuid4()
+    capture_id = uuid5(group, 'conversation:0')
+    pending = uuid5(NAMESPACE_URL, f'omi-local-capture:{capture_id}')
+    url = f'/v1/local/conversations/{pending}/audio'
+
+    for index, offset in enumerate((0, 160)):
+        body = group_message(str(group), index, offset, bytes([index, 0]) * 160, silence=0)
+        assert api.post('/v1/local/audio/parts', content=body, headers=headers).status_code == 200
+    assert api.get(url, headers=headers).status_code == 404
+    finish = group_message(str(group), 2, 0, finish=True, silence=0)
+    assert api.post('/v1/local/audio/parts', content=finish, headers=headers).status_code == 200
+    assert api.get(url).status_code == 401
+    audio = api.get(url, headers={**headers, 'Range': 'bytes=-4'})
+    assert audio.status_code == 206 and audio.content == b'\x01\x00' * 2
+
+    folder = tmp_path / 'state/services/storage/listen-captures' / str(capture_id)
+    metadata = folder / 'metadata.json'
+    saved = json.loads(metadata.read_text())
+    saved['conversation_group']['start_sample'] = 1
+    metadata.write_text(json.dumps(saved))
+    assert api.get(url, headers=headers).status_code == 404
