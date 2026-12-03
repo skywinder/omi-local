@@ -860,3 +860,198 @@ def test_opted_in_silence_reset_discards_stale_provider_updates_until_speech_res
     result = segment.update({'lines': [previous, new], 'buffer_transcription': 'old draft fresh'}, 21.5)
     assert [(s['text'], s['start'], s['end']) for s in result['segments']] == [
         ('second phrase', .25, 1), ('fresh', 1, 1.5)]
+
+
+def _live_voice_models(monkeypatch, analyze):
+    """Real matching/projection with synthetic profiles and a controllable model."""
+    import sys
+    from utils import local_voice_engine
+
+    profiles = {
+        'self': {'space': 'fixture', 'name': 'You', 'vectors': [[1., 0.]]},
+        'guest': {'space': 'fixture', 'name': 'Guest', 'vectors': [[0., 1.]]},
+    }
+    store = SimpleNamespace(token='one', profiles=profiles)
+    monkeypatch.setitem(sys.modules, 'database.local_voice_profiles', SimpleNamespace(
+        snapshot=lambda uid: (store.token, dict(store.profiles)), generation=lambda uid: store.token))
+    monkeypatch.setattr(local_voice_engine, 'analyze_clip', analyze)
+    return store
+
+
+async def _next_voice_snapshot(sent, predicate):
+    async def receive():
+        while True:
+            event = await sent.get()
+            if event['type'] == 'local_transcript_snapshot' and predicate(event):
+                return event
+    return await asyncio.wait_for(receive(), 3)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('relay', [False, True])
+async def test_live_voice_matches_pcm_independently_and_retracts_contended_labels(monkeypatch, relay):
+    import io
+    import threading
+    import wave
+    from utils import local_live_voice
+
+    release = threading.Event()
+    durations = []
+
+    def analyze(wav, *, spaces):
+        assert spaces == {'fixture'}
+        with wave.open(io.BytesIO(wav)) as clip:
+            assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (16000, 1, 2)
+            duration = clip.getnframes() / clip.getframerate()
+        durations.append(duration)
+        assert release.wait(3)
+        turns = [{'start': 0, 'end': 6, 'speaker': 's0', 'embedding': [1., 0.]}]
+        if duration >= 12:
+            turns.append({'start': 6, 'end': 12, 'speaker': 's1', 'embedding': [0., 1.]})
+        if duration >= 18:
+            turns.append({'start': 12, 'end': 18, 'speaker': 's2', 'embedding': [0.99, 0.01]})
+        return 'fixture', turns
+
+    store = _live_voice_models(monkeypatch, analyze)
+    monkeypatch.setenv('OMI_LOCAL_LIVE_PROVIDER_RELAY', str(int(relay)))
+    monkeypatch.setenv('OMI_LOCAL_LIVE_PREVIEW_URL', 'ws://127.0.0.1:18090/asr')
+    lines = [{'text': 'First turn', 'start': 0, 'end': 6, 'speaker': 0}]
+    socket = Socket(config={'diarization': False}, response={'lines': lines, 'buffer_transcription': 'draft'})
+    monkeypatch.setattr('utils.local_live_preview.websockets.connect', lambda *a, **kw: socket)
+    sent = asyncio.Queue()
+    preview = LocalLivePreview.from_environment(sent.put, voice_uid='fixture-owner')
+    pcm = b'\x01\x00' * (6 * 16000)
+    try:
+        preview.feed(pcm)
+        initial = await _next_voice_snapshot(sent, lambda s: s['segments'])
+        assert not initial['segments'][0]['is_user']  # ASR delivered while the model is blocked.
+        release.set()
+        identified = await _next_voice_snapshot(sent, lambda s: s['segments'][0]['is_user'])
+        owner, draft = identified['segments']
+        assert owner['speaker'] is None and owner['speaker_label_source'] == 'auto'
+        assert draft['is_draft'] and not draft['is_user'] and 'person_id' not in draft
+        lines.append({'text': 'Second turn', 'start': 6, 'end': 12})
+        preview.feed(pcm)
+        both = await _next_voice_snapshot(sent, lambda s: any(r.get('person_id') == 'guest' for r in s['segments']))
+        assert both['segments'][1]['person_name'] == 'Guest'
+        lines.append({'text': 'Third turn', 'start': 12, 'end': 18})
+        preview.feed(pcm)
+        contested = await _next_voice_snapshot(sent, lambda s: len(s['segments']) == 4 and not s['segments'][0]['is_user'])
+        assert contested['segments'][0]['id'] == owner['id']
+        assert contested['segments'][1]['person_id'] == 'guest'
+        assert not contested['segments'][2]['is_user'] and contested['revision'] > both['revision']
+        assert durations == [6, 12, 18]
+
+        # A committed deletion retracts even during silence, without another ASR update.
+        store.token = 'two'
+        store.profiles.clear()
+        local_live_voice.invalidate('fixture-owner')
+        cleared = await _next_voice_snapshot(sent, lambda s: all('person_id' not in r for r in s['segments']))
+        assert not any(r['is_user'] for r in cleared['segments'])
+    finally:
+        release.set()
+        await preview.finish()
+
+
+@pytest.mark.anyio
+async def test_silence_boundary_fences_pending_voice_and_rebases_absolute_audio(monkeypatch):
+    import threading
+    from utils import local_live_voice
+
+    requested = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    release = threading.Event()
+    durations = []
+
+    def analyze(wav, *, spaces):
+        import io
+        import wave
+        with wave.open(io.BytesIO(wav)) as clip:
+            frames = clip.readframes(clip.getnframes())
+        durations.append(len(frames) / 32000)
+        loop.call_soon_threadsafe(requested.put_nowait, frames[:2])
+        assert release.wait(3)
+        return 'fixture', [{'start': 0, 'end': 6, 'speaker': 's', 'embedding': [1., 0.]}]
+
+    store = _live_voice_models(monkeypatch, analyze)
+    socket = Socket(response={'lines': [{'text': 'Old', 'start': 0, 'end': 6}], 'buffer_transcription': ''})
+    monkeypatch.setattr('utils.local_live_preview.websockets.connect', lambda *a, **kw: socket)
+    sent = asyncio.Queue()
+    preview = LocalLivePreview('ws://127.0.0.1:18090/asr', sent.put, voice_uid='fixture-owner')
+    try:
+        preview.feed(b'\x01\x00' * (6 * 16000))
+        assert await asyncio.wait_for(requested.get(), 3) == b'\x01\x00'
+        preview.segment.begin_conversation(6)
+        preview.feed(b'\x00\x00' * (2 * 16000))
+        preview.segment.resume_after_silence(8)
+        socket.response['lines'].extend([{'text': 'Straddles the cut', 'start': 5, 'end': 10},
+                                         {'text': 'New', 'start': 10, 'end': 14}])
+        preview.feed(b'\x02\x00' * (6 * 16000))
+        release.set()
+        assert await asyncio.wait_for(requested.get(), 3) == b'\x02\x00'
+        matched = await _next_voice_snapshot(sent, lambda s: any(r['is_user'] for r in s['segments']))
+        straddling, row = matched['segments']
+        assert straddling['text'] == 'Straddles the cut' and straddling['start'] == 0
+        assert not straddling['is_user'] and 'speaker_label_source' not in straddling
+        assert row['text'] == 'New' and (row['start'], row['end']) == (2, 6)
+        assert durations == [6, 6]
+
+        # Queue one more job, then delete the profile while it still owns the PCM.
+        release.clear()
+        preview.feed(b'\x03\x00' * (6 * 16000))
+        await asyncio.wait_for(requested.get(), 3)
+        store.profiles.clear()
+        store.token = 'deleted'
+        local_live_voice.invalidate('fixture-owner')
+        cleared = await _next_voice_snapshot(sent, lambda s: s['revision'] > matched['revision'] and not s['segments'][-1]['is_user'])
+        release.set()
+        await preview.finish()
+        assert preview.segment.segments == [] and cleared['segments'][-1]['text'] == 'New'
+    finally:
+        release.set()
+        if not preview.task.done():
+            await preview.finish()
+
+
+@pytest.mark.anyio
+async def test_slow_live_voice_skips_backlog_and_never_reuses_previous_socket_audio(monkeypatch):
+    import io
+    import threading
+    import wave
+
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    scans = asyncio.Queue()
+
+    def analyze(wav, *, spaces):
+        with wave.open(io.BytesIO(wav)) as clip:
+            frames = clip.readframes(clip.getnframes())
+        loop.call_soon_threadsafe(scans.put_nowait, (len(frames) / 32000, frames[0], frames[-2]))
+        assert release.wait(3)
+        return 'fixture', [{'start': 0, 'end': len(frames) / 32000, 'speaker': 's', 'embedding': [1., 0.]}]
+
+    _live_voice_models(monkeypatch, analyze)
+    monkeypatch.setattr('utils.local_live_preview.websockets.connect', lambda *a, **kw: Socket())
+    preview = LocalLivePreview('ws://127.0.0.1:18090/asr', AsyncMock(), voice_uid='fixture-owner')
+    reconnect = None
+    try:
+        frame = lambda n: bytes([n, 0]) * (6 * 16000)
+        preview.feed(frame(1))
+        assert await asyncio.wait_for(scans.get(), 3) == (6, 1, 1)
+        for n in range(2, 8):
+            preview.feed(frame(n))
+        # While the first job was occupied the backend buffered only the last window.
+        assert len(preview.segment.voice.pcm) == 24 * 32000
+        release.set()
+        assert await asyncio.wait_for(scans.get(), 3) == (24, 4, 7)
+        await preview.finish()
+        reconnect = LocalLivePreview('ws://127.0.0.1:18090/asr', AsyncMock(), voice_uid='fixture-owner')
+        reconnect.feed(frame(8))
+        assert await asyncio.wait_for(scans.get(), 3) == (6, 8, 8)
+        assert not preview.segment.voice.pcm and not preview.segment.voice.windows
+    finally:
+        release.set()
+        if not preview.task.done():
+            await preview.finish()
+        if reconnect:
+            await reconnect.finish()

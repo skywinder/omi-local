@@ -426,7 +426,8 @@ def patch_local_recording(
     if status != 'ok':
         raise HTTPException(409, 'local_recording_edit_conflict')
     response.headers['Cache-Control'] = 'no-store'
-    return {'status': 'Ok', 'conversation': _paired_detail(row, uid)}
+    from utils.local_voice_archive import with_voice_revision
+    return {'status': 'Ok', 'conversation': with_voice_revision(_paired_detail(row, uid))}
 
 
 @router.post('/v1/local/conversations/search', response_model=LocalArchiveSearchPage, tags=['local'])
@@ -963,7 +964,8 @@ def get_conversation_by_id(
     # Local transcript reads never dispatch cloud enrichment or first-open work.
     if is_offline_runtime():
         row = attach_saved_origin(conversation, origins)
-        return _paired_detail(attach_recording_parent(row, resolution), uid)
+        from utils.local_voice_archive import with_voice_revision
+        return with_voice_revision(_paired_detail(attach_recording_parent(row, resolution), uid))
     # Lazy processing: a desktop conversation stored raw (deferred) for a freemium/Neo user is
     # enriched on first open. Other conversations are returned unchanged.
     if conversation.get('deferred'):

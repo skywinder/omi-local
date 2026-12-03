@@ -349,7 +349,7 @@ def _prepare_conversation_for_read(conversation_data: Optional[Dict[str, Any]], 
 
 _LOCAL_SEARCH_FIELDS = [
     'created_at', 'started_at', 'is_locked', 'local_chat_deleting', 'structured', 'user_title', 'data_protection_level',
-    'transcript_segments', 'transcript_segments_compressed', 'external_data.local_transcript', 'local_transcript_edits',
+    'transcript_segments', 'transcript_segments_compressed', 'external_data.local_transcript', 'local_transcript_edits', 'local_voice_state',
     'deleted',
 ]
 
@@ -1156,14 +1156,14 @@ def _patch_local_recording(transaction, uid, conversation_id, field, expected, v
         except (OSError, ValueError, KeyError, TypeError):
             return 'transcript_unavailable', None
 
-    def save_segments(changed, fields):
+    def save_segments(changed, fields, extra=None):
         from utils.local_transcript import TranscriptEditLimit
 
         try:
             patch = _local_transcript_edit_patch(raw, row, uid, changed, fields, original_segments)
         except TranscriptEditLimit:
             return 'transcript_edit_limit', None
-        transaction.update(ref, patch)
+        transaction.update(ref, {**patch, **(extra or {})})
         return 'ok', row
 
     def matches_original(current):
@@ -1237,10 +1237,27 @@ def _patch_local_recording(transaction, uid, conversation_id, field, expected, v
                 changed.append(segment)
         if len(seen) != len(expected):
             return 'segment_unavailable', None
+        # An explicit correction, including clearing a label, must survive later recognition.
+        voice_patch = {}
+        if storage.get('result_key'):
+            from utils.local_transcript import encode_voice_state, read_voice_state
+            ownership = read_voice_state(raw, uid)
+            indices = [str(i) for i, seg in enumerate(segments) if seg.get('id') in expected]
+            if any(i not in ownership or ownership[i] is not None for i in indices):
+                ownership.update(dict.fromkeys(indices))
+                try:
+                    voice_patch['local_voice_state'] = encode_voice_state(ownership, uid)
+                except ValueError:
+                    return 'transcript_edit_limit', None
+                # Confirming an existing suggestion or anonymous turn makes its source manual.
+                changed = [seg for seg in segments if seg.get('id') in expected]
         if changed:
             for segment in changed:
-                segment.update(value, speaker_identity_status='user' if value['is_user'] else 'unknown')
-            return save_segments(changed, ('person_id', 'is_user'))
+                segment.update(value, speaker_label_source='manual',
+                               speaker_identity_status='user' if value['is_user'] else 'not_user' if value['person_id'] else 'unknown')
+            return save_segments(changed, ('person_id', 'is_user'), voice_patch)
+        if voice_patch:
+            transaction.update(ref, voice_patch)
         return 'ok', row
     elif field == 'segment_text':
         segments = row.get('transcript_segments')
@@ -1274,6 +1291,57 @@ def _patch_local_recording(transaction, uid, conversation_id, field, expected, v
 
 def patch_local_recording(uid, conversation_id, field, expected, value, segment_id=None, *, result_key=None):
     return run_transactional(db, _patch_local_recording, uid, conversation_id, field, expected, value, segment_id, result_key)
+
+
+@firestore.transactional
+def _publish_local_voices(tx, uid, identifier, version, token, assignments, stopped):
+    from database import local_voice_profiles as catalog
+    from utils.local_transcript import (
+        encode_voice_state, hydrate_grouped_transcript, local_transcript_root, read_voice_state, set_voice_target,
+    )
+    ref, raw = catalog.check_recording(uid, identifier, version, tx)
+    catalog.guard_generation(tx, uid, token)
+    row = _prepare_conversation_for_read(raw, uid)
+    row['id'] = identifier
+    row = hydrate_grouped_transcript(row, local_transcript_root(), uid)
+    state = read_voice_state(raw, uid)
+    changed, matched = False, 0
+    for index, segment in enumerate(row['transcript_segments']):
+        ordinal = str(index)
+        if ordinal in state and state[ordinal] is None:
+            continue  # Manual, including a deliberately anonymous turn.
+        if ordinal not in state and (segment.get('person_id') or segment.get('is_user')):
+            continue  # Positive assignments from releases predating voice profiles were manual.
+        target = assignments.get(segment['id'])
+        if target:
+            matched += 1
+        if state.get(ordinal) == target:
+            continue
+        changed = True
+        set_voice_target(segment, target)
+        if target:
+            state[ordinal] = target
+        else:
+            state.pop(ordinal, None)
+    if stopped():
+        raise InterruptedError()
+    from utils.local_voice_archive import transcript_revision
+    patch = {'local_voice_job': 'ready', 'local_voice_matches_count': matched,
+             'local_voice_result_revision': transcript_revision(row), 'local_voice_due': firestore.DELETE_FIELD,
+             'local_voice_attempts': firestore.DELETE_FIELD}
+    if changed:
+        segments = row['transcript_segments']
+        if raw['external_data']['local_transcript'].get('segment_storage') == 'result-file':
+            segments = [{**segments[0], 'text': segments[0]['text'][:180]}]
+        patch.update(_prepare_conversation_for_write({'transcript_segments': segments}, uid,
+                                                      raw.get('data_protection_level') or 'standard'))
+        patch['local_voice_state'] = encode_voice_state(state, uid) if state else firestore.DELETE_FIELD
+    tx.update(ref, patch)
+    return matched
+
+
+def publish_local_voice_matches(uid, identifier, version, token, assignments, stopped):
+    return run_transactional(db, _publish_local_voices, uid, identifier, version, token, assignments, stopped)
 
 
 def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional[str], content: str) -> str:

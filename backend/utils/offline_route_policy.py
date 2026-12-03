@@ -32,6 +32,7 @@ _ALLOWED_HTTP = frozenset(
         ("POST", "/v1/local/folders/reorder"),
         ("POST", "/v1/local/folders/move"),
         ("GET", "/v1/local/people"),
+        ("GET", "/v1/local/voice-profiles"),
         ("POST", "/v1/local/people"),
         ("POST", "/v1/local/action-items"),
         ("GET", "/v1/local/action-items/reminders/schedule"),
@@ -74,6 +75,18 @@ _ALLOWED_WEBSOCKETS = frozenset({"/v4/listen"})
 
 
 def is_offline_http_route_allowed(method: str, path: str) -> bool:
+    if method == 'POST' and (
+        path == '/v1/local/voice-profiles/{target_id}/samples'
+        or re.fullmatch(r'/v1/local/voice-profiles/[A-Za-z0-9_-]{1,128}/samples', path)
+        or path == '/v1/local/recordings/{conversation_id}/recognize-voices'
+        or re.fullmatch(r'/v1/local/recordings/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/recognize-voices', path)
+    ):
+        return True
+    if method == 'DELETE' and (
+        path == '/v1/local/voice-profiles/{target_id}'
+        or re.fullmatch(r'/v1/local/voice-profiles/[A-Za-z0-9_-]{1,128}', path)
+    ):
+        return True
     if method in {'GET', 'POST'} and (
         path == '/v1/local/conversations/{conversation_id}/memories'
         or re.fullmatch(r'/v1/local/conversations/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/memories', path)

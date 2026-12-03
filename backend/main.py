@@ -196,10 +196,11 @@ app.add_middleware(
 )
 
 if _OFFLINE_RUNTIME:
-    from routers import local_archive, local_memories, local_daily_recaps, local_folders, local_goals, local_library_notes, local_recording_chat, local_summary, local_tasks
+    from routers import local_archive, local_memories, local_daily_recaps, local_folders, local_goals, local_library_notes, local_recording_chat, local_summary, local_tasks, local_voice_profiles
 
     _router_modules = (
         local_archive,
+        local_voice_profiles,
         local_memories,
         local_recording_chat,
         local_daily_recaps,
@@ -353,8 +354,10 @@ app.add_middleware(LocalTransportAuthMiddleware)
 
 
 from utils.local_recap_scheduler import RecapScheduler
+from utils.local_voice_jobs import ArchiveVoiceWorker
 
 _local_recaps = RecapScheduler()
+_local_voices = ArchiveVoiceWorker()
 
 
 @app.on_event("startup")  # type: ignore[reportDeprecated]  # FastAPI on_event still functional; lifespan migration would change app wiring
@@ -364,6 +367,7 @@ async def startup_event():
         if recovered or failed:
             logger.info('Offline audio capture recovery completed recovered=%s failed=%s', recovered, failed)
         _local_recaps.start()
+        _local_voices.start()
         logger.info(
             'Offline startup complete egress_guard=%s routes=%d',
             'enforced' if _OFFLINE_EGRESS_POLICY is not None else 'missing',
@@ -516,6 +520,7 @@ async def _periodic_listen_finalization_reconcile(interval_seconds: int | None =
 async def shutdown_event():
     if _OFFLINE_RUNTIME:
         await _local_recaps.stop()
+        await _local_voices.stop()
     await drain_background_tasks(timeout=10.0)
     await close_all_clients()
     if not _OFFLINE_RUNTIME:

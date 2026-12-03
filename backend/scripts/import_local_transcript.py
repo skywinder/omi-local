@@ -46,6 +46,15 @@ def main() -> int:
         local = payload['external_data']['local_transcript']
         # Raw + manifest are the replay source. A repeat uses create-if-absent,
         # preserving edits, and checks provenance before reporting success.
+        # The create-if-absent boundary also enqueues only newly imported WAVs.
+        # A separate backend worker runs inference after publication.
+        from database.local_voice_profiles import active_generation
+        try:
+            token = active_generation(owner)
+        except Exception:
+            token = None  # An optional profile-store outage must not prevent the import.
+        if token:
+            payload.update(local_voice_job='pending', local_voice_generation=token, local_voice_due=0)
         created = lifecycle.create_completed_conversation(owner, payload, idempotent=True)
         saved = conversations_db.get_conversation(owner, conversation.id)
         if (not saved or saved.get('status') != 'completed'

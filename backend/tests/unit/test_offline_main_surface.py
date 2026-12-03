@@ -74,6 +74,7 @@ assert profile['local_conversation_group_version'] == 1
 assert profile['local_task_reminders_version'] == 1
 assert profile['local_folders_version'] == 2
 assert profile['local_speaker_labels_version'] == 1
+assert profile['local_voice_profiles_version'] == 1
 assert profile['local_task_suggestions_version'] == 1
 assert profile['local_archive_read_version'] == 1
 assert profile['local_memories_version'] == 1
@@ -1094,6 +1095,10 @@ print(json.dumps({
         '/v1/local/folders/move',
         '/v1/local/folders/reorder',
         '/v1/local/people',
+        '/v1/local/voice-profiles',
+        '/v1/local/voice-profiles/{target_id}',
+        '/v1/local/voice-profiles/{target_id}/samples',
+        '/v1/local/recordings/{conversation_id}/recognize-voices',
         '/v1/local/action-items',
         '/v1/local/action-items/reminders/schedule',
         '/v1/local/action-items/{task_id}',

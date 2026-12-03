@@ -344,6 +344,22 @@ for completed recordings. Labels are anonymous within a recording and do not pro
 speaker identity or diarization accuracy. A healthy service alone never marks a
 recording as successfully diarized.
 
+### Recognizing enrolled voices in Next
+
+Once you enroll your voice or a named contact on the paired server, Live can
+identify confirmed, timestamped lines. This works with both a local ASR and a
+remote WhisperLiveKit server. The backend takes the same decoded PCM used for
+preview and the harness sends voice analysis only to the compatible diarization
+provider selected for those profiles. A name can appear even if the ASR supplies
+no speaker numbers. Unfinished text, mixed voices and uncertain matches keep
+their original speaker display.
+
+The matcher checks up to 24 seconds of recent audio at six-second intervals.
+Names may appear or disappear as the model hears more speech. A busy matcher
+skips ahead to recent audio while recording and transcription continue.
+Silence cuts and reconnects start a new matching context. Deleting a voice
+profile clears current live identifications for that paired owner.
+
 Next follows revisions that extend an existing speaker turn. After a confirmed
 silence cut, Live hides turns that ended at or before the cut and keeps a turn
 that spans it. Without word timestamps, that turn can include the end of the
