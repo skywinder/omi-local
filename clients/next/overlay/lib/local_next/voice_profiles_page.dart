@@ -321,7 +321,19 @@ class _SavedVoiceSamplesState extends State<_SavedVoiceSamples> {
                   tooltip: pairedSettingsLabel(context, 'voiceListen'), onPressed: busy ? null : () => _listen(line.id, recording, line)),
               )]);
             }),
-          ] : [],
+          ] : [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(pairedSettingsLabel(context, 'voiceLegacySampleHint')),
+            ),
+            TextButton(
+              onPressed: busy ? null : () async {
+                await widget.add();
+                if (mounted) setState(() => samples = widget.library.readVoiceSamples(widget.target));
+              },
+              child: Text(pairedSettingsLabel(context, 'voiceAddSamples')),
+            ),
+          ],
         );
       });
     }),

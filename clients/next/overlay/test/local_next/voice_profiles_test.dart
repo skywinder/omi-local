@@ -86,6 +86,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Sample 1'), findsOneWidget);
     expect(find.text('Source unavailable for this saved sample'), findsOneWidget);
+    await tester.tap(find.text('Sample 2'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('This sample is active for recognition'), findsOneWidget);
     await tester.tap(find.text('Sample 1'));
     await tester.pumpAndSettle();
     expect(find.text('Sample phrase'), findsOneWidget);

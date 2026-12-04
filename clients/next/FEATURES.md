@@ -28,7 +28,7 @@ This comparison covers the 34 features reviewed against upstream Omi. Its baseli
 | Archive keyword search | Server searches transcripts, titles, and summaries, including file-backed text | Results carry the matching turn and timestamp. |
 | Semantic search | Optional local CPU worker and index | Select meaning search and open a cited passage. Keyword search remains available independently. |
 | Editing and favorites | Server persists edits against stable turn IDs and retains them on reimport of the same result | Edit a title, turn text, or favorite. Edits against a different transcription result require separate reconciliation. |
-| Folders | Server stores folders and retains manual assignments on reimport | Create, rename, reorder, delete, move, and filter. Bulk moves handle up to 100 recordings. Reduce folders with more than 450 recordings before deletion. |
+| Folders | Server stores folders and retains manual assignments on reimport | Create, rename, reorder, delete, and move recordings between folders. Bulk moves handle up to 100 recordings. Reduce folders with more than 450 recordings before deletion. |
 | Speaker names | Shared people directory with checks against stale assignments | Assign or clear names manually. Enroll the owner or a named person from selected archive turns to recognize their voice in Live and new recordings. Run recognition on individual older recordings. |
 | Merge recordings | No complete local flow | Requires source-audio references, turn offsets, and recovery after an interrupted merge. |
 

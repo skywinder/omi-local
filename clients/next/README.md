@@ -176,7 +176,7 @@ microphone interruptions and restores a previously running input when the app
 reopens. CV1 waits for the selected pendant to reconnect. Android keeps an
 ongoing recording notification while the input is active. If the operating
 system terminates the app, reopen Next to resume.
-The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories, filters and folders share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Larger text can be reached by scrolling the toolbar horizontally.
+The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Larger text can be reached by scrolling the toolbar horizontally.
 The Bluetooth menu shows short IDs for nearby and connected devices so
 identically named pendants can be distinguished.
 
@@ -487,9 +487,9 @@ short transcript excerpts. The result shows how many categories were assigned
 and which recordings were skipped. Manual categories, existing named categories,
 summaries and subject emojis are preserved.
 
-Tap **Folders** in the archive to create or rename a folder or filter the
-archive. A folder filter can be combined with **Starred**. In a finished
-recording, use **Move to Folder** to select a folder or remove the assignment.
+Open **More options → Manage folders** in the archive to organize folders. In a
+finished recording, use **Move to Folder** to select a folder or remove the
+assignment.
 The paired server uses the existing owner-scoped folder collection and
 preserves manual assignments on replay. Open a folder's menu to change its
 order or delete it. Deleting a regular folder leaves its recordings unfiled

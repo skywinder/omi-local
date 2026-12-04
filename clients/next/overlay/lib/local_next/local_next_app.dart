@@ -129,7 +129,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { voiceIndex, voices, refresh, offline, tasks, recaps, goals, memories, select, about }
+enum _ArchiveAction { voiceIndex, voices, refresh, offline, tasks, recaps, goals, memories, folders, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -418,6 +418,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     final serverName = widget.serverName ?? library.origin.authority;
     void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     void openOfflineRecordings() => open(OfflineRecordingsPage(library: library, downloads: _offlineDownloads));
+    void manageFolders() => unawaited(
+      pickLocalFolder(context, library, moving: false, onDelete: (_) => archive.refreshAfterArchiveEdit()),
+    );
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
@@ -487,6 +490,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   open(LocalMemoriesPage(library: library));
                 case _ArchiveAction.goals:
                   open(LocalGoalsPage(library: library));
+                case _ArchiveAction.folders:
+                  manageFolders();
                 case _ArchiveAction.select:
                   setState(() => _selection = {});
                 case _ArchiveAction.about:
@@ -508,6 +513,11 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               if (library.memoriesAvailable)
                 PopupMenuItem(value: _ArchiveAction.memories, child: Text(pairedSettingsLabel(context, 'memoryTitle'))),
               if (library.goalsAvailable) PopupMenuItem(value: _ArchiveAction.goals, child: Text(l.goals)),
+              if (library.foldersAvailable)
+                PopupMenuItem(
+                  value: _ArchiveAction.folders,
+                  child: Text(pairedSettingsLabel(context, 'localManageFolders')),
+                ),
               if ((library.folderManagementAvailable || library.categoryBackfill) && selection == null)
                 PopupMenuItem(
                   value: _ArchiveAction.select,
@@ -646,27 +656,6 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   selected: archive.visibility.active,
                   onPressed: () => archive.changeVisibility(context),
                 ),
-                if (library.foldersAvailable)
-                  _LibraryControl(
-                    key: const ValueKey('archive-folder'),
-                    icon: Icons.folder_outlined,
-                    activeIcon: Icons.folder,
-                    accent: NextAccent.blue,
-                    selected: archive.folder != null,
-                    label: archive.folder?.name ?? pairedSettingsLabel(context, 'localFolders'),
-                    onPressed: archive.busy
-                        ? null
-                        : () async {
-                            final choice = await pickLocalFolder(
-                              context,
-                              library,
-                              moving: false,
-                              onRename: archive.renameFolder,
-                              onDelete: (id) => archive.refreshAfterArchiveEdit(deletedFolderId: id),
-                            );
-                            if (choice != null) await archive.filterFolder(choice.folder);
-                          },
-                  ),
               ],
             ),
           if (_selectionActivity == _ArchiveSelectionActivity.classify && selection != null)
