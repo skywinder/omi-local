@@ -39,6 +39,8 @@ The server decodes this context first and discards its samples before writing
 the new WAV. Context does not extend the five-minute audio limit, duplicate
 playback samples, or inflate recording duration. It counts toward storage and
 request limits; the phone retains at most 32 context packets. PCM has no context.
+Speech-filtered Opus clips start a new recording at part zero. They may carry
+the same bounded decoder context, which is excluded from the published WAV.
 
 ## What the status means
 

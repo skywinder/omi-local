@@ -15,7 +15,7 @@ from utils.opus_preroll import decode_fresh_audio, validate_preroll
 
 
 def part(
-    *frames: bytes, source: str = 'phone', codec: str = 'pcm16', preroll_frames=None, index: int = 0, version=None
+    *frames: bytes, source: str = 'phone', codec: str = 'pcm16', preroll_frames=None, index: int = 0, version=None, standalone=False
 ) -> bytes:
     fields = {
         'version': version if version is not None else 2 if preroll_frames is not None else 1,
@@ -27,6 +27,8 @@ def part(
         'server_id': 'a' * 64,
         'started_at': '2026-10-27T08:00:00Z',
     }
+    if standalone:
+        fields['recording_id'] = fields['id']
     if preroll_frames is not None:
         fields['preroll_frames'] = preroll_frames
     header = json.dumps(fields).encode()
@@ -128,7 +130,10 @@ def test_preroll_helper_rejects_prefix_only_pcm_and_excess_context():
             validate_preroll(header, frames)
 
 
-def test_opus_preroll_warms_one_decoder_but_does_not_duplicate_audio_duration_or_counters(tmp_path: Path):
+@pytest.mark.parametrize('index,standalone', [(1, False), (0, True)])
+def test_opus_preroll_warms_one_decoder_but_does_not_duplicate_audio_duration_or_counters(
+    tmp_path: Path, index: int, standalone: bool
+):
     from collections import deque
 
     decoded_order = []
@@ -144,7 +149,7 @@ def test_opus_preroll_warms_one_decoder_but_does_not_duplicate_audio_duration_or
             return struct.pack('<h', sum(self.history)) * 320  # One 20 ms packet.
 
     frames = [bytes([0x78, value]) for value in range(1, 7)]
-    body = part(*frames, source='omi', codec='opus_fs320', preroll_frames=4, index=1)
+    body = part(*frames, source='omi', codec='opus_fs320', preroll_frames=4, index=index, standalone=standalone)
     saved = accept_part(body, tmp_path, decoder_factory=StatefulDecoder)
     assert decoded_order == [1, 2, 3, 4, 5, 6]
     with wave.open(str(tmp_path / 'listen-captures' / saved['id'] / 'audio.wav')) as audio:
