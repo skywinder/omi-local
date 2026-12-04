@@ -21,6 +21,12 @@ Bootstrap builds the images, prepares the model volume, validates the selected
 GPU (CUDA mode), and writes `.env.docker`. It never starts the long-running
 stack. `up` uses the prepared images and cached model with `--no-build` and
 `--pull never`; if preparation is missing, it exits with the bootstrap command.
+Each bootstrap allocates a build number and embeds it in the app image. The
+library header shows that number after startup, including after a container is
+recreated from the same image. Mobile launchers and Docker share the counter
+when they build on the same host. It lives at `${XDG_STATE_HOME:-$HOME/.local/state}/omiloc`
+unless `OMI_BUILD_STATE_DIR` selects another persistent directory. The allocator
+uses the host's `flock` or `lockf` to make concurrent allocations distinct.
 The ingress requires the checkout's existing `docker/nginx.conf`; Compose must
 not create a directory when that configuration file is missing. Restore the
 verified file before retrying a mount error.
@@ -142,6 +148,7 @@ shared networking, and persistent volumes, so use Compose for direct Docker star
 ### CPU on Mac or Linux
 
 ```bash
+export OMI_BUILD_NUMBER=$(bash scripts/build-number.sh)
 docker compose -f compose.yaml build app stt download
 docker compose -f compose.yaml run --rm --no-deps download
 docker compose -f compose.yaml up -d --wait
@@ -156,6 +163,7 @@ loads cached files only. Open the [audio library](http://127.0.0.1:21001/).
 After installing the [GPU prerequisites](#requirements-and-gpu):
 
 ```bash
+export OMI_BUILD_NUMBER=$(bash scripts/build-number.sh)
 docker compose -f compose.yaml -f compose.gpu.yaml build app stt download
 docker compose -f compose.yaml -f compose.gpu.yaml run --rm --no-deps download
 docker compose -f compose.yaml -f compose.gpu.yaml up -d --wait

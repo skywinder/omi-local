@@ -196,6 +196,8 @@ case "$command" in
     : > .local/docker-bootstrap.pending
     docker info >/dev/null || fail 'Docker daemon is unavailable.'
     compose config --quiet
+    OMI_BUILD_NUMBER=$(bash scripts/build-number.sh) || fail 'Cannot allocate a Docker build number.'
+    export OMI_BUILD_NUMBER
     echo "Preparing Docker runtime ($OMI_DOCKER_DEVICE)."
     if [[ "$OMI_DOCKER_STT" == external ]]; then
       compose build app

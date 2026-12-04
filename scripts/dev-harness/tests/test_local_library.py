@@ -328,7 +328,6 @@ def test_asset_revision_matches_served_page_and_updates_without_server_restart(l
     styled = json.loads(get('/api/assets')[2])
     assert styled['styles'] != initial['styles'] and styled['page'] == initial['page']
     assert get('/style.css?revision=' + styled['styles'])[2] == style.read_bytes()
-
     for name in ('index.html', 'app.js', 'player.mjs', 'live.mjs', 'reload.mjs'):
         previous = json.loads(get('/api/assets')[2])
         asset = web_assets / name
@@ -342,6 +341,20 @@ def test_asset_revision_matches_served_page_and_updates_without_server_restart(l
     assert status == 200 and headers['Cache-Control'] == 'no-store'
     assert headers['Content-Type'].startswith('text/javascript')
     assert body == (web_assets / 'reload.mjs').read_bytes()
+
+
+def test_numbered_web_build_is_visible_and_changes_page_revision(library, web_assets, monkeypatch):
+    versions = []
+    for number in ('1001', '1002'):
+        monkeypatch.setenv('OMI_BUILD_NUMBER', number)
+        http_handler = handler(library, web_assets)
+        status, _, body = request(library, '/', assets=web_assets, http_handler=http_handler)
+        assert status == 200 and f'Build {number}'.encode() in body
+        metadata = json.loads(request(library, '/api/assets', assets=web_assets, http_handler=http_handler)[2])
+        assert metadata == page_asset_revision(body)
+        versions.append(metadata)
+    assert versions[0]['page'] != versions[1]['page']
+    assert versions[0]['styles'] == versions[1]['styles']
 
 
 def test_page_revision_tracks_the_served_html_when_a_save_overlaps_request(library, web_assets, monkeypatch):

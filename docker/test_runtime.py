@@ -185,6 +185,8 @@ def docker_wrapper(tmp_path, args, *, transport='local', saved=True, **overrides
     repo.mkdir(exist_ok=True)
     shutil.copy2(ROOT / 'docker.sh', repo / 'docker.sh')
     shutil.copy2(ROOT / 'omiloc', repo / 'omiloc')
+    (repo / 'scripts').mkdir(exist_ok=True)
+    shutil.copy2(ROOT / 'scripts/build-number.sh', repo / 'scripts/build-number.sh')
     settings = repo / '.env.docker'
     if saved and not settings.exists():
         settings.write_text(f'OMI_DOCKER_DEVICE=cpu\nOMI_DOCKER_TRANSPORT={transport}\nSTT_REVISION=' + 'a' * 40 + '\n')
@@ -208,7 +210,8 @@ with open(os.environ["DOCKER_CALLS"], "a") as f:
     f.write(json.dumps({"args": args, "ip": os.environ.get("OMI_TAILSCALE_IP"),
                        "device": os.environ.get("OMI_DOCKER_DEVICE"),
                        "gpu": os.environ.get("OMI_DOCKER_GPU_ID"),
-                       "revision": os.environ.get("STT_REVISION")}) + "\\n")
+                       "revision": os.environ.get("STT_REVISION"),
+                       "build_number": os.environ.get("OMI_BUILD_NUMBER")}) + "\\n")
 if "ps" in args and "-q" in args and os.environ.get("DOCKER_TEST_RUNNING"):
     print("fixture-running-container")
 if "run" in args and "download" in args:
@@ -230,7 +233,7 @@ if "exec" in args and args[-1] == "health" and os.environ.get("DOCKER_FAIL") == 
                          '    print(os.environ.get("TS_IP", "100.100.12.34"))\n')
     tailscale.chmod(0o755)
     env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ['PATH'],
-               DOCKER_CALLS=str(calls), OMI_TAILSCALE_CLI=str(tailscale))
+               DOCKER_CALLS=str(calls), OMI_TAILSCALE_CLI=str(tailscale), OMI_BUILD_STATE_DIR=str(tmp_path / 'build-state'))
     for name in ('OMI_LOCAL_TRANSPORT', 'OMI_DOCKER_TRANSPORT', 'OMI_DOCKER_DEVICE', 'OMI_DOCKER_STT', 'OMI_DOCKER_GPU_ID',
                  'OMI_TAILSCALE_IP', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'STT_MODEL', 'STT_REVISION', 'STT_THREADS'):
         env.pop(name, None)
@@ -239,6 +242,16 @@ if "exec" in args and args[-1] == "health" and os.environ.get("DOCKER_FAIL") == 
                             cwd=tmp_path, capture_output=True, text=True, env=env)
     recorded = [json.loads(line) for line in calls.read_text().splitlines()]
     return result, recorded
+
+
+def test_bootstrap_allocates_number_for_each_build_only(tmp_path):
+    for expected in ('1001', '1002'):
+        result, calls = docker_wrapper(tmp_path, ['bootstrap', '--stt', 'external'])
+        assert result.returncode == 0, result.stderr
+        assert [c['build_number'] for c in calls if 'build' in c['args']] == [expected]
+    result, _ = docker_wrapper(tmp_path, ['up'])
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'build-state/build-number').read_text() == '1002\n'
 
 
 @pytest.mark.parametrize('command', ['up', 'dev'])

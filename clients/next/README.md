@@ -147,9 +147,10 @@ In the conversation list, day headers give the date. Each card shows the topic
 and time above its duration, recording input and category.
 
 In **Conversations → More options → About Omi Next**, check the installed app
-version, build number and Local Git commit. Version and build number come from
-the pinned Flutter package, so use the commit to distinguish Local builds of the
-same package version. Builds from edited Next sources are marked. CV1 firmware
+version, build number and Local Git commit. The version comes from the pinned
+Flutter package. The iPhone and Android launchers allocate the next build number
+for each new build and embed it in both the package and this screen. Reinstalling
+an attested iPhone build preserves its number. Builds from edited Next sources are marked. CV1 firmware
 is shown when the connected wearable reports it.
 
 Open the gear in **Conversations** for recording boundaries, the local upload
