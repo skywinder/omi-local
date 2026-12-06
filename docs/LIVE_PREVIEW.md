@@ -263,6 +263,22 @@ before restarting. Normal `up` starts the services automatically.
 No iPhone reinstallation is needed. Logs contain only technical counters;
 physical CV1/iPhone behavior and speech quality are checked separately from server readiness.
 
+## Check Live text against speech
+
+Set `OMI_LOCAL_LIVE_SPEECH_GUARD` to `off` (default), `shadow`, or
+`enforce` before starting the server. This applies to new sessions through the
+loopback provider relay, including the standalone WhisperLiveKit provider.
+Shadow mode counts candidate changes while forwarding the provider text.
+Enforce mode checks timed lines against the PCM received by that session before
+showing or translating them. During verified quiet, it can retain a previously
+shown cumulative draft while suppressing appended text. Capture, the provider
+PCM stream, and the existing conversation silence boundary use their ordinary
+paths.
+
+Compare false text and time to first text on the same inputs before enabling
+enforcement. Exercise Stop, reconnect, and translation on a device. A provider
+with untimed text can be checked only against recent speech activity.
+
 ## Speakers during recording
 
 Independent local pyannote can run over managed WhisperLiveKit or a compatible

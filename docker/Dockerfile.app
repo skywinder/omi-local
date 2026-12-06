@@ -24,7 +24,7 @@ COPY package.json package-lock.json /tmp/firebase/
 RUN cd /tmp/firebase && npm ci --ignore-scripts --omit=optional \
     && mv node_modules /opt/omiloc/node_modules && rm -rf /tmp/firebase /root/.npm
 ENV PATH="/opt/venv/bin:/opt/omiloc/node_modules/.bin:$PATH" \
-    PYTHONPATH=/opt/omiloc/scripts/dev-harness \
+    PYTHONPATH=/opt/omiloc/scripts/dev-harness:/opt/omiloc/backend \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     FIREBASE_EMULATORS_PATH=/opt/firebase-emulators CI=true
 RUN firebase setup:emulators:firestore

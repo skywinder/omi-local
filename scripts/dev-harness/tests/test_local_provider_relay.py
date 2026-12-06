@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+import wave
 
 import pytest
 import httpx
@@ -521,3 +522,60 @@ async def test_local_diarization_health_does_not_receive_remote_credentials(cfg,
     monkeypatch.setattr(relay.httpx, 'AsyncClient', lambda **kw: factory(transport=httpx.MockTransport(respond), **kw))
     selected = profile(diarization={'enabled': True, 'port': 18091})
     assert await relay.diarization_health(selected, cfg, key='synthetic-key') == {'state': 'unavailable'}
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'enforce'])
+def test_live_guard_filters_before_translation_and_retains_pcm_and_eof(cfg, monkeypatch, mode):
+    from dev_harness import local_live_translation as translation
+
+    accepted = {'text': 'Продолжение следует', 'start': '00:00:00.150', 'end': '00:00:01.100'}
+    hallucinated = {'text': 'Перевёл Дмитрий Торжок', 'start': 7.0, 'end': 8.0}
+    fixture = Path(__file__).parents[1] / 'fixtures' / 'speech-check.wav'
+    with wave.open(str(fixture), 'rb') as wav:
+        speech = wav.readframes(wav.getnframes())
+    pause = bytes(14 * 16000 * 2 + 46)
+    translations = []
+
+    class MixedProvider(Provider):
+        async def send(self, pcm):
+            self.sent.append(pcm)
+            if pcm == speech:
+                message = {'lines': [accepted], 'buffer_transcription': 'Да'}
+            elif pcm == pause:
+                message = {'lines': [accepted, hallucinated], 'buffer_transcription': 'Да Субтитры'}
+            else:
+                message = {'lines': [accepted], 'buffer_transcription': ''}
+            self.incoming.put_nowait(json.dumps(message))
+            if not pcm:
+                self.incoming.put_nowait(json.dumps({'type': 'ready_to_stop'}))
+
+    def translate(_settings, _key, _language, texts, **_):
+        translations.extend(texts)
+        return ['translated' for _ in texts]
+
+    provider = MixedProvider()
+    card = {'id': 'synthetic-translation', 'name': 'LLM', 'stage': 'translation', 'kind': 'openai-compatible',
+            'settings': {'base_url': 'https://llm.example/v1', 'model': 'synthetic'},
+            'credential_ref': 'translation-ref'}
+    monkeypatch.setenv('OMI_LOCAL_LIVE_SPEECH_GUARD', mode)
+    monkeypatch.setattr(translation, 'request_translations', translate)
+    app = relay.create_app(cfg, registry=Registry(profile(), card), connector=lambda *_a, **_kw: provider)
+    with TestClient(app, client=('127.0.0.1', 1234)) as client, client.websocket_connect('/asr') as socket:
+        socket.receive_json()
+        socket.send_json({'type': 'translation', 'language': 'en', 'revision': 1})
+        socket.send_bytes(speech)
+        assert socket.receive_json()['buffer_transcription'] == 'Да'
+        assert socket.receive_json()['status'] == 'ready'
+        assert socket.receive_json()['lines'][0]['translations']
+        socket.send_bytes(pause)
+        snapshot = socket.receive_json()
+        assert [row['text'] for row in snapshot['lines']] == (
+            [accepted['text']] if mode == 'enforce' else [accepted['text'], hallucinated['text']])
+        assert snapshot['buffer_transcription'] == ('Да' if mode == 'enforce' else 'Да Субтитры')
+        if mode == 'shadow':
+            assert socket.receive_json()['lines'][-1]['translations']
+        socket.send_bytes(b'')
+        assert socket.receive_json()['buffer_transcription'] == ''
+        assert socket.receive_json() == {'type': 'ready_to_stop'}
+    assert provider.sent == [speech, pause, b'']
+    assert translations == ([accepted['text']] if mode == 'enforce' else [accepted['text'], hallucinated['text']])

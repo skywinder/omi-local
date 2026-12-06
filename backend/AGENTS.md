@@ -72,6 +72,10 @@ The trusted-host importer creates local Conversations through the lifecycle
 owner; offline detail reads must never dispatch first-open work. Model settings and
 the adapter contract are in `docs/LOCAL_STT.md`; do not add ML imports to backend.
 The library provider registry and selected remote adapters run in the harness.
+The paired speech guard reuses local Silero frame inference in the harness.
+Evaluate archive audio before publishing ASR and relay Live text before translation.
+Keep acoustic checks off the durable capture path and preserve provider output
+when speech evidence is unavailable. See `docs/LOCAL_STT.md` and `docs/LIVE_PREVIEW.md`.
 Generated summaries use the same trusted-host import after all enabled stages
 finish. Remote Live runs through the owned loopback provider relay; never widen
 backend egress or forward provider credentials to it. See `docs/PROVIDERS.md`.

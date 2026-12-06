@@ -19,22 +19,25 @@ import numpy as np
 import pytest
 import requests
 
-from utils.stt import vad
+from utils.stt import silero, vad
 from utils.stt.vad import (
     VADAudioDecodeError,
     VADProcessingError,
     VADEmptyError,
     vad_is_empty,
     _run_file_vad,
+    vad_is_empty_strict,
+    linear16_pcm_is_silent,
+)
+
+from utils.stt.silero import (
+    VAD_CONTEXT_SAMPLES,
+    VAD_SAMPLE_RATE,
+    VAD_WINDOW_SAMPLES,
+    _STATE_SHAPE,
     _get_ort_session,
     make_fresh_state,
     run_vad_window,
-    VAD_SAMPLE_RATE,
-    VAD_WINDOW_SAMPLES,
-    VAD_CONTEXT_SAMPLES,
-    vad_is_empty_strict,
-    linear16_pcm_is_silent,
-    _STATE_SHAPE,
 )
 
 
@@ -135,10 +138,10 @@ def _mock_make_fresh_state():
 @pytest.fixture(autouse=True)
 def _reset_singleton():
     """Reset the module-level ORT singleton between tests."""
-    original = vad._ort_session
-    vad._ort_session = None
+    original = silero._ort_session
+    silero._ort_session = None
     yield
-    vad._ort_session = original
+    silero._ort_session = original
 
 
 @pytest.fixture
@@ -569,7 +572,7 @@ class TestOnnxSessionWiring:
         assert s2[0, 0, 0] == 0.0
         assert c2[0, 0] == 0.0
 
-    @patch('utils.stt.vad.ort')
+    @patch('utils.stt.silero.ort')
     def test_singleton_reuses_session(self, mock_ort_module):
         """_get_ort_session() returns the same object on repeated calls."""
         mock_session = MagicMock()
@@ -577,14 +580,14 @@ class TestOnnxSessionWiring:
         mock_ort_module.SessionOptions.return_value = MagicMock()
         mock_ort_module.ExecutionMode.ORT_SEQUENTIAL = 0
 
-        vad._ort_session = None
+        silero._ort_session = None
         s1 = _get_ort_session()
         s2 = _get_ort_session()
         assert s1 is s2
         # Only one InferenceSession created
         mock_ort_module.InferenceSession.assert_called_once()
 
-    @patch('utils.stt.vad.ort')
+    @patch('utils.stt.silero.ort')
     def test_session_options_configured(self, mock_ort_module):
         """Session options set single-threaded sequential mode."""
         mock_opts = MagicMock()
@@ -592,7 +595,7 @@ class TestOnnxSessionWiring:
         mock_ort_module.ExecutionMode.ORT_SEQUENTIAL = 0
         mock_ort_module.InferenceSession.return_value = MagicMock()
 
-        vad._ort_session = None
+        silero._ort_session = None
         _get_ort_session()
 
         assert mock_opts.intra_op_num_threads == 1
@@ -608,7 +611,7 @@ class TestOnnxSessionWiring:
 class TestRunVadWindow:
     """Verify run_vad_window() input shaping and output extraction."""
 
-    @patch('utils.stt.vad._get_ort_session')
+    @patch('utils.stt.silero._get_ort_session')
     def test_input_shapes_and_output(self, mock_get_sess):
         """run_vad_window passes correctly shaped inputs to ORT."""
         mock_sess = MagicMock()

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from . import config, stt_install, local_whisperkit, local_openai_stt, local_diarization, local_stt_windows
+from . import local_speech_guard
 from .local_capture_wav import read_wave
 
 
@@ -54,6 +55,7 @@ class EngineConfig:
 
     pipeline: dict | None = None
     credential_store: object = field(default=None, repr=False, compare=False)
+    speech_guard: str = local_speech_guard.OFF
     speaker_revision: str = 'exclusive-v1'
     speaker_model: str = ''
     speaker_python: str = ''
@@ -137,7 +139,11 @@ class EngineConfig:
                 local_openai_stt.validate_url(data.get('provider_url', ''))
         if data.get('speaker_model') and not data.get('speaker_python') and repo_root is not None:
             data['speaker_python'] = str(repo_root / '.local/diarization/venv/bin/python')
+        data['speech_guard'] = (local_speech_guard.configured_mode('archive') if profile is None
+                                else profile.get('speech_guard', local_speech_guard.OFF))
         engine = cls(**data)
+        if engine.speech_guard not in {local_speech_guard.OFF, local_speech_guard.SHADOW, local_speech_guard.ENFORCE}:
+            raise TranscriptionError('Invalid archive speech guard policy')
         if (engine.speaker_revision != 'exclusive-v1'
                 or engine.speaker_model and engine.speaker_model not in local_diarization.MODELS
                 or engine.speaker_device not in {'cpu', 'mps'}
@@ -176,6 +182,8 @@ class EngineConfig:
 
     def profile(self):
         excluded = {'python', 'library_path', 'assets_path', 'speaker_python', 'speaker_cache', 'credential_store'}
+        if self.speech_guard == local_speech_guard.OFF:
+            excluded.add('speech_guard')
         if self.pipeline is None:
             excluded.add('pipeline')
         if not self.speaker_model:
@@ -546,11 +554,19 @@ def transcribe(cfg, audio_path: str, *, engine: EngineConfig | None = None, keep
             windowed = local_stt_windows.needed(manifest)
 
             def transcribe_audio(engine, audio, folder, manifest):
+                def recognize(piece, cache, info):
+                    def infer(source, source_info):
+                        return adapter(engine, source, cache, source_info)
+
+                    if engine.speech_guard == local_speech_guard.OFF:
+                        return infer(piece, info)
+                    return local_speech_guard.archive_transcript(piece, cache, info, engine.speech_guard, infer)
+
                 if not windowed:
-                    return adapter(engine, audio, folder, manifest)
+                    return recognize(audio, folder, manifest)
                 return local_stt_windows.run(
                     audio, folder, manifest, 'stt',
-                    lambda piece, cache, info, _: adapter(engine, piece, cache, info),
+                    lambda piece, cache, info, _: recognize(piece, cache, info),
                     atomic_json, speakers=engine.diarization_model != 'none',
                 )
 
