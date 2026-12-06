@@ -34,8 +34,11 @@ def validate_preroll(header: dict, frames: list[bytes]) -> int:
     if count:
         if version < 2:
             raise ValueError('Audio pre-roll requires delivery protocol version 2 or later')
-        if header['codec'] == 'pcm16' or header['index'] == 0:
-            raise ValueError('Audio pre-roll requires a later Opus part')
+        # Speech review publishes a cropped v2 interval as its own recording.
+        # Its index starts at zero, but the decoder still needs the preceding audio.
+        standalone_clip = version == 2 and 'id' in header and header['id'] == header.get('recording_id')
+        if header['codec'] == 'pcm16' or (header['index'] == 0 and not standalone_clip):
+            raise ValueError('Audio pre-roll requires an Opus continuation or a standalone speech clip')
         durations = [packet_microseconds(frame) for frame in frames[:count]]
         total = sum(durations)
         if not 80000 <= total < 200000 or total - durations[0] >= 80000:
