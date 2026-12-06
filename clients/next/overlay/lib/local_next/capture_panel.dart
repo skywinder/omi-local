@@ -68,7 +68,7 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
   bool _storageFailed = false;
   bool _closed = false;
   final _groupSilence = ValueNotifier<int?>(null);
-  final _speechMode = ValueNotifier(false);
+  final _speechMode = ValueNotifier(true);
   String get _speechKey => 'next.capture.speechFilter.${widget.library.audioOwnerId}';
   Cv1DoubleTapAction _doubleTap = Cv1DoubleTapAction.checkpoint;
   static const _doubleTapKey = 'next.cv1.doubleTap';
@@ -95,7 +95,7 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
         _groupPrefs = await SharedPreferences.getInstance();
         final value = _groupPrefs?.getInt(_groupPrefKey);
         if (LocalAudioJournal.groupSilenceChoices.contains(value)) _groupSilence.value = value;
-        _speechMode.value = _groupPrefs?.getBool(_speechKey) ?? false;
+        _speechMode.value = _groupPrefs?.getBool(_speechKey) ?? true;
         final gesture = _groupPrefs?.getString(_doubleTapKey);
         _doubleTap =
             Cv1DoubleTapAction.values.where((action) => action.name == gesture).firstOrNull ??
