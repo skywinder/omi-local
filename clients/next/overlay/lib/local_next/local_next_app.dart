@@ -36,6 +36,8 @@ import 'recording_page.dart';
 import 'server_catalog.dart';
 import 'server_session.dart';
 import 'servers_page.dart';
+import 'voice_profiles_page.dart';
+import 'voice_index_page.dart';
 import 'settings_labels.dart';
 
 class LocalNextApp extends StatelessWidget {
@@ -127,7 +129,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { refresh, offline, tasks, recaps, goals, memories, select, about }
+enum _ArchiveAction { voiceIndex, voices, refresh, offline, tasks, recaps, goals, memories, folders, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -365,6 +367,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     _archive = PairedArchiveProvider(widget.library, canRefreshRecordings: _canRefreshRecordings)
       ..addListener(_changed);
     _archive.refresh();
+    unawaited(_archive.loadPeople());
     _watchServer();
   }
 
@@ -415,6 +418,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     final serverName = widget.serverName ?? library.origin.authority;
     void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     void openOfflineRecordings() => open(OfflineRecordingsPage(library: library, downloads: _offlineDownloads));
+    void manageFolders() => unawaited(
+      pickLocalFolder(context, library, moving: false, onDelete: (_) => archive.refreshAfterArchiveEdit()),
+    );
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
@@ -468,6 +474,10 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             tooltip: l.moreOptions,
             onSelected: (action) {
               switch (action) {
+                case _ArchiveAction.voiceIndex:
+            open(VoiceIndexPage(library: library));
+          case _ArchiveAction.voices:
+                  open(VoiceProfilesPage(library: library));
                 case _ArchiveAction.refresh:
                   archive.refresh();
                 case _ArchiveAction.offline:
@@ -480,6 +490,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   open(LocalMemoriesPage(library: library));
                 case _ArchiveAction.goals:
                   open(LocalGoalsPage(library: library));
+                case _ArchiveAction.folders:
+                  manageFolders();
                 case _ArchiveAction.select:
                   setState(() => _selection = {});
                 case _ArchiveAction.about:
@@ -492,11 +504,20 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                 value: _ArchiveAction.offline,
                 child: Text(pairedSettingsLabel(context, 'nextOfflineRecordings')),
               ),
+              if (library.voiceProfilesAvailable)
+                PopupMenuItem(value: _ArchiveAction.voices, child: Text(pairedSettingsLabel(context, 'voiceProfiles'))),
+              if (library.voiceProfilesAvailable)
+                PopupMenuItem(value: _ArchiveAction.voiceIndex, child: Text(pairedSettingsLabel(context, 'voiceIndex'))),
               if (library.tasksAvailable) PopupMenuItem(value: _ArchiveAction.tasks, child: Text(l.tasks)),
               if (library.dailyRecapsAvailable) PopupMenuItem(value: _ArchiveAction.recaps, child: Text(l.dailyRecaps)),
               if (library.memoriesAvailable)
                 PopupMenuItem(value: _ArchiveAction.memories, child: Text(pairedSettingsLabel(context, 'memoryTitle'))),
               if (library.goalsAvailable) PopupMenuItem(value: _ArchiveAction.goals, child: Text(l.goals)),
+              if (library.foldersAvailable)
+                PopupMenuItem(
+                  value: _ArchiveAction.folders,
+                  child: Text(pairedSettingsLabel(context, 'localManageFolders')),
+                ),
               if ((library.folderManagementAvailable || library.categoryBackfill) && selection == null)
                 PopupMenuItem(
                   value: _ArchiveAction.select,
@@ -585,6 +606,47 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                           }
                         },
                 ),
+                if (library.voiceProfilesAvailable)
+                  _LibraryControl(
+                    key: const ValueKey('archive-people'),
+                    icon: Icons.people_outline,
+                    activeIcon: Icons.people,
+                    accent: NextAccent.teal,
+                    label: archive.speaker == null
+                        ? pairedSettingsLabel(context, 'archivePeople')
+                        : archive.speaker == 'self'
+                        ? pairedSettingsLabel(context, 'localSpeakerSelf')
+                        : archive.speaker == 'unknown'
+                        ? pairedSettingsLabel(context, 'archiveUnknownSpeaker')
+                        : archive.people.where((p) => p.id == archive.speaker).firstOrNull?.name
+                            ?? pairedSettingsLabel(context, 'archivePeople'),
+                    selected: archive.speaker != null,
+                    onPressed: archive.busy ? null : () async {
+                      await archive.loadPeople();
+                      if (!context.mounted) return;
+                      final choice = await showModalBottomSheet<String>(
+                        context: context,
+                        builder: (context) => SafeArea(
+                          child: ListView(
+                            shrinkWrap: true,
+                            children: [
+                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveAllPeople')),
+                                  onTap: () => Navigator.pop(context, 'all')),
+                              ListTile(title: Text(pairedSettingsLabel(context, 'localSpeakerSelf')),
+                                  onTap: () => Navigator.pop(context, 'self')),
+                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveUnknownSpeaker')),
+                                  onTap: () => Navigator.pop(context, 'unknown')),
+                              for (final person in archive.people)
+                                ListTile(title: Text(person.name), onTap: () => Navigator.pop(context, person.id)),
+                            ],
+                          ),
+                        ),
+                      );
+                      if (mounted && identical(archive, _archive) && choice != null) {
+                        await archive.filterSpeaker(choice == 'all' ? null : choice);
+                      }
+                    },
+                  ),
                 _LibraryControl(
                   key: const ValueKey('archive-visibility'),
                   icon: Icons.tune,
@@ -594,27 +656,6 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   selected: archive.visibility.active,
                   onPressed: () => archive.changeVisibility(context),
                 ),
-                if (library.foldersAvailable)
-                  _LibraryControl(
-                    key: const ValueKey('archive-folder'),
-                    icon: Icons.folder_outlined,
-                    activeIcon: Icons.folder,
-                    accent: NextAccent.blue,
-                    selected: archive.folder != null,
-                    label: archive.folder?.name ?? pairedSettingsLabel(context, 'localFolders'),
-                    onPressed: archive.busy
-                        ? null
-                        : () async {
-                            final choice = await pickLocalFolder(
-                              context,
-                              library,
-                              moving: false,
-                              onRename: archive.renameFolder,
-                              onDelete: (id) => archive.refreshAfterArchiveEdit(deletedFolderId: id),
-                            );
-                            if (choice != null) await archive.filterFolder(choice.folder);
-                          },
-                  ),
               ],
             ),
           if (_selectionActivity == _ArchiveSelectionActivity.classify && selection != null)

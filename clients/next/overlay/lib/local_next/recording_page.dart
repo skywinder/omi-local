@@ -37,6 +37,7 @@ import 'recording_player_bar.dart';
 import 'recording_playback.dart';
 import 'settings_labels.dart';
 import 'speaker_picker.dart';
+import 'voice_profiles_page.dart';
 import 'task_editor.dart';
 import 'task_suggestions_page.dart';
 
@@ -276,9 +277,21 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => LocalSpeakerPicker(library: widget.library, canGroup: canGroup),
+      builder: (_) => LocalSpeakerPicker(
+        library: widget.library,
+        canGroup: canGroup,
+        canEnroll:
+            widget.library.voiceProfilesAvailable &&
+            voiceRevision(loaded.row) != null &&
+            _canPlay(loaded.row) &&
+            isVoiceTurn(line),
+      ),
     );
     if (!mounted || choice == null) return;
+    if (choice.enrollment case final enrollment?) {
+      await _voiceAction(loaded, enroll: true, line: line, enrollment: enrollment);
+      return;
+    }
     final person = choice.person;
     if (person != null) _people[person.id] = person;
     try {
@@ -339,6 +352,74 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(recordingEditError(context, error))));
       }
+    }
+  }
+
+  Future<void> _voiceAction(
+    _RecordingDetail loaded, {
+    required bool enroll,
+    TranscriptSegment? line,
+    VoiceEnrollment? enrollment,
+  }) async {
+    final revision = voiceRevision(loaded.row);
+    if (opening || _editing || revision == null) return;
+    setState(() => _editing = true);
+    try {
+      if (enroll) {
+        await player?.pause();
+        if (!mounted) return;
+        final saved = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) {
+              if (enrollment == VoiceEnrollment.self) {
+                return VoiceSamplesPage(
+                  library: widget.library,
+                  recordingId: loaded.row.id,
+                  target: 'self',
+                  name: pairedSettingsLabel(context, 'voiceMyVoice'),
+                  initialTurn: line?.id,
+                  initialRevision: revision,
+                );
+              }
+              return VoiceProfilesPage(
+                library: widget.library,
+                recordingId: loaded.row.id,
+                contactsOnly: enrollment == VoiceEnrollment.contact,
+                initialTurn: line?.id,
+                initialRevision: revision,
+              );
+            },
+          ),
+        );
+        if (!mounted || saved != true) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pairedSettingsLabel(context, 'voiceSaved'))));
+      } else {
+        final count = await widget.library.recognizeVoices(loaded.row.id, revision);
+        if (!mounted) return;
+        final notice = count == null
+            ? pairedSettingsLabel(context, 'voiceQueued')
+            : pairedSettingsLabel(context, 'voiceMatched').replaceFirst('{count}', '$count');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(notice)));
+      }
+      unawaited(_loadPeople());
+      final row = await widget.library.detail(loaded.row.id);
+      if (mounted) {
+        setState(() {
+          detail = SynchronousFuture(_acceptRead(row));
+        });
+        widget.onEdited?.call(row);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(voiceError(context, error))));
+        if (error == VoiceProfileFailure.stale || error == VoiceProfileFailure.uncertain) {
+          setState(() {
+            detail = _load();
+          });
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _editing = false);
     }
   }
 
@@ -491,7 +572,8 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
     _resultsParent = parent is String && parent != row.id && parent != widget.resultsParentId ? parent : null;
     _followSavedRecording = canFollowSavedRecording(row);
     _processingPoll?.cancel();
-    if (_recordingProcessing.contains(loaded.localState)) {
+    if (_recordingProcessing.contains(loaded.localState) ||
+        (!_readingOffline && row.externalIntegration?.localTranscript?['voice_recognition_status'] == 'pending')) {
       _scheduleProcessingPoll();
     } else if (loaded.results case final results?) {
       widget.onPublished?.call(before, results);
@@ -961,6 +1043,19 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
         final canPlay = row != null && _canPlay(row);
         final canEdit = loaded != null && _canEdit(loaded);
         final diarization = row == null ? null : recordingDiarization(context, row);
+        final voice = row?.externalIntegration?.localTranscript;
+        final recognition = widget.library.voiceProfilesAvailable
+            ? switch (voice?['voice_recognition_status']) {
+                'pending' => pairedSettingsLabel(context, 'voiceQueued'),
+                'ready' when voice?['voice_matched_segments'] is int => pairedSettingsLabel(
+                  context,
+                  'voiceMatched',
+                ).replaceFirst('{count}', '${voice?['voice_matched_segments']}'),
+                'changed' => pairedSettingsLabel(context, 'voiceStale'),
+                'unavailable' => pairedSettingsLabel(context, 'voiceUnavailable'),
+                _ => null,
+              }
+            : null;
         return Scaffold(
           appBar: AppBar(
             title: Text(
@@ -977,6 +1072,8 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                   enabled: !opening && !_editing,
                   icon: Icon(loaded.row.starred ? Icons.star : Icons.more_horiz),
                   onSelected: (action) => switch (action) {
+                    _RecordingEditAction.voiceSample => _voiceAction(loaded, enroll: true),
+                    _RecordingEditAction.recognize => _voiceAction(loaded, enroll: false),
                     _RecordingEditAction.export => _export(loaded.row),
                     _RecordingEditAction.copySummary => _copy(loaded.summary.content, l.summaryCopiedToClipboard),
                     _RecordingEditAction.copyTranscript => _copy(
@@ -1014,6 +1111,20 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                     ),
                   },
                   itemBuilder: (context) => [
+                    if (widget.library.voiceProfilesAvailable &&
+                        canEdit &&
+                        canPlay &&
+                        voiceRevision(loaded.row) != null) ...[
+                      PopupMenuItem(
+                        value: _RecordingEditAction.voiceSample,
+                        child: Text(pairedSettingsLabel(context, 'voiceAddSamples')),
+                      ),
+                      PopupMenuItem(
+                        enabled: voice?['voice_recognition_status'] != 'pending',
+                        value: _RecordingEditAction.recognize,
+                        child: Text(pairedSettingsLabel(context, 'voiceRecognize')),
+                      ),
+                    ],
                     if (widget.library.memoriesAvailable && !_readingOffline && !loaded.pending)
                       PopupMenuItem(
                         value: _RecordingEditAction.memories,
@@ -1230,8 +1341,16 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                                   listenable: playback,
                                   builder: (context, _) => TranscriptWidget(
                                     segments: loaded.lines,
-                                    leadingItemIds: [if (diarization != null) 'local-diarization'],
+                                    leadingItemIds: [
+                                      if (recognition != null) 'local-voice-recognition',
+                                      if (diarization != null) 'local-diarization',
+                                    ],
                                     leadingItems: [
+                                      if (recognition != null)
+                                        ListTile(
+                                          leading: const Icon(Icons.record_voice_over_outlined),
+                                          title: Text(recognition),
+                                        ),
                                       if (diarization != null)
                                         ListTile(leading: const Icon(Icons.people_outline), title: Text(diarization)),
                                     ],
@@ -1269,6 +1388,8 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
 }
 
 enum _RecordingEditAction {
+  voiceSample,
+  recognize,
   memories,
   offline,
   recordingResults,

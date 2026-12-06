@@ -601,7 +601,35 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
             except (OSError, subprocess.SubprocessError):
                 self.send_json({'error': 'Could not apply settings. Check server readiness.'}, 503)
 
+        def voice_inference(self):
+            from . import local_voice_inference as voice
+            from .local_providers import SettingsError
+            if (settings is None or not self.processing_allowed() or self.headers.get('Origin') is not None
+                    or not self.allowed(request='voice-inference', origin_required=False)
+                    or not voice.bridge_authorized(settings.cfg, self.headers.get('X-Omiloc-Voice-Key'))):
+                return self.reject('Voice inference requires the paired backend.')
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if (self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'audio/wav'
+                        or not 44 < length <= voice.MAX_AUDIO_BYTES):
+                    return self.send_json({'error': 'Invalid voice sample.'}, 413)
+                routes = self.headers.get('X-Omiloc-Voice-Routes')
+                if routes is not None and not re.fullmatch(r'[a-f0-9]{64}(?:,[a-f0-9]{64}){0,63}', routes):
+                    return self.send_json({'error': 'Invalid voice profile binding.'}, 400)
+                self.connection.settimeout(10)
+                audio = self.rfile.read(length)
+                if len(audio) != length:
+                    return self.send_json({'error': 'Incomplete voice sample.'}, 400)
+                result = voice.infer(settings.registry, audio, set(routes.split(',')) if routes else None)
+                self.send_json(result)
+            except SettingsError as error:
+                self.send_json({'error': str(error)}, error.status)
+            except (OSError, ValueError):
+                self.send_json({'error': 'Voice service unavailable.'}, 503)
+
         def do_POST(self):
+            if self.path == '/internal/voice-inference':
+                return self.voice_inference()
             if match := re.fullmatch(r'/api/recordings/([A-Za-z0-9_-]+)/summary', self.path):
                 return self.web_summary(match[1], write=True)
             if self.path.startswith(('/api/settings/', '/api/processing/')):

@@ -206,7 +206,7 @@ void main() {
     });
   }
 
-  testWidgets('all five library controls fit one accessible row on a narrow phone', (tester) async {
+  testWidgets('library filters fit one accessible row on a narrow phone without a folder control', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -222,8 +222,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('archive-folder')), findsNothing);
     final rects = [
-      for (final key in ['archived', 'starred', 'category', 'visibility', 'folder'])
+      for (final key in ['archived', 'starred', 'category', 'visibility'])
         tester.getRect(find.byKey(ValueKey('archive-$key'))),
     ];
     for (final rect in rects) {
@@ -362,8 +363,7 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'second'));
     await tester.pumpAndSettle();
     expect(library.moves, ['second']);
-    await tester.tap(find.text('Folders'));
-    await tester.pumpAndSettle();
+    await _menu(tester, 'Manage folders');
     Finder menu(String folder) => find.descendant(
       of: find.widgetWithText(ListTile, folder),
       matching: find.byWidgetPredicate((widget) => widget is PopupMenuButton),
@@ -387,7 +387,7 @@ void main() {
     expect(find.text('Original title'), findsOneWidget);
   });
 
-  testWidgets('paired folders can be created, renamed, selected, and cleared on a recording', (tester) async {
+  testWidgets('folders remain manageable outside archive filters and can be assigned to a recording', (tester) async {
     final library = _EditableLibrary()..foldersAvailable = true;
     addTearDown(library.close);
     await tester.pumpWidget(
@@ -415,8 +415,8 @@ void main() {
     expect(library.currentFolder, 'project-folder', reason: 'Sent edits: ${library.requests}');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('archive-folder')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('archive-folder')), findsNothing);
+    await _menu(tester, 'Manage folders');
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Meetings');
@@ -432,7 +432,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Original title'), findsNothing);
+    expect(find.text('Original title'), findsOneWidget);
     expect(library.requests, [
       {'field': 'folder', 'expected': null, 'value': 'project-folder'},
       {'field': 'folder', 'expected': 'project-folder', 'value': null},

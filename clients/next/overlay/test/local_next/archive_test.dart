@@ -43,6 +43,13 @@ class _ArchiveLibrary extends PairedLibrary {
   }
 
   @override
+  Future<_Page> listForSpeaker(int offset, String speaker,
+      {bool starredOnly = false, bool archivedOnly = false, String? folderId}) {
+    offsets.add(offset);
+    return page(offset);
+  }
+
+  @override
   Future<ServerConversation> detail(String id) async {
     opened.add(id);
     return record;
@@ -198,6 +205,25 @@ Future<void> _show(WidgetTester tester, PairedLibrary library) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('speaker filter advances across empty scan pages and refreshes after an edit', () async {
+    final row = _row(_firstId, 'Example', DateTime(2026));
+    final library = _ArchiveLibrary(
+      (offset) async => offset < 200
+          ? (rows: <ServerConversation>[], consumed: 100, partial: false, more: true)
+          : (rows: <ServerConversation>[row], consumed: 1, partial: false, more: false),
+      row,
+    );
+    final archive = PairedArchiveProvider(library);
+    await archive.filterSpeaker('self');
+    expect(archive.rowById(_firstId), isNotNull);
+    expect(archive.more, isFalse);
+    expect(library.offsets, [0, 100, 200]);
+    archive.applyEdit(row);
+    await Future<void>.delayed(Duration.zero);
+    expect(library.offsets, contains(0));
+    archive.dispose();
+  });
 
   testWidgets('visibility filters keep exact threshold, audio without text and prefs for this pairing', (tester) async {
     final start = DateTime.utc(2026);

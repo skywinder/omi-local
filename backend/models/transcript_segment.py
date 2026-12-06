@@ -1,6 +1,6 @@
 from datetime import timedelta
 from enum import Enum
-from typing import Any, Optional, List, Tuple, cast
+from typing import Any, Optional, List, Tuple, Literal, cast
 import uuid
 import re
 from pydantic import BaseModel, Field
@@ -41,6 +41,7 @@ class TranscriptSegment(BaseModel):
     speaker_id: Optional[int] = None
     is_user: bool
     person_id: Optional[str] = None
+    speaker_label_source: Optional[Literal['auto', 'manual']] = None
     start: float
     end: float
     translations: Optional[List[Translation]] = Field(default_factory=list)

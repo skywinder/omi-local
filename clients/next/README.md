@@ -176,7 +176,7 @@ microphone interruptions and restores a previously running input when the app
 reopens. CV1 waits for the selected pendant to reconnect. Android keeps an
 ongoing recording notification while the input is active. If the operating
 system terminates the app, reopen Next to resume.
-The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories, filters and folders share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Larger text can be reached by scrolling the toolbar horizontally.
+The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Larger text can be reached by scrolling the toolbar horizontally.
 The Bluetooth menu shows short IDs for nearby and connected devices so
 identically named pendants can be distinguished.
 
@@ -487,9 +487,9 @@ short transcript excerpts. The result shows how many categories were assigned
 and which recordings were skipped. Manual categories, existing named categories,
 summaries and subject emojis are preserved.
 
-Tap **Folders** in the archive to create or rename a folder or filter the
-archive. A folder filter can be combined with **Starred**. In a finished
-recording, use **Move to Folder** to select a folder or remove the assignment.
+Open **More options → Manage folders** in the archive to organize folders. In a
+finished recording, use **Move to Folder** to select a folder or remove the
+assignment.
 The paired server uses the existing owner-scoped folder collection and
 preserves manual assignments on replay. Open a folder's menu to change its
 order or delete it. Deleting a regular folder leaves its recordings unfiled
@@ -503,7 +503,33 @@ Tap the speaker label in a finished transcript to choose a person, add a
 name, mark yourself or clear the label. The picker can apply the same choice
 to the matching speaker group within this recording. Names use the paired
 server's existing people collection. Assignments preserve segment text and
-timestamps. Automatic recognition and voice samples are tracked separately.
+timestamps.
+
+### Recognize a voice
+
+Tap the speaker badge on a turn in a finished recording. Choose **Set up my voice**
+or **Add this person’s voice**. The tapped turn is preselected. Listen and select
+5–60 seconds where only that person speaks. You can also open **Voice profiles**
+from the archive menu to manage the paired directory. Save to enroll them on this server. The same screen lets you add
+another sample or remove the profile. Manually naming a turn never enrolls it.
+
+Open **Settings → Voice profiles** to review profiles and their saved samples.
+Samples added after this feature update link to their source turns, which can
+be played from the review screen. Older samples can be removed individually
+but do not contain a source link.
+
+The archive filter includes **You**, known people and **Unknown**. Participant
+tags under a recording reflect its current transcript labels. Under **Settings
+→ Recognize voices in archive**, start a resumable pass over older saved WAVs
+and check its progress. Existing manual labels and cleared labels take priority.
+
+The paired server uses its selected Mycelia diarization provider. Live displays
+**You** or the person's name after enough clear speech. Overlap and uncertain
+matches can retain their anonymous speaker label. New imports check the
+finished WAV independently. In a saved recording, choose **Recognize voices
+in this recording** to update automatic labels while preserving manual
+assignments and explicit clears. A profile belongs to its provider and model
+version. Enroll a new profile if you switch models.
 
 ## Notes with transcript sources
 
@@ -1087,7 +1113,7 @@ Phone-microphone speech and repeated-start reliability still need a separate che
 | Phone capture | Shared Local journal and receipt protocol. Interruptions, airplane mode, background endurance, reinstall recovery and physical microphone acceptance require device evidence. |
 | CV1 | Next now connects a selected wearable, accepts button/audio notifications and journals complete Opus packets. Dart fences events by connection and audio subscription; switching inputs waits for the previous source's seal. Mute preserves the recording identity, seals prior audio and clears Opus context. The wire has no end marker, so the pending unconfirmed packet is discarded on Stop or loss. Physical notification delivery and background/relaunch endurance require device evidence. |
 | Processing | Live transcript and one-way/two-way translation use the paired server. Next selects prepared Live/final STT and diarization profiles, manages adapter drafts and edits shared Live transcription settings on supported servers. Opt-in silence-based grouping runs on the paired server. Live advances on confirmed silence cuts. Editing summary/translation profiles remains open. |
-| Upstream product screens | Paired search, chat, folders, manual speaker labels, tasks, manually generated daily recaps, and manual goal progress are available in Next. Task suggestions cite a transcript line and require individual acceptance. These features need physical verification with an updated server. Scheduled recaps, goal suggestions and lifecycle, semantic retrieval, persistent archive chat history, automatic speaker recognition, memory and integrations remain open. Episodes, Review and Dream retain separate availability checks. |
+| Upstream product screens | Paired search, chat, folders, manual speaker labels, tasks, manually generated daily recaps, and manual goal progress are available in Next. Task suggestions cite a transcript line and require individual acceptance. These features need physical verification with an updated server. Scheduled recaps, goal suggestions and lifecycle, semantic retrieval, persistent archive chat history, memory and integrations remain open. Episodes, Review and Dream retain separate availability checks. |
 | Local work since the October baseline | Local donor `8ce6f0a` includes the durable capture integration. The local `sky-dev` onboarding and processing commit `a3de2ab` was merged into Next. The existing offline permissions flow, CV1 reconnect guards, pending archive and opt-in summary settings cover its functional changes. Track the later recording and summary repair branches separately. Confirm the installed build separately. |
 | Update conflicts | The standard upstream startup initializes account and cloud services. The native product includes additional extensions and shared groups. Extend the Next composition as individual dependencies become necessary. |
 

@@ -766,3 +766,40 @@ def test_memory_proposals_are_bound_to_confirmed_provider_and_only_send_evidence
     assert calls == [[{'source': 1, 'text': 'Project Aurora uses SQLite.'}]]
     assert phone_request(cfg, '/memory-proposals', payload={**request, 'sources': ['x' * 1201]})[0] == 400
     assert len(calls) == 1
+
+
+def test_voice_bridge_checks_pairing_provider_binding_and_limits(cfg, monkeypatch):
+    import hashlib
+    import hmac
+    import wave
+    from dev_harness import local_voice_inference as voice
+
+    key = b'x' * 32
+    (cfg.layout.state_root / 'pairing.json').write_text(json.dumps({'key_sha256': key.hex()}))
+    assert not voice.bridge_authorized(cfg, None)
+    assert voice.bridge_authorized(cfg, hmac.digest(key, b'omi-local/voice-inference/v1', 'sha256').hex())
+    wav = io.BytesIO()
+    with wave.open(wav, 'wb') as f:
+        f.setparams((1, 2, 16000, 0, 'NONE', ''))
+        f.writeframes(bytes(32000))
+    provider = {'id': 'id1', 'kind': 'mycelia', 'settings': {'base_url': 'http://127.0.0.1:8085'}}
+    registry = SimpleNamespace(snapshot=lambda stage: provider, key=lambda p: '')
+    calls = []
+    report = {'embeddingSpaceId': 'f'*64,
+              'segments': [{'speaker': 'A', 'embedding': [1.] + [0.] * 255, 'start': 0, 'end': 1,
+                            'person_id': 'untrusted'}]}
+    def fake_call(*args, **kwargs):
+        calls.append(args[1])
+        return report
+
+    monkeypatch.setattr(voice.transport, 'post_json', fake_call)
+    analyzed = voice.infer(registry, wav.getvalue(), None)
+    route = hashlib.sha256(b'id1\nhttp://127.0.0.1:8085').hexdigest()
+    assert analyzed['space'] == route + '.' + 'f'*64
+    assert 'person_id' not in analyzed['turns'][0]
+    with pytest.raises(SettingsError, match='different provider'):
+        voice.infer(registry, wav.getvalue(), {'wrong'})
+    assert len(calls) == 1
+    report['segments'][0]['embedding'] = [float('nan')]*256
+    with pytest.raises(SettingsError, match='incompatible'):
+        voice.infer(registry, wav.getvalue(), {route})

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/folder.dart';
+import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
@@ -86,6 +87,25 @@ class PairedArchiveProvider extends ChangeNotifier {
   Timer? _localRefresh;
   Folder? folder;
   String? category;
+  String? speaker;
+  List<Person> people = const [];
+  bool _peopleLoaded = false;
+
+  Future<void> loadPeople() async {
+    try {
+      people = await _library.readLocalPeople();
+      _peopleLoaded = true;
+      if (!_disposed) notifyListeners();
+    } catch (_) {
+      // Existing archive remains usable if the people directory is unavailable.
+    }
+  }
+
+  Future<void> filterSpeaker(String? value) async {
+    if (_disposed || busy || speaker == value) return;
+    speaker = value;
+    await _refreshFilter();
+  }
 
   bool get starredOnly => _starredOnly;
   bool get archivedOnly => _archivedOnly;
@@ -203,6 +223,14 @@ class PairedArchiveProvider extends ChangeNotifier {
 
   void applyEdit(ServerConversation row) {
     if (_disposed) return;
+    if (speaker != null || _library.voiceProfilesAvailable) {
+      if (busy) {
+        _refreshAfterRead = true;
+      } else {
+        unawaited(refresh());
+      }
+      return;
+    }
     if ((_library.recordingArchive || _starredOnly || folder != null || category != null) &&
         _matches(row) != _rows.containsKey(row.id)) {
       if (_rows.remove(row.id) != null) {
@@ -274,6 +302,7 @@ class PairedArchiveProvider extends ChangeNotifier {
       }
       if (!_library.verified) await _library.verify();
       if (_disposed) return;
+      if (_library.voiceProfilesAvailable && !_peopleLoaded) unawaited(loadPeople());
       if (!_library.recordingArchive) _archivedOnly = false;
       final refreshDepth = append || automatic ? 0 : _offset;
       var offset = append ? _offset : 0;
@@ -281,19 +310,17 @@ class PairedArchiveProvider extends ChangeNotifier {
       var pages = 0;
       final rows = <ServerConversation>[];
       do {
-        final page = await _library.list(
-          offset,
-          starredOnly: _starredOnly,
-          archivedOnly: _archivedOnly,
-          folderId: folder?.id,
-        );
+        final page = speaker == null
+            ? await _library.list(offset, starredOnly: _starredOnly, archivedOnly: _archivedOnly, folderId: folder?.id)
+            : await _library.listForSpeaker(offset, speaker!, starredOnly: _starredOnly,
+                archivedOnly: _archivedOnly, folderId: folder?.id);
         if (_disposed) return;
         pages++;
         rows.addAll(page.rows);
         offset += page.consumed;
         hasMore = page.more && page.consumed > 0;
         pagePartial |= page.partial;
-      } while (hasMore && offset < refreshDepth);
+      } while (hasMore && (offset < refreshDepth || (speaker != null && rows.isEmpty && pages < 10)));
 
       // Keep the visible archive if a later page of the refresh fails.
       if (!append) {
@@ -314,7 +341,7 @@ class PairedArchiveProvider extends ChangeNotifier {
       partial |= pagePartial;
       showingCached = false;
       _groupEntries();
-      if (!append && !pagePartial && !_archivedOnly && !_starredOnly && folder == null && category == null) {
+      if (!append && !pagePartial && !_archivedOnly && !_starredOnly && folder == null && category == null && speaker == null) {
         unawaited(_cache.write(_rows.values.toList()));
       }
     } catch (error) {
@@ -325,7 +352,8 @@ class PairedArchiveProvider extends ChangeNotifier {
           !_archivedOnly &&
           !_starredOnly &&
           folder == null &&
-          category == null) {
+          category == null &&
+          speaker == null) {
         final cached = await _cache.read();
         if (_disposed) return;
         for (final row in cached.where(_matches)) {
@@ -489,6 +517,7 @@ class PairedArchiveFeed extends StatelessWidget {
                 return _ArchiveRow(
                   key: ValueKey(row.id),
                   row: row,
+                  people: archive.people,
                   onOpen: onOpen,
                   selected: selection?.contains(row.id),
                   onHold:
@@ -511,8 +540,9 @@ class PairedArchiveFeed extends StatelessWidget {
 }
 
 class _ArchiveRow extends StatelessWidget {
-  const _ArchiveRow({super.key, required this.row, required this.onOpen, this.onHold, this.selected});
+  const _ArchiveRow({super.key, required this.row, required this.people, required this.onOpen, this.onHold, this.selected});
   final ServerConversation row;
+  final List<Person> people;
   final ValueChanged<String> onOpen;
   final bool? selected;
   final VoidCallback? onHold;
@@ -542,6 +572,18 @@ class _ArchiveRow extends StatelessWidget {
       if (duration > 0) OmiDuration.compact(duration, context.l10n),
       if (source.isNotEmpty) source,
     ].join(' · ');
+    final participants = row.externalIntegration?.localTranscript?['participants'];
+    final names = <String>[];
+    if (participants is Map) {
+      if (participants['self'] == true) names.add(pairedSettingsLabel(context, 'localSpeakerSelf'));
+      final ids = participants['person_ids'];
+      if (ids is List) {
+        for (final person in people) {
+          if (ids.contains(person.id)) names.add(person.name);
+        }
+      }
+      if (participants['unknown'] == true) names.add(pairedSettingsLabel(context, 'archiveUnknownSpeaker'));
+    }
     final time = OmiDateFormat.of(context).time(started);
     final detailsStyle = OmiType.caption.copyWith(color: OmiColors.textTertiary);
     final stageDescription = showCategory ? null : recordingStatus(context, row);
@@ -583,6 +625,24 @@ class _ArchiveRow extends StatelessWidget {
                           Text(time, key: const ValueKey('archive-row-time'), style: detailsStyle),
                         ],
                       ),
+                      if (names.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 2,
+                            children: [
+                              for (final name in names)
+                                DecoratedBox(
+                                  decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: BorderRadius.circular(8)),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    child: Text(name, style: detailsStyle),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       const SizedBox(height: 2),
                       Row(
                         children: [

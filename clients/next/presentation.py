@@ -136,6 +136,9 @@ def apply_presentation(repository, revision, app):
          '          ? Color.alphaBlend(color.withValues(alpha: 0.18), OmiColors.surface1)\n'
          '          : color.withValues(alpha: 0.8);\n'
          '    }'),
+        ("                  if (!isUser && data.sttProvider?.startsWith('on_device:') != true) ...[",
+         "                  if (widget.liveSpeakerColors && isUser) Text(context.l10n.you, style: OmiType.footnote),\n"
+         "                  if (!isUser && data.sttProvider?.startsWith('on_device:') != true) ...["),
         ('_getSpeakerBubbleColor(isUser, data.speakerId, person)',
          '_getSpeakerBubbleColor(isUser, data.speakerId, person, knownLiveSpeaker: data.speaker?.isNotEmpty == true)'),
         ('Positioned.fill(child: transcriptList),',

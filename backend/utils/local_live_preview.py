@@ -15,6 +15,7 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from utils.async_tasks import create_named_task, drain_tasks
+from utils.local_live_voice import LiveVoiceIdentity
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class PreviewSegment:
         self.configured_diarization = False
         self.provider = 'custom-live'
         self.last_snapshot = None
+        self.last_audio_seconds = 0.0
+        self.voice = None
         self.last_translation_revision = None
         self.conversation_floor = 0.0
         self.awaiting_speech = False
@@ -88,6 +91,8 @@ class PreviewSegment:
                                             and self._pending_line(row) and isinstance(row.get('text'), str))
         self.withdrawn = None
         self.conversation_floor = audio_seconds
+        if self.voice is not None:
+            self.voice.reset(audio_seconds)
         self.awaiting_speech = True
         self.segments = []
         self.text = ''
@@ -99,6 +104,8 @@ class PreviewSegment:
         if self.awaiting_speech:
             self.conversation_floor = max(self.conversation_floor, onset_seconds)
             self.awaiting_speech = False
+            if self.voice is not None:
+                self.voice.reset(self.conversation_floor)
 
     def configure(self, message: dict) -> None:
         # WLK emits a placeholder speaker even with diarization disabled. Only
@@ -166,8 +173,9 @@ class PreviewSegment:
             if self._pending_line(line):
                 hypotheses.append(line['text'].strip())
                 continue
-            start = self._time(line['start'], audio_seconds)
-            end = self._time(line['end'], audio_seconds)
+            original_start = self._time(line['start'], audio_seconds)
+            original_end = self._time(line['end'], audio_seconds)
+            start, end = original_start, original_end
             if end < start:
                 raise ValueError('Invalid preview range')
             if self.conversation_floor and end <= self.conversation_floor:
@@ -176,8 +184,13 @@ class PreviewSegment:
             if segments and start < segments[-1]['start']:
                 raise ValueError('Unordered preview timestamps')
             if line['text'].strip():
-                segments.append(self._row(f'line-{index}', line['text'].strip(), start, end,
-                                          speaker=line.get('speaker'), translations=self._translations(line)))
+                row = self._row(f'line-{index}', line['text'].strip(), start, end,
+                                speaker=line.get('speaker'), translations=self._translations(line))
+                # The text of a line straddling a silence cut can contain
+                # another speaker from the previous conversation.
+                if self.voice is not None and original_start >= self.conversation_floor:
+                    row.update(self.voice.label(original_start, original_end))
+                segments.append(row)
         cumulative = ' '.join(hypotheses)
         if self.previous_cumulative and cumulative.startswith(self.previous_cumulative):
             cumulative = cumulative[len(self.previous_cumulative):].strip()
@@ -192,6 +205,7 @@ class PreviewSegment:
             segments.append(self._row('draft', draft, segments[-1]['end'] if segments else 0.0,
                                       max(0.0, audio_seconds - self.conversation_floor), draft=True))
         self.last_snapshot = snapshot
+        self.last_audio_seconds = audio_seconds
         translation_revision = normalize_translation_revision(snapshot.get('translation_revision'))
         if segments == self.segments and translation_revision == self.last_translation_revision:
             return None
@@ -227,7 +241,7 @@ class LocalLivePreview:
     TRANSLATION_STATUSES = frozenset({'ready', 'unconfigured', 'failed'})
 
     def __init__(self, url, send_segments, *, unavailable_reason='disabled', translation_language=None,
-                 translation_other_language=None, translation_revision=None):
+                 translation_other_language=None, translation_revision=None, voice_uid=None):
         self.url = url
         self.send_segments = send_segments
         self.queue = asyncio.Queue()
@@ -238,6 +252,11 @@ class LocalLivePreview:
         self.pending_bytes = 0
         self.audio_bytes = 0
         self.segment = PreviewSegment()
+        self.snapshot_lock = asyncio.Lock()
+        self.voice_snapshot_task = None
+        self.voice_dirty = False
+        if voice_uid and url:
+            self.segment.voice = LiveVoiceIdentity(voice_uid, self._voice_changed)
         self.accepting = True
         self.deliver = True
         self.failed = False
@@ -267,10 +286,11 @@ class LocalLivePreview:
 
     @classmethod
     def from_environment(cls, send_segments, *, translation_language=None, translation_other_language=None,
-                         translation_revision=None):
+                         translation_revision=None, voice_uid=None):
         try:
             return cls(preview_url(), send_segments, translation_language=translation_language,
-                       translation_other_language=translation_other_language, translation_revision=translation_revision)
+                       translation_other_language=translation_other_language, translation_revision=translation_revision,
+                       voice_uid=voice_uid)
         except ValueError:
             # A preview configuration error must never disable WAV capture.
             return cls(None, send_segments, unavailable_reason='invalid_configuration')
@@ -326,6 +346,8 @@ class LocalLivePreview:
         self.audio_bytes += len(pcm)
         self.pending_bytes += len(pcm)
         self.queue.put_nowait(pcm)
+        if self.segment.voice is not None and not self.segment.awaiting_speech:
+            self.segment.voice.feed(pcm, self.audio_bytes)
 
     async def _send(self, socket):
         while True:
@@ -380,17 +402,41 @@ class LocalLivePreview:
                     # the ASR produces another update. Audio/text keep flowing.
                     message = self.segment.last_snapshot or {}
             segments = self.segment.update(message, self.audio_bytes / 32000)
-            if segments is not None and self.deliver:
-                try:
-                    await self.send_segments(segments)
-                    self.updates += 1
-                    if self.updates == 1:
-                        logger.warning('Local preview: first_segment_sent')
-                except Exception:
-                    # Phone Stop closes /v4/listen. Still consume /asr to EOF.
-                    self.deliver = False
+            if segments is not None:
+                await self._publish_snapshot(segments)
         if not self.eof_ack:
             raise RuntimeError('local_preview_closed_without_eof')
+
+    async def _publish_snapshot(self, snapshot):
+        async with self.snapshot_lock:
+            if not self.deliver or snapshot['revision'] != self.segment.revision:
+                return
+            try:
+                await self.send_segments(snapshot)
+                self.updates += 1
+                if self.updates == 1:
+                    logger.warning('Local preview: first_segment_sent')
+            except Exception:
+                # Phone Stop closes /v4/listen. Still consume /asr to EOF.
+                self.deliver = False
+
+    def _voice_changed(self):
+        # Serialize with provider revisions. Reading the latest snapshot inside
+        # the task also coalesces profile invalidations during a slow phone send.
+        if not self.deliver or self.segment.last_snapshot is None or self.segment.awaiting_speech:
+            return
+        self.voice_dirty = True
+        if self.voice_snapshot_task is None or self.voice_snapshot_task.done():
+            self.voice_snapshot_task = create_named_task(self._publish_voice_changes(), name='local-live-voice-labels')
+
+    async def _publish_voice_changes(self):
+        while self.voice_dirty and self.deliver:
+            self.voice_dirty = False
+            if self.segment.last_snapshot is None or self.segment.awaiting_speech:
+                return
+            snapshot = self.segment.update(self.segment.last_snapshot, self.segment.last_audio_seconds)
+            if snapshot is not None:
+                await self._publish_snapshot(snapshot)
 
     async def _run(self):
         sender = None
@@ -418,6 +464,8 @@ class LocalLivePreview:
                     return
                 self.diarization_capability = config.get('diarization') if type(config.get('diarization')) is bool else None
                 self.segment.configure(config)
+                if self.segment.voice is not None:
+                    self.segment.voice.start()
                 if self.failed:
                     return
                 if relay:
@@ -459,6 +507,10 @@ class LocalLivePreview:
             self._fail('other')
         finally:
             self.accepting = False
+            if self.segment.voice is not None:
+                self.segment.voice.close()
+            if self.voice_snapshot_task is not None:
+                await drain_tasks([self.voice_snapshot_task], timeout=1, label='local_voice_preview', cancel=True)
             self.segment.text = ''
             self.segment.segments = []
             self.segment.last_snapshot = None
@@ -469,6 +521,8 @@ class LocalLivePreview:
 
     def end_input(self) -> None:
         self.deliver = False
+        if self.segment.voice is not None:
+            self.segment.voice.close()
         if self.accepting:
             self.accepting = False
             self.queue.put_nowait(None)
