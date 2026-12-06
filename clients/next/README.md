@@ -550,9 +550,9 @@ The app shows link state separately from the first audio written to disk.
 
 Switching between CV1 and the phone microphone seals the previous source first.
 A link reconnect preserves current Start, Stop or Mute intent during this app
-run. Next remembers the accessory across launches. Capture starts idle after a
-cold launch. It can reconnect without prompting when Bluetooth permission was
-previously granted. The new bridge uses CoreBluetooth read and notification
+run. Next remembers the accessory across launches and restores capture intent
+when CV1 reconnects. It can reconnect without prompting when Bluetooth permission
+was previously granted. The new bridge uses CoreBluetooth read and notification
 operations for the pinned CV1 services.
 Recovery from the wearable's offline ring has separate custody requirements.
 See [wearable audio recovery](../../docs/WEARABLE_RECOVERY.md).
@@ -561,15 +561,15 @@ Long-press the Next app icon for device settings and, on a task-capable paired s
 
 In **Settings and diagnostics**, **Record on CV1 connection** enables automatic
 capture for the active pairing on the next successful CV1 connection. This
-option starts off. A CV1 recording you start manually can resume even with the
-option off. An explicit Stop waits for a manual Start. A muted session reopens
+option defaults to on for pairings without a saved preference. A CV1 recording
+you start manually can resume even with the option off. An explicit Stop waits for a manual Start. A muted session reopens
 muted, and selecting the phone microphone suspends CV1 capture.
 Android remembers a CV1 after a successful audio-service handshake; **Forget
 device** clears this selection.
 
 ### Detect speech on this phone
 
-**Settings and diagnostics → Detect speech on this phone** is opt-in for each pairing.
+**Settings and diagnostics → Detect speech on this phone** defaults to on when the pairing has no saved preference. An explicit off setting is preserved.
 Next runs the bundled Silero model on the phone for CV1 audio, an explicitly started phone
 microphone, and imported CV1 audio. Live sends audio after speech onset with up to about
 320 ms of preceding sound and 480 ms of trailing sound. The archive keeps short pauses
