@@ -1,5 +1,6 @@
 """Exercise the install guard for the separate Omi Local Next bundle."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -86,14 +87,33 @@ def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monk
     monkeypatch.setattr(iphone, 'output', output)
     monkeypatch.setattr(iphone.subprocess, 'run', lambda command, **kw: observe(command, kw.get('env')))
     monkeypatch.setattr(iphone, 'select_iphone', lambda: {'hardwareProperties': {'udid': 'fixture-device'}})
-    monkeypatch.setattr(iphone, 'attest', lambda *unused: {'bundle': iphone.BUNDLE})
-    iphone.run(SimpleNamespace(simulator=False, install=install, with_server_presets=presets,
-                               default_server=None, usb=False, repository=tmp_path))
-    assert any(args[:3] == ['flutter', 'build', 'ios'] for args in commands)
+    numbers = []
+    monkeypatch.setattr(iphone, 'next_build_number', lambda *unused: '1003')
+    monkeypatch.setattr(iphone, 'prepare_build_info', lambda _root, _app, number: numbers.append(number))
+    monkeypatch.setattr(iphone, 'attest', lambda *unused: {'bundle': iphone.BUNDLE, 'build_number': '1003'})
+    args = SimpleNamespace(simulator=False, install=install, with_server_presets=presets,
+                           default_server=None, usb=False, repository=tmp_path)
+    iphone.run(args)
+    builds = [command for command in commands if command[:3] == ['flutter', 'build', 'ios']]
+    assert len(builds) == 1 and builds[0][builds[0].index('--build-number') + 1] == '1003'
     assert any(args[:5] == ['xcrun', 'devicectl', 'device', 'install', 'app'] for args in commands) == install
     assert len(payloads) == int(presets)
     proof = (tmp_path / 'ios-device.json').read_text() + capsys.readouterr().out
     assert key not in proof and str(catalog) not in proof and all(payload not in proof for payload in payloads)
+    commands.clear()
+    if not install:
+        iphone.run(args)
+        assert not any(command[:3] == ['flutter', 'build', 'ios'] for command in commands)
+        assert numbers == ['1003']
+
+
+def test_build_numbers_are_unique_across_parallel_builds(tmp_path, monkeypatch):
+    monkeypatch.setenv('OMI_BUILD_STATE_DIR', str(tmp_path))
+    allocator = ROOT / 'scripts/build-number.sh'
+    with ThreadPoolExecutor(max_workers=6) as builds:
+        values = builds.map(lambda _: int(subprocess.check_output(['bash', allocator, '1500'])), range(12))
+        assert sorted(values) == list(range(1501, 1513))
+    assert subprocess.check_output(['bash', allocator, '1200']).strip() == b'1513'
 
 
 def test_device_change_or_invalid_preset_source_prevents_install(tmp_path, monkeypatch):

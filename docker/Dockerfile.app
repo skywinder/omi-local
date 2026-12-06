@@ -36,5 +36,7 @@ COPY web-local/ web-local/
 COPY --chown=10001:10001 docker/ docker/
 RUN useradd --create-home --uid 10001 omi && mkdir -p /data \
     && chown omi:omi /data /opt/omiloc /opt/firebase-emulators
+ARG OMI_BUILD_NUMBER
+ENV OMI_BUILD_NUMBER=$OMI_BUILD_NUMBER
 USER omi
 CMD ["python", "docker/runtime.py"]

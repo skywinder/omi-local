@@ -9,9 +9,9 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from build_info import package_version
+from build_info import next_build_number, package_version, prepare_build_info
 from cv1_protocol import cv1_feature_masks, cv1_uuids
-from prepare import HERE, PIN
+from prepare import HERE, PIN, ROOT
 
 PLUGINS = {
     'audio_session', 'device_info_plus', 'flutter_secure_storage', 'flutter_sound', 'just_audio', 'opus_flutter_android',
@@ -93,11 +93,13 @@ def main():
         [sys.executable, HERE / 'prepare.py', args.repository, '--android'], text=True,
     ).strip())
     subprocess.run([flutter, 'pub', 'get', '--enforce-lockfile'], cwd=app, check=True)
-    name, number = package_version(app)
+    prepare_native(app)
+    name, _ = package_version(app)
+    number = next_build_number(ROOT, app)
+    prepare_build_info(ROOT, app, number)
     (app / 'android/local.properties').write_text(
         f'sdk.dir={sdk}\nflutter.sdk={flutter.parent.parent}\nflutter.versionName={name}\nflutter.versionCode={number}\n'
     )
-    prepare_native(app)
     gradle = shutil.which('gradle') or str(app / 'android/gradlew')
     command = [gradle, ':app:assembleDebug', '-Ptarget=lib/main_local_next.dart',
                '-Ptarget-platform=android-arm64', '--console=plain']

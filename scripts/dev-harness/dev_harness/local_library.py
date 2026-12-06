@@ -122,9 +122,11 @@ class Access:
         return False
 
 
-def asset_versions(assets, *, index_content=None):
+def asset_versions(assets, *, index_content=None, build_number=''):
     """Fingerprint browser code only; no private files or filesystem identifiers."""
     page = hashlib.sha256()
+    if build_number:
+        page.update(b'build\0' + build_number.encode() + b'\0')
     for name, _mime in ASSETS.values():
         if name != 'style.css':
             content = index_content if name == 'index.html' and index_content is not None else (assets / name).read_bytes()
@@ -421,6 +423,10 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
     from .local_provider_api import Processing
     processing = Processing(settings.cfg, summary_jobs) if settings is not None else None
 
+    build_number = os.environ.get('OMI_BUILD_NUMBER', '')
+    if not re.fullmatch(r'[1-9][0-9]{0,9}', build_number):
+        build_number = ''
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass  # URLs, transcript text and filesystem identifiers never enter logs.
@@ -673,8 +679,11 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
                 name, mime = ASSETS[path]
                 body = (assets / name).read_bytes()
                 if path == '/':
-                    versions = html.escape(json.dumps(asset_versions(assets, index_content=body)), quote=True).encode()
+                    versions = asset_versions(assets, index_content=body, build_number=build_number)
+                    versions = html.escape(json.dumps(versions), quote=True).encode()
                     body = body.replace(b'__OMILOC_ASSETS__', versions)
+                    label = f' · Build {build_number}'.encode() if build_number else b''
+                    body = body.replace(b'__OMILOC_BUILD_LABEL__', label)
                 self.headers_for(200, mime, len(body))
                 if self.command != 'HEAD':
                     self.wfile.write(body)
@@ -685,7 +694,7 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
                 notes_available = self.enrich_notes(records)
                 self.send_json({'recordings': records, **({'notes_unavailable': True} if not notes_available else {})})
             elif path == '/api/assets':
-                self.send_json(asset_versions(assets))
+                self.send_json(asset_versions(assets, build_number=build_number))
             elif path == '/api/runtime' and runtime is not None:
                 result = runtime.snapshot()
                 if summary_backfill is not None:

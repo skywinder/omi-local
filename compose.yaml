@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.app
+      args:
+        OMI_BUILD_NUMBER: ${OMI_BUILD_NUMBER:-}
     network_mode: service:ingress
     depends_on:
       ingress:

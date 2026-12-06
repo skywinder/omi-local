@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+from build_info import next_build_number, prepare_build_info
 from ios_prepare import BUNDLE, NAME
 from prepare import HERE, PIN, ROOT
 
@@ -86,7 +87,7 @@ def attest(app, simulator, phone=None):
                 profile['ExpirationDate'].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) or
                 (phone and phone['hardwareProperties']['udid'] not in profile.get('ProvisionedDevices', []))):
             raise ValueError('Incorrect or expired development provisioning')
-    return {'bundle': BUNDLE, 'signature': 'passed', 'entitlements': sorted(rights),
+    return {'bundle': BUNDLE, 'build_number': info['CFBundleVersion'], 'signature': 'passed', 'entitlements': sorted(rights),
             'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest(),
             'artifact_sha256': hash_files(app.rglob('*'), app), 'artifact': str(app)}
 
@@ -206,10 +207,15 @@ def run(args):
         reuse = False
     print('Decision:', 'reuse' if reuse else 'build', config, flush=True)
     if not reuse:
-        command = ['flutter', 'build', 'ios', '--no-pub', '--flavor', 'dev', '--target', 'lib/main_local_next.dart']
+        build_number = next_build_number(ROOT, app)
+        prepare_build_info(ROOT, app, build_number)
+        command = ['flutter', 'build', 'ios', '--no-pub', '--flavor', 'dev', '--target', 'lib/main_local_next.dart',
+                   '--build-number', build_number]
         command += ['--simulator', '--debug'] if sim else ['--profile']
         subprocess.run(command, cwd=app, env=env, check=True)
     proof = attest(product, sim, device if not sim else None)
+    if not reuse and proof['build_number'] != build_number:
+        raise ValueError('iOS artifact build number mismatch')
     commit = saved['commit'] if reuse else output(['git', '-C', ROOT, 'rev-parse', 'HEAD']).decode().strip()
     record = {'inputs': inputs, 'configuration': config, 'commit': commit, 'upstream': PIN['commit'], 'proof': proof}
     with tempfile.NamedTemporaryFile(mode='w', dir=state.parent, delete=False) as temp:
