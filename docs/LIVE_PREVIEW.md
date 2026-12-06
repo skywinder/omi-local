@@ -201,6 +201,14 @@ a snapshot may correct or remove earlier lines. Actual translations can be suppl
 as `translations: [{"lang":"en","text":"..."}]`; otherwise no translation is created
 by the server. The URL allows only `127.0.0.1` and `/asr`.
 
+The shared Bastion WhisperLiveKit deployment also supports the opt-in
+`/asr/omi` path on an external Live STT profile. That path emits recognized
+words as timed lines immediately, using an unknown speaker until diarization
+can attribute them. Its `omi_preview_span` array gives the draft's start and
+end in audio seconds or is empty when the draft clears. Preview contains up to
+two seconds of the current ASR hypothesis. The audio buffer still controls
+inference cadence, and the speaker limit still controls diarization.
+
 Relay-side translation (see `docs/PROVIDERS.md`, *Live translation*) is layered on
 top of this contract without changing it for the provider. The phone sends
 `{"type":"translation","language":"de"}` (an empty language turns it off) as a text

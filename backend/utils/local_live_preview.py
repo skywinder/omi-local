@@ -188,7 +188,20 @@ class PreviewSegment:
             else:
                 self.previous_draft = ''
         draft = ' '.join(part for part in (cumulative, draft) if part)
-        if draft:
+        short_preview = 'omi_preview_span' in snapshot
+        if short_preview:
+            span = snapshot['omi_preview_span']
+            if not isinstance(span, list) or len(span) not in (0, 2):
+                raise ValueError('Invalid short preview span')
+            if span and pending[1].strip():
+                start, end = (self._time(value, audio_seconds) for value in span)
+                if end < start or end - start > 2.001:
+                    raise ValueError('Invalid short preview duration')
+                if end > self.conversation_floor:
+                    segments.append(self._row('draft', pending[1].strip(),
+                                              max(0.0, start - self.conversation_floor),
+                                              end - self.conversation_floor, draft=True))
+        elif draft:
             segments.append(self._row('draft', draft, segments[-1]['end'] if segments else 0.0,
                                       max(0.0, audio_seconds - self.conversation_floor), draft=True))
         self.last_snapshot = snapshot
@@ -203,7 +216,7 @@ class PreviewSegment:
             # hint. Authoritative rows and their translations still retract.
             self.withdrawn = None
             prefix = text + ' ' if text else ''
-            if not draft and self.segments and self.text.startswith(prefix):
+            if not short_preview and not draft and self.segments and self.text.startswith(prefix):
                 last = self.segments[-1]
                 if len(last['text']) <= 2048:
                     self.withdrawn = {'text': last['text'], 'end': last['end']}
