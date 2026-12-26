@@ -176,7 +176,9 @@ microphone interruptions and restores a previously running input when the app
 reopens. CV1 waits for the selected pendant to reconnect. Android keeps an
 ongoing recording notification while the input is active. If the operating
 system terminates the app, reopen Next to resume.
-The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Larger text can be reached by scrolling the toolbar horizontally.
+The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories, people and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Controls wrap on narrow screens and at larger text sizes.
+Clear temporary filters to return to the main list. Saved visibility rules remain in **Filters**.
+When available, Tasks, Daily Recaps, Memories and Goals open from the bottom of Conversations.
 The Bluetooth menu shows short IDs for nearby and connected devices so
 identically named pendants can be distinguished.
 
@@ -444,7 +446,7 @@ checked.
 
 ## Edit a saved recording
 
-In the recordings list, long-press a completed, editable conversation to add or remove a favorite,
+In the recordings list, use the menu on a completed, editable conversation or long-press the card to add or remove a favorite,
 archive it, or restore it from the Archive view. **Recording filters** remembers the minimum
 duration in seconds (0 disables it), **Hide recordings without audio**, and **Hide recordings
 marked “No speech”** on this phone for the paired server. Filters only change what is shown.
@@ -487,7 +489,7 @@ short transcript excerpts. The result shows how many categories were assigned
 and which recordings were skipped. Manual categories, existing named categories,
 summaries and subject emojis are preserved.
 
-Open **More options → Manage folders** in the archive to organize folders. In a
+Open **More options → Manage folders** in the archive to organize folders. Tap a folder to filter the list. Remove the folder chip to return to all folders. In a
 finished recording, use **Move to Folder** to select a folder or remove the
 assignment.
 The paired server uses the existing owner-scoped folder collection and
@@ -518,10 +520,12 @@ Samples added after this feature update link to their source turns, which can
 be played from the review screen. Older samples can be removed individually
 but do not contain a source link.
 
-The archive filter includes **You**, known people and **Unknown**. Participant
-tags under a recording reflect its current transcript labels. Under **Settings
-→ Recognize voices in archive**, start a resumable pass over older saved WAVs
-and check its progress. Existing manual labels and cleared labels take priority.
+The archive filter includes **You**, known people and **Unknown**. The server saves participant tags when you edit a speaker or run recognition.
+Older recordings without tags remain searchable by person. Next checks up to
+three pages automatically when looking for a match. Tap **Show more** to continue. Under **Settings
+→ Recognize voices in archive**, choose **Start scan** to check older saved WAVs.
+An active scan continues on the server. Starting another scan after completion
+or failure begins at the first recording. Existing manual labels and cleared labels take priority.
 
 The paired server uses its selected Mycelia diarization provider. Live displays
 **You** or the person's name after enough clear speech. Overlap and uncertain
@@ -606,7 +610,7 @@ The phone microphone starts only from its own control.
 
 Speech filtering runs offline. A sealed draft produces independent speech clips within
 that part's time range. A five-minute limit, Stop, or a connection checkpoint can also
-end a part. Fully quiet drafts produce no upload. Ambiguous drafts remain on the phone
+end a part. Next discards a fully quiet draft without a server receipt. Speech mistaken for silence can be lost. Ambiguous drafts remain on the phone
 for manual retry. An unavailable detector also keeps its drafts locally. Switching the
 filter during CV1 listening starts a fresh draft. Finish a phone-microphone recording
 or a storage transfer before changing the switch. The switch governs new audio.
@@ -617,8 +621,7 @@ and imports the initial unread archive before subscribing to live audio when the
 firmware supports receiver acknowledgements. Legacy archive import remains manual. A compatible
 pendant confirms a persistent mute by readback. With older firmware, the phone stops
 receiving audio and shows hardware mute as unconfirmed. A powered-off or unreachable
-pendant can acknowledge a new hardware mute only after it reconnects. An unconfirmed
-mute appears as a small warning on the mute control.
+pendant can acknowledge a new hardware mute only after it reconnects. The Live card and the full Live screen show when the pendant has not confirmed mute.
 
 ## Live transcript
 
