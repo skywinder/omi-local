@@ -206,7 +206,7 @@ void main() {
     });
   }
 
-  testWidgets('all five library controls fit one accessible row on a narrow phone', (tester) async {
+  testWidgets('library filters fit one accessible row on a narrow phone without a folder control', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -222,8 +222,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('archive-folder')), findsNothing);
     final rects = [
-      for (final key in ['archived', 'starred', 'category', 'visibility', 'folder'])
+      for (final key in ['archived', 'starred', 'category', 'visibility'])
         tester.getRect(find.byKey(ValueKey('archive-$key'))),
     ];
     for (final rect in rects) {
@@ -232,6 +233,48 @@ void main() {
       expect(rect.right, lessThanOrEqualTo(320));
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('archive controls wrap within 320 logical pixels at double text size in RTL', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final library = _EditableLibrary()
+      ..recordingArchive = true
+      ..voiceProfilesAvailable = true;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: Directionality(textDirection: TextDirection.rtl, child: child!),
+        ),
+        home: LocalNextLibraryPage(library: library),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final key in ['archived', 'starred', 'category', 'people', 'visibility']) {
+      final rect = tester.getRect(find.byKey(ValueKey('archive-$key')));
+      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(320));
+    }
+    for (final starred in [false, true]) {
+      if (starred) {
+        await tester.tap(find.byKey(const ValueKey('archive-actions-$_id')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add to favorites'));
+        await tester.pumpAndSettle();
+        expect(library.starred, isTrue);
+      }
+      final title = tester.getRect(find.text('Original title'));
+      final time = tester.getRect(find.byKey(const ValueKey('archive-row-time')));
+      expect(time.top, greaterThanOrEqualTo(title.bottom));
+      expect(title.width, greaterThan(100));
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('long press edits favorites, handles stale edits, archives and restores from the list', (tester) async {
@@ -339,6 +382,31 @@ void main() {
     expect(find.text('Share Audio'), findsNothing);
   });
 
+  testWidgets('folder selection filters the archive and clearing temporary filters restores rows', (tester) async {
+    final library = _ManagedLibrary();
+    addTearDown(library.close);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: LocalNextLibraryPage(library: library),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('archive-actions-$_id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to favorites'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _menu(tester, 'Manage folders');
+    await tester.tap(find.widgetWithText(ListTile, 'first'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsNothing);
+    expect(find.widgetWithText(InputChip, 'first'), findsOneWidget);
+    expect(find.text('No recordings match these filters'), findsOneWidget);
+    await tester.tap(find.text('Clear temporary filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsOneWidget);
+    expect(find.byType(InputChip), findsNothing);
+  });
+
   testWidgets('bulk folder control moves selected rows and confirms folder removal without removing the row', (
     tester,
   ) async {
@@ -362,8 +430,7 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'second'));
     await tester.pumpAndSettle();
     expect(library.moves, ['second']);
-    await tester.tap(find.text('Folders'));
-    await tester.pumpAndSettle();
+    await _menu(tester, 'Manage folders');
     Finder menu(String folder) => find.descendant(
       of: find.widgetWithText(ListTile, folder),
       matching: find.byWidgetPredicate((widget) => widget is PopupMenuButton),
@@ -387,7 +454,7 @@ void main() {
     expect(find.text('Original title'), findsOneWidget);
   });
 
-  testWidgets('paired folders can be created, renamed, selected, and cleared on a recording', (tester) async {
+  testWidgets('folders remain manageable outside archive filters and can be assigned to a recording', (tester) async {
     final library = _EditableLibrary()..foldersAvailable = true;
     addTearDown(library.close);
     await tester.pumpWidget(
@@ -415,8 +482,8 @@ void main() {
     expect(library.currentFolder, 'project-folder', reason: 'Sent edits: ${library.requests}');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('archive-folder')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('archive-folder')), findsNothing);
+    await _menu(tester, 'Manage folders');
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Meetings');
@@ -433,6 +500,10 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Original title'), findsNothing);
+    expect(find.text('No recordings match these filters'), findsOneWidget);
+    await tester.tap(find.byTooltip('All recordings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsOneWidget);
     expect(library.requests, [
       {'field': 'folder', 'expected': null, 'value': 'project-folder'},
       {'field': 'folder', 'expected': 'project-folder', 'value': null},

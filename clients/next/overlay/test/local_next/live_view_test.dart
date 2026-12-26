@@ -281,8 +281,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('next-live-strip')));
     await tester.pumpAndSettle();
     expect(find.text(warning), findsOneWidget);
-    expect(find.text('CV1 · 02:00'), findsOneWidget);
-    expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
+    final elapsed = find.text('CV1 · 02:00');
+    expect(tester.getRect(elapsed).bottom, lessThanOrEqualTo(tester.getRect(find.text(warning)).top));
+    final stop = find.byKey(const ValueKey('next-live-stop'));
+    expect(stop.hitTestable(), findsOneWidget);
   });
 
   testWidgets('live speaker colors remain distinct and stable across revisions', (tester) async {
@@ -349,6 +351,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(bubble('first'), isNot(bubble('second')));
     expect(bubble('unknown'), OmiColors.surface3);
+    snapshot(4, [
+      {...segment('first', 'SPEAKER_00', 0), 'is_user': true, 'speaker_label_source': 'auto'},
+      {...segment('second', 'SPEAKER_01', 1), 'person_id': 'ada', 'person_name': 'Ada', 'speaker_label_source': 'auto'},
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('You'), findsOneWidget);
+    expect(find.text('Ada'), findsOneWidget);
+    snapshot(5, [segment('first', 'SPEAKER_00', 0), segment('second', 'SPEAKER_01', 1)]);
+    await tester.pumpAndSettle();
+    expect(find.text('You'), findsNothing);
+    expect(find.text('Ada'), findsNothing);
   });
 
   testWidgets('saving a speaker limit requires confirmation and leaves the current stream status intact', (
@@ -422,7 +435,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final save = find.byType(FilledButton);
+    final save = find.widgetWithText(FilledButton, 'Save Changes');
     await select('3');
     await tester.tap(save);
     await tester.pumpAndSettle();
@@ -490,7 +503,7 @@ void main() {
             preview: preview,
             capture: Listenable.merge([recording, muted]),
             isRecording: () => recording.value,
-            isMuted: () => muted.value,
+            muteState: () => muted.value ? LiveMuteState.confirmed : LiveMuteState.unmuted,
             serverLabel: 'fixture.local',
             onStop: () async {
               stops++;

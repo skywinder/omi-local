@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:intl/intl.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -29,11 +30,41 @@ import 'paired_library.dart';
 import 'processing_page.dart';
 import 'server_status_page.dart';
 import 'settings_labels.dart';
+import 'voice_profiles_page.dart';
+import 'voice_index_page.dart';
 
 String _storageSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1 << 20) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
   return '${(bytes / (1 << 20)).toStringAsFixed(1)} MiB';
+}
+
+class _CaptureAlert extends StatelessWidget {
+  const _CaptureAlert(this.message, {this.permission = false});
+
+  final String message;
+  final bool permission;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
+          const SizedBox(width: 8),
+          Expanded(child: Text(message)),
+          if (permission)
+            IconButton(
+              tooltip: context.l10n.openSettings,
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: openAppSettings,
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 class LocalNextCapturePanel extends StatefulWidget {
@@ -231,10 +262,9 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
   @override
   Widget build(BuildContext context) {
     if (!widget.library.audioDelivery) return const SizedBox.shrink();
-    final l = context.l10n;
     final inputs = _inputs;
     if (inputs == null) {
-      return _storageFailed ? Text(l.couldNotStartRecording) : const SizedBox.shrink();
+      return _storageFailed ? _CaptureAlert(pairedSettingsLabel(context, 'captureSetupFailed')) : const SizedBox.shrink();
     }
     return _controls(inputs);
   }
@@ -846,6 +876,20 @@ class LocalNextCaptureControls extends StatelessWidget {
                 listenable: Listenable.merge([capture, link, journal]),
                 builder: (context, _) => ListView(
                   children: [
+                    if (library.voiceProfilesAvailable)
+                      ListTile(
+                        leading: const Icon(Icons.record_voice_over_outlined),
+                        title: Text(pairedSettingsLabel(context, 'voiceProfiles')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => open(VoiceProfilesPage(library: library)),
+                      ),
+                    if (library.voiceProfilesAvailable)
+                      ListTile(
+                        leading: const Icon(Icons.manage_search),
+                        title: Text(pairedSettingsLabel(context, 'voiceIndex')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => open(VoiceIndexPage(library: library)),
+                      ),
                     if (openOfflineRecordings != null)
                       ListTile(
                         leading: const Icon(Icons.download_outlined),
@@ -1181,29 +1225,33 @@ class LocalNextCaptureControls extends StatelessWidget {
               ),
             ),
           if (cv1.problem != null)
-            Text(switch (cv1.problem!) {
+            _CaptureAlert(switch (cv1.problem!) {
               Cv1CaptureProblem.unsupportedCodec => l.captureRecordingError(l.audioFormatLabel),
               Cv1CaptureProblem.storage => l.captureRecordingError(l.capturePhoneStorageFull),
               Cv1CaptureProblem.sourceSwitch => l.couldNotStartRecording,
               Cv1CaptureProblem.preference => l.failedToSaveCheckConnection,
             })
           else if (link.audioFailed)
-            Text(l.captureRecordingError(l.bluetooth)),
+            _CaptureAlert(l.captureRecordingError(l.bluetooth)),
           if (capture.problem != null)
-            Text(switch (capture.problem!) {
+            _CaptureAlert(switch (capture.problem!) {
               CaptureProblem.permission => l.onboardingMicrophoneRequired,
               CaptureProblem.microphone => l.captureRecordingError(l.microphone),
               CaptureProblem.storage => l.captureRecordingError(l.capturePhoneStorageFull),
               CaptureProblem.empty => pairedSettingsLabel(context, 'nextMicNoSavedAudio'),
               CaptureProblem.micStalled => pairedSettingsLabel(context, 'nextMicStalled'),
-            }),
+            }, permission: capture.problem == CaptureProblem.permission),
           if (inputs.preview case final preview?)
             LocalNextLiveButton(
               preview: preview,
               capture: captureState,
               cv1: link,
               isRecording: () => inputs.isRecording,
-              isMuted: () => cv1.active && cv1.intent == Cv1CaptureIntent.muted,
+              muteState: () => !cv1.active || cv1.intent != Cv1CaptureIntent.muted
+                  ? LiveMuteState.unmuted
+                  : cv1.hardwareMuteConfirmed == true
+                  ? LiveMuteState.confirmed
+                  : LiveMuteState.unconfirmed,
               onStop: inputs.stopRecording,
               inputNotice: _inputNotice,
               recordingTime: _time,

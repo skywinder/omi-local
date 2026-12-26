@@ -71,8 +71,10 @@ Next checks unread storage on an automatic CV1 connection before starting live n
 when the firmware supports receiver acknowledgements. Legacy firmware uses manual import.
 Its on-device speech mode writes new audio to private drafts. Each draft keeps its filter
 policy across restarts. The phone promotes confirmed speech intervals to the receipt-checked
-queue with stable IDs and their original times. It discards confirmed silence locally and
-holds uncertain drafts for retry. Unfiltered recordings and older queued parts use their
+queue with stable IDs and their original times. The filter is on by default when no choice
+has been saved, including after an upgrade. Next omits audio classified as silence.
+A fully quiet draft is discarded locally without a server receipt. A false negative
+can lose speech. Next holds uncertain drafts for retry. Unfiltered recordings and older queued parts use their
 original delivery contract. See [phone speech settings](../clients/next/README.md#detect-speech-on-this-phone).
 
 **Phone → server** counts the journal of this app installation, including

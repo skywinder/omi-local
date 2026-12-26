@@ -269,8 +269,6 @@ void main() {
     expect(library.task?.description, 'Send the budget');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Edit'));

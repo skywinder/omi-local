@@ -426,7 +426,8 @@ def patch_local_recording(
     if status != 'ok':
         raise HTTPException(409, 'local_recording_edit_conflict')
     response.headers['Cache-Control'] = 'no-store'
-    return {'status': 'Ok', 'conversation': _paired_detail(row, uid)}
+    from utils.local_voice_archive import with_voice_revision
+    return {'status': 'Ok', 'conversation': with_voice_revision(_paired_detail(row, uid))}
 
 
 @router.post('/v1/local/conversations/search', response_model=LocalArchiveSearchPage, tags=['local'])
@@ -825,6 +826,7 @@ def get_conversations(
     starred: Optional[bool] = Query(None, description="Filter by starred status"),
     list_fields_only: bool = False,
     archived_only: bool = False,
+    local_speaker: Optional[str] = Query(None, max_length=128),
     uid: str = Depends(auth.get_current_user_uid),
 ):
     if start_date is not None and end_date is not None and _ensure_aware(start_date) > _ensure_aware(end_date):
@@ -866,12 +868,70 @@ def get_conversations(
     if is_offline_runtime():
         from utils.local_recording_rows import read_local_archive_page
 
+        if local_speaker and not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', local_speaker):
+            raise HTTPException(400, 'Invalid speaker filter')
+        from utils.local_transcript import participants, read_participants
+
+        # Ordinary archive cards must never require the source audio or transcript file.
+        # Only an explicit speaker search needs the full evidence for legacy rows.
+        scan_limit = max(limit, 100) if local_speaker else limit
         conversations, has_more = read_local_archive_page(
-            conversations_db.get_conversations_without_photos, uid, limit, offset, budget=budget,
-            list_fields_only=list_fields_only, archived_only=archived_only, **filters,
+            conversations_db.get_conversations_without_photos, uid, scan_limit, offset, budget=budget,
+            list_fields_only=list_fields_only and not local_speaker, archived_only=archived_only, **filters,
         )
+        annotated = []
+        consumed = 0
+        incomplete = False
+        for row in conversations:
+            row = dict(row)
+            consumed += 1
+            summary = row.pop('local_voice_participants', None)
+            people = None
+            if row.get('is_locked'):
+                if local_speaker:
+                    continue
+            elif local_speaker:
+                try:
+                    detail = _paired_detail(row, uid)
+                except HTTPException as error:
+                    if error.status_code != 503:
+                        raise
+                    incomplete = True
+                    continue
+                people = participants(detail.get('transcript_segments') or [])
+                if not (people['self'] if local_speaker == 'self' else
+                        people['unknown'] if local_speaker == 'unknown' else
+                        local_speaker in people['person_ids']):
+                    continue
+            elif summary:
+                try:
+                    people = read_participants(summary, uid)
+                except (ValueError, TypeError):
+                    record_fallback(component='firestore_read', from_mode='participant_summary',
+                                    to_mode='archive_card', reason='malformed_doc', outcome='degraded')
+            if people is not None:
+                data = row.get('external_data') or {}
+                local = data.get('local_transcript') or {}
+                row['external_data'] = {**data, 'local_transcript': {**local, 'participants': people}}
+            annotated.append(row)
+            if local_speaker and len(annotated) == limit:
+                break
+        if incomplete:
+            record_fallback(component='firestore_read', from_mode='speaker_search',
+                            to_mode='partial_results', reason='malformed_doc', outcome='degraded')
+            if response is not None:
+                response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
+        if local_speaker and consumed < len(conversations):
+            has_more = True
+        conversations = annotated
+        if list_fields_only:
+            for row in conversations:
+                row.pop('transcript_segments', None)
+                row.pop('transcript_segments_compressed', None)
         if response is not None:
             response.headers['X-Omi-Conversation-Page-Size'] = str(len(conversations))
+            if local_speaker:
+                response.headers['X-Omi-Next-Offset'] = str(offset + consumed)
             if has_more is not None:
                 response.headers['X-Omi-Has-More'] = 'true' if has_more else 'false'
     else:
@@ -963,7 +1023,8 @@ def get_conversation_by_id(
     # Local transcript reads never dispatch cloud enrichment or first-open work.
     if is_offline_runtime():
         row = attach_saved_origin(conversation, origins)
-        return _paired_detail(attach_recording_parent(row, resolution), uid)
+        from utils.local_voice_archive import with_voice_revision
+        return with_voice_revision(_paired_detail(attach_recording_parent(row, resolution), uid))
     # Lazy processing: a desktop conversation stored raw (deferred) for a freemium/Neo user is
     # enriched on first open. Other conversations are returned unchanged.
     if conversation.get('deferred'):

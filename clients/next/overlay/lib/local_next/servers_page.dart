@@ -225,6 +225,11 @@ class _ServersPageState extends State<NextServersPage> {
                 ),
               ),
             if (showForm) ...[
+              if (session.servers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(pairedSettingsLabel(context, 'serverPairHelp')),
+                ),
               TextField(
                 key: const ValueKey('server-address'),
                 controller: _address,
@@ -261,7 +266,11 @@ class _ServersPageState extends State<NextServersPage> {
             if (session.failure != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(pairingFailureText(context, session.failure)),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(pairingFailureText(context, session.failure),
+                      style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
               ),
             if (_saved && session.failure == null) Text(l.saved),
             if (session.busy) const LinearProgressIndicator(),

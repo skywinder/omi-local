@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/ui/format/omi_duration.dart';
@@ -22,13 +23,15 @@ import 'paired_library.dart';
 import 'recording_page.dart';
 import 'settings_labels.dart';
 
+enum LiveMuteState { unmuted, unconfirmed, confirmed }
+
 class LocalNextLiveButton extends StatefulWidget {
   const LocalNextLiveButton({
     super.key,
     required this.preview,
     required this.capture,
     required this.isRecording,
-    this.isMuted,
+    this.muteState,
     required this.onStop,
     this.inputNotice,
     this.recordingTime,
@@ -44,7 +47,7 @@ class LocalNextLiveButton extends StatefulWidget {
   final NextLivePreview preview;
   final Listenable capture;
   final bool Function() isRecording;
-  final bool Function()? isMuted;
+  final LiveMuteState Function()? muteState;
   final Future<void> Function() onStop;
   final String? Function(BuildContext)? inputNotice;
   final Widget? Function(BuildContext)? recordingTime;
@@ -216,8 +219,9 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
     builder: (context, _) {
       final preview = widget.preview;
       final recording = widget.isRecording();
-      final muted = recording && widget.isMuted?.call() == true;
-      final status = _liveStatus(context, preview, recording: recording, muted: muted);
+      final mute = widget.muteState?.call() ?? LiveMuteState.unmuted;
+      final muted = recording && mute != LiveMuteState.unmuted;
+      final status = _liveStatus(context, preview, recording: recording, mute: mute);
       final (accent, icon) = switch ((recording, muted, preview.phase)) {
         (_, true, _) => (NextAccent.slate, Icons.mic_off_outlined),
         (true, _, NextPreviewPhase.listening) => (NextAccent.teal, Icons.graphic_eq),
@@ -225,11 +229,14 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
         (true, _, NextPreviewPhase.connecting) => (NextAccent.amber, Icons.hourglass_top),
         _ => (NextAccent.slate, Icons.subtitles_outlined),
       };
-      final line = recording && !muted && preview.phase == NextPreviewPhase.listening && preview.lines.isNotEmpty
-          ? preview.lines.last.text.replaceAll(RegExp(r'\s+'), ' ').trim()
-          : '';
+      final latest = recording && !muted && preview.phase == NextPreviewPhase.listening
+          ? preview.lines.lastOrNull
+          : null;
+      final name = latest?.isUser == true ? context.l10n.you : latest?.personName;
+      final words = latest?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+      final line = name == null || words.isEmpty ? words : '$name · $words';
       final notice = recording ? widget.inputNotice?.call(context) : null;
-      final waitingForInput = notice != null && preview.phase == NextPreviewPhase.idle;
+      final waitingForInput = !muted && notice != null && preview.phase == NextPreviewPhase.idle;
       final secondary = waitingForInput ? null : notice ?? (line.isEmpty ? null : line);
       final theme = Theme.of(context).textTheme;
       return Padding(
@@ -257,7 +264,10 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(context.l10n.liveTranscript, style: theme.titleSmall),
-                          Text(waitingForInput ? notice : status, style: theme.bodySmall),
+                          Semantics(
+                            liveRegion: muted,
+                            child: Text(waitingForInput ? notice : status, style: theme.bodySmall),
+                          ),
                           if (secondary != null)
                             Text(
                               secondary,
@@ -281,12 +291,13 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   );
 }
 
-String _liveStatus(BuildContext context, NextLivePreview preview, {required bool recording, required bool muted}) {
+String _liveStatus(BuildContext context, NextLivePreview preview, {required bool recording, required LiveMuteState mute}) {
   final l = context.l10n;
   if (!recording) {
     return pairedSettingsLabel(context, preview.lines.isEmpty ? 'nextIdleTranscript' : 'nextLastTranscript');
   }
-  if (muted) return l.muted;
+  if (mute == LiveMuteState.unconfirmed) return pairedSettingsLabel(context, 'nextHardwareMuteUnknown');
+  if (mute == LiveMuteState.confirmed) return l.muted;
   return switch (preview.phase) {
     NextPreviewPhase.idle => l.waitingForData,
     NextPreviewPhase.connecting => preview.reason == 'reconnecting' ? l.reconnecting : l.livePreviewStarting,
@@ -481,7 +492,7 @@ class _LivePageState extends State<_LivePage> {
       listenable: Listenable.merge([view.capture, preview, view.silencePreference]),
       builder: (context, _) {
         final recording = view.isRecording();
-        final status = _liveStatus(context, preview, recording: recording, muted: view.isMuted?.call() == true);
+        final status = _liveStatus(context, preview, recording: recording, mute: view.muteState?.call() ?? LiveMuteState.unmuted);
         return Scaffold(
           appBar: AppBar(
             title: Cv1HeaderTitle(title: l.liveTranscript, link: view.cv1),
@@ -494,89 +505,106 @@ class _LivePageState extends State<_LivePage> {
             ],
           ),
           body: SafeArea(
-            child: Column(
-              children: [
-                _limits(context, view, recording: recording),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: view.library != null
-                        ? NextServerIndicator(library: view.library!, name: view.serverLabel)
-                        : Text(view.serverLabel),
+            child: LayoutBuilder(
+              builder: (context, box) => Column(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: box.maxHeight * .6),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        children: [
+                          _limits(context, view, recording: recording),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: view.library != null
+                                  ? NextServerIndicator(library: view.library!, name: view.serverLabel)
+                                  : Text(view.serverLabel),
+                            ),
+                          ),
+                          ListTile(
+                            leading: Icon(
+                              Icons.subtitles_outlined,
+                              color: recording && preview.phase == NextPreviewPhase.listening
+                                  ? OmiColors.success
+                                  : OmiColors.textTertiary,
+                            ),
+                            title: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (view.recordingTime?.call(context) case final timer?) timer,
+                                Semantics(liveRegion: true, child: Text(status)),
+                              ],
+                            ),
+                            subtitle: switch (view.inputNotice?.call(context)) {
+                              final String notice => Text(notice),
+                              _ when !recording && preview.lines.isEmpty && preview.savedGroupId == null => Text(
+                                pairedSettingsLabel(context, 'nextStartForText'),
+                              ),
+                              _ => null,
+                            },
+                          ),
+                          if (preview.savedGroupId case final group?)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.save_outlined),
+                              title: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
+                              subtitle: Text(
+                                '${pairedSettingsLabel(context, 'nextLiveBoundarySince')} '
+                                '${OmiDuration.offset(preview.boundarySeconds)}',
+                              ),
+                              trailing: view.library == null ? null : const Icon(Icons.chevron_right),
+                              onTap: view.library == null
+                                  ? null
+                                  : () => Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) => RecordingPage(
+                                          library: view.library!,
+                                          id: PairedLibrary.savedGroupResultsId(group),
+                                          fromSavedRecording: true,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-                ListTile(
-                  leading: Icon(
-                    Icons.subtitles_outlined,
-                    color: recording && preview.phase == NextPreviewPhase.listening
-                        ? OmiColors.success
-                        : OmiColors.textTertiary,
+                  Expanded(
+                    child: _Transcript(
+                      lines: preview.lines,
+                      contentVersion: preview.contentVersion,
+                      withdrawn: preview.withdrawnText,
+                    ),
                   ),
-                  title: Text(status, maxLines: 3, overflow: TextOverflow.ellipsis),
-                  trailing: switch (view.recordingTime?.call(context)) {
-                    final timer? => ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.32),
-                      child: timer,
-                    ),
-                    _ => null,
-                  },
-                  subtitle: switch (view.inputNotice?.call(context)) {
-                    final String notice => Text(notice),
-                    _ when !recording && preview.lines.isEmpty && preview.savedGroupId == null => Text(
-                      pairedSettingsLabel(context, 'nextStartForText'),
-                    ),
-                    _ => null,
-                  },
-                ),
-                if (preview.savedGroupId case final group?)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.save_outlined),
-                    title: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
-                    subtitle: Text(
-                      '${pairedSettingsLabel(context, 'nextLiveBoundarySince')} '
-                      '${OmiDuration.offset(preview.boundarySeconds)}',
-                    ),
-                    trailing: view.library == null ? null : const Icon(Icons.chevron_right),
-                    onTap: view.library == null
-                        ? null
-                        : () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) => RecordingPage(
-                                library: view.library!,
-                                id: PairedLibrary.savedGroupResultsId(group),
-                                fromSavedRecording: true,
+                  if (recording)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                      child: Row(
+                        key: const ValueKey('next-live-actions'),
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.max,
+                        children: [
+                          ...?view.captureControls?.call(context),
+                          Flexible(
+                            child: Tooltip(
+                              message: l.stopRecording,
+                              child: FilledButton.icon(
+                                key: const ValueKey('next-live-stop'),
+                                onPressed: _stopping ? null : _stop,
+                                icon: const Icon(Icons.stop),
+                                label: Text(l.stop),
                               ),
                             ),
                           ),
-                  ),
-                Expanded(
-                  child: _Transcript(
-                    lines: preview.lines,
-                    contentVersion: preview.contentVersion,
-                    withdrawn: preview.withdrawnText,
-                  ),
-                ),
-                if (recording)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-                    child: Row(
-                      key: const ValueKey('next-live-actions'),
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      mainAxisSize: MainAxisSize.max,
-                      children: [
-                        ...?view.captureControls?.call(context),
-                        IconButton(
-                          key: const ValueKey('next-live-stop'),
-                          tooltip: l.stopRecording,
-                          onPressed: _stopping ? null : _stop,
-                          icon: const Icon(Icons.stop),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -605,6 +633,7 @@ class _TranscriptState extends State<_Transcript> {
     if (lines.isEmpty && withdrawn == null) return const SizedBox.shrink();
     final committed = <TranscriptSegment>[];
     final drafts = <NextPreviewLine>[];
+    final people = <String, Person>{};
     var unknownSpeaker = false;
     for (final line in lines) {
       if (line.isDraft) {
@@ -612,15 +641,22 @@ class _TranscriptState extends State<_Transcript> {
         continue;
       }
       final speaker = line.speaker ?? '';
-      unknownSpeaker |= speaker.isEmpty;
+      unknownSpeaker |= speaker.isEmpty && !line.isUser && line.personId == null;
+      if (line.personId case final id?) {
+        if (line.personName case final name?) {
+          final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+          people[id] = Person(id: id, name: name, createdAt: epoch, updatedAt: epoch);
+        }
+      }
       committed.add(
         TranscriptSegment(
           id: line.id,
           text: line.text,
           speaker: speaker,
           speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
-          isUser: false,
-          personId: null,
+          isUser: line.isUser,
+          personId: line.personId,
+          speakerLabelSource: line.labelSource,
           start: line.start,
           end: line.end,
           translations: [
@@ -673,6 +709,7 @@ class _TranscriptState extends State<_Transcript> {
       segments: committed,
       contentVersion: widget.contentVersion,
       liveSpeakerColors: true,
+      localPeople: people.values.toList(),
       unresolvedSpeakers: unknownSpeaker,
       followLatest: true,
       topMargin: false,

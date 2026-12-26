@@ -248,6 +248,52 @@ def encode_grouped_transcript_edits(edits: dict, uid: str) -> str:
     return encryption.encrypt(payload, uid)
 
 
+def participants(segments):
+    return {
+        'self': any(s.get('is_user') is True for s in segments),
+        'unknown': any(not s.get('is_user') and not s.get('person_id') for s in segments),
+        'person_ids': sorted({s['person_id'] for s in segments if s.get('person_id')}),
+    }
+
+
+def encode_participants(segments, uid):
+    """Keep the list projection private, separate from the immutable transcript."""
+    from utils import encryption
+    return encryption.encrypt(json.dumps(participants(segments), separators=(',', ':')), uid)
+
+
+def read_participants(payload, uid):
+    from utils import encryption
+    return json.loads(encryption.decrypt(payload, uid))
+
+
+def read_voice_state(document, uid):
+    """Stable local transcript ordinals map to an automatic target or a manual veto (null)."""
+    import base64
+    import zlib
+    from utils import encryption
+    if 'local_voice_state' not in document:
+        return {}
+    payload = encryption.decrypt(document['local_voice_state'], uid)
+    return json.loads(zlib.decompress(base64.b64decode(payload, validate=True)))
+
+
+def encode_voice_state(state, uid):
+    import base64
+    import zlib
+    from utils import encryption
+    compact = zlib.compress(json.dumps(state, separators=(',', ':')).encode())
+    if len(compact) > 96 * 1024:
+        raise TranscriptEditLimit('Recording exceeds its stored voice assignment budget')
+    return encryption.encrypt(base64.b64encode(compact).decode('ascii'), uid)
+
+
+def set_voice_target(segment, target):
+    segment.update(is_user=target == 'self', person_id=target if target and target != 'self' else None,
+                   speaker_label_source='auto' if target else None,
+                   speaker_identity_status='user' if target == 'self' else 'not_user' if target else 'unknown')
+
+
 def grouped_import_document(conversation: Conversation, manifest: dict, raw_path: Path) -> dict:
     document = conversation.model_dump()
     if 'conversation_group' not in manifest:
@@ -296,19 +342,26 @@ def hydrate_grouped_transcript(document: dict, root: Path, uid: str, *, original
     if len(full.transcript_segments) != local.get('segment_count'):
         raise ValueError('Incomplete transcript')
     edits = read_grouped_transcript_edits(document, uid)
+    voices = read_voice_state(document, uid)
     segments = []
-    for segment in full.transcript_segments:
+    for index, segment in enumerate(full.transcript_segments):
         entry = segment.model_dump()
         if original_segments is not None and segment.id in original_segments:
             original_segments[segment.id] = entry.copy()
+        if target := voices.get(str(index)):
+            set_voice_target(entry, target)
+        if str(index) in voices and voices[str(index)] is None:
+            entry['speaker_label_source'] = 'manual'
         if patch := edits.pop(segment.id, None):
             entry.update(patch)
             if 'is_user' in patch:
-                entry['speaker_identity_status'] = 'user' if patch['is_user'] else 'unknown'
+                entry['speaker_identity_status'] = 'user' if patch['is_user'] else 'not_user' if patch.get('person_id') else 'unknown'
+                entry['speaker_label_source'] = 'manual'
         segments.append(entry)
     if edits:
         raise ValueError('Edited segment missing from transcript')
     result = {**document, 'transcript_segments': segments,
               'external_data': {**document['external_data'], 'local_transcript': {**local, 'segment_preview': False}}}
     result.pop('local_transcript_edits', None)
+    result.pop('local_voice_state', None)
     return result

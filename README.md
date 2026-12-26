@@ -6,11 +6,11 @@
 
 Record from an Omi CV1 or a phone microphone, browse transcripts, and play a recording
 from any timestamped turn. The mobile app sends audio through Tailscale or an authenticated ngrok
-tunnel. The server keeps the audio library; the phone retains pending audio
-locally until the server confirms storage. Processing uses local engines or
+tunnel. The phone keeps queued parts until the server confirms storage.
+By default Next filters out audio classified as silence before queuing. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.3.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Release notes](docs/releases/v0.4.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
@@ -19,11 +19,12 @@ explicitly selected servers.
 
 ## Features
 
-- **Record from CV1 or the phone mic.** Start, stop and mute from the app, or finish one conversation while keeping CV1 listening. CV1 auto-start respects explicit Stop and Mute. Auto-start and the on-device speech filter for Live and archive uploads default to on and can be disabled in Settings and diagnostics. Live shows the source, elapsed time, CV1 battery, device identity and connection diagnostics.
-- **Keep audio through connection loss.** The mobile outbox retains received audio until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can download finished audio and full transcripts for offline playback, manually or automatically. See [offline recordings](clients/next/README.md#offline-recordings) and [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
+- **Record from CV1 or the phone mic.** Start, stop and mute from the app. Next can split conversations after silence while CV1 keeps listening. CV1 auto-start respects explicit Stop and Mute. Auto-start and the on-device speech filter for Live and archive uploads default to on and can be disabled in Settings and diagnostics. Live shows the source, elapsed time, CV1 battery, device identity and connection diagnostics.
+- **Keep audio through connection loss.** The mobile outbox retains queued parts until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can download finished audio and full transcripts for offline playback, manually or automatically. See [offline recordings](clients/next/README.md#offline-recordings) and [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
 - **Follow the live transcript.** Browse incoming text without losing your place. Choose speech and silence settings, show speaker labels where supported, and use live translation with a configured provider.
 - **Review and share saved recordings.** Search the archive and open the matching transcript. Jump to a timestamp, follow the active line, change playback speed, seek ten seconds at a time, and share audio or text. Edit supported recording fields, name speakers, and organize recordings into folders and emoji categories.
 - **See what happened during processing.** The archive shows pending recordings, stage outcomes, and failures with recovery guidance. Retry supported failures from the recording. Configure live transcription, final transcription, diarization and summaries separately.
+- **Recognize speakers.** Enroll voice samples from saved turns on a supported server, review matches and filter by person. See [voice profiles](clients/next/README.md#recognize-a-voice).
 - **Work with conversations.** Choose summary templates, ask a configured model about a recording or the archive, create tasks with links to source quotes, and work with daily recaps and goals. See the [Next client guide](clients/next/README.md) for server requirements and current limits.
 - **Host your own library.** Run on a Mac or with Docker on CPU or NVIDIA GPU. Pair by Tailscale or authenticated ngrok. A standalone WhisperLiveKit deployment can serve up to four configured sessions. The original Local iPhone client remains available for existing workflows.
 
@@ -119,9 +120,10 @@ the ngrok authtoken; the authtoken stays on the Mac.
 
 Connect your CV1 in the iPhone app to start recording automatically. Recording
 resumes after a Bluetooth reconnect unless you explicitly stopped or muted it.
-The CV1 button and app controls still start/stop recording. The updated app saves
-received audio on the phone and uploads parts of at most five minutes to the
-paired server. Pending parts remain on the phone until the server acknowledges
+The CV1 button and app controls still start/stop recording. With speech detection on,
+Next discards fully quiet drafts locally without a server receipt. Speech
+mistaken for silence can be lost. Turn off **Detect speech on this phone**
+for continuous recording. The phone uploads parts of at most five minutes. Pending parts remain on the phone until the server acknowledges
 them; temporary network failure does not erase them. Saved server parts
 remain visible in Conversations while queued, processing, or failed.
 
@@ -293,7 +295,7 @@ See [Development](docs/DEVELOPMENT.md) for build verification and additional tes
 - The iPhone microphone is available through the app's **+** control. Switching
   inputs finishes the previous recording while preserving the Bluetooth connection.
 - Starting capture after an app restart requires an authenticated check of the
-  updated server. After that check, received packets are retained during temporary
+  updated server. After that check, queued parts are retained during temporary
   server outages and retried. See [delivery and recovery](docs/RECORDING_DURABILITY.md).
 - Continuous BLE capture through iOS suspension/termination, background upload
   availability, physical interruption recovery, long-session reliability and

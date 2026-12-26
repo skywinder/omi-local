@@ -29,7 +29,7 @@ function showSettingsSection(section, {focus = false} = {}) {
   else providerSettings.show();
 }
 const state = {records: [], selected: null, detail: null, view: settingsSection === 'templates' ? 'settings' : 'live', archived: false, favorites: false, ready: false, category: '', noteWrite: false, detailFailed: false,
-  noteVersion: 0, request: 0, active: -1, loading: false, deleting: false, deleteId: null};
+  waitingForParts: false, noteVersion: 0, request: 0, active: -1, loading: false, deleting: false, deleteId: null};
 const defaultVisibility = {minimumSeconds: 0, hideWithoutAudio: false, hideNoSpeech: false};
 const visibilityKey = 'omiloc.library.visibility';
 function readVisibility() {
@@ -113,6 +113,8 @@ function showView(view = state.view) {
 }
 
 function renderList() {
+  const focusedId = document.activeElement?.dataset?.recordingId;
+  let replacement;
   const query = $('search').value.trim().toLocaleLowerCase('ru-RU');
   const items = state.records.filter(r => Boolean(r.note?.archived) === state.archived
     && (!state.favorites || r.note?.starred) && (!state.ready || r.status === 'ready')
@@ -132,6 +134,7 @@ function renderList() {
     const button = node('button', `recording${state.selected === r.id ? ' active' : ''}`);
     button.setAttribute('aria-pressed', String(state.selected === r.id));
     button.dataset.recordingId = r.id;
+    if (r.id === focusedId) replacement = button;
     const top = node('span', 'recording-top');
     top.append(recordingTime(node('time', 'recording-time'), r.started_at, cardDate),
       node('span', 'recording-length', formatTime(r.duration)));
@@ -153,16 +156,20 @@ function renderList() {
     if (r.preview) button.append(node('span', 'recording-preview', r.preview));
     if (bottom.childElementCount) button.append(bottom);
     button.addEventListener('click', async () => {
-      await select(r.id);
-      if (state.detail?.id === r.id && matchMedia('(max-width: 650px)').matches) {
-        $('recording-detail').scrollIntoView({block: 'start'});
-        $('recording-title').focus({preventScroll: true});
+      const selection = select(r.id);
+      const focus = document.activeElement;
+      await selection;
+      if (state.selected === r.id && state.view === 'recording' && document.activeElement === focus
+          && matchMedia('(max-width: 650px)').matches) {
+        $(state.detail ? 'recording-detail' : 'welcome').scrollIntoView({block: 'start'});
+        $(state.detail ? 'recording-title' : 'welcome-title').focus({preventScroll: true});
       }
     });
     fragment.append(button);
   }
   if (!items.length) fragment.append(node('p', 'empty-list', state.records.length ? 'No matching recordings.' : 'No recordings yet.'));
   $('recordings').replaceChildren(fragment);
+  if (focusedId) (replacement || $('search')).focus({preventScroll: true});
 }
 
 function noteFeedback(text = '') {
@@ -330,7 +337,8 @@ async function select(id, open = true) {
   showView(open ? 'recording' : state.view);
   message();
   renderList();
-  if (state.records.some(r => r.id === id && r.status === 'waiting_for_parts')) return;
+  state.waitingForParts = state.records.some(r => r.id === id && r.status === 'waiting_for_parts');
+  if (state.waitingForParts) return;
   try {
     const record = await get(`/api/recordings/${id}`);
     if (request !== state.request) return;
@@ -400,7 +408,10 @@ async function refresh() {
     }
     if (changed) renderList();
     if (!state.selected && recordings.length && state.view === 'recording') await select(recordings[0].id);
-    else if (state.detail && state.view === 'recording') {
+    else if (state.waitingForParts && state.view === 'recording' &&
+             recordings.some(r => r.id === state.selected && r.status !== 'waiting_for_parts')) {
+      await select(state.selected);
+    } else if (state.detail && state.view === 'recording') {
       const id = state.selected;
       const request = state.request;
       const record = await get(`/api/recordings/${id}`);

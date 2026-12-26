@@ -148,8 +148,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Daily Recaps'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create a day recap'));
