@@ -286,7 +286,6 @@ void main() {
       await journal.initialize();
       final wire = _ArchiveWire(records: 4, acknowledged: acknowledged);
       final settings = Cv1ResumeSettings(prefs, 'fixture');
-      await settings.save(Cv1ResumeMode.armed);
       final inputs = NextCaptureInputs(
         NextPhoneCapture(journal, 'fixture', _Microphone()),
         wire,

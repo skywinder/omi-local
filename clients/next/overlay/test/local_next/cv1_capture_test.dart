@@ -127,6 +127,7 @@ void main() {
       return fixture.capture;
     }
 
+    await prefs.setString('next.cv1.resume.manual', 'off');
     final manual = await open('manual');
     expect(manual.resumeSettings!.enabled, isFalse);
     manual.start();
@@ -138,10 +139,7 @@ void main() {
     expect((await open('manual')).active, isFalse);
 
     final first = await open('a');
-    expect(first.active, isFalse);
-    await first.resumeSettings!.save(Cv1ResumeMode.armed);
-    first.handle(const Cv1LinkLost(1));
-    first.handle(const Cv1LinkReady(2, 20));
+    expect(first.resumeSettings!.enabled, isTrue);
     expect(first.wantsAudio, isTrue);
     await first.close();
     final resumed = await open('a');
@@ -159,7 +157,7 @@ void main() {
     stopped.start();
     await stopped.close();
     expect((await open('a', available: false)).active, isFalse);
-    expect((await open('b')).active, isFalse);
+    expect((await open('b')).wantsAudio, isTrue);
     await prefs.setString('next.cv1.resume.c', 'off');
     expect((await open('c')).active, isFalse);
   });

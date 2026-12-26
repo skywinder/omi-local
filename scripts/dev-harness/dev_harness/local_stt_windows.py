@@ -8,9 +8,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import local_pipeline, stt_install
-from .local_capture_wav import read_wave
+from .local_capture_wav import RATE, read_wave, write_slice
 
-RATE = 16000
 WINDOW = 600 * RATE
 CONTEXT = 2 * RATE
 # Keep a short acoustic release after the last positive VAD frame for final consonants.
@@ -20,19 +19,6 @@ SPEECH_RELEASE = RATE // 4
 def needed(manifest):
     group = manifest.get('conversation_group')
     return group is not None and ('speech_end_sample' in group or manifest['duration_seconds'] * RATE > WINDOW)
-
-
-def _write_slice(source, path, start, stop):
-    source.setpos(start)
-    remaining = stop - start
-    with wave.open(str(path), 'wb') as target:
-        target.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
-        while remaining:
-            pcm = source.readframes(min(remaining, RATE * 10))
-            if not pcm or len(pcm) % 2:
-                raise local_pipeline.PipelineError('Incomplete conversation audio')
-            target.writeframesraw(pcm)
-            remaining -= len(pcm) // 2
 
 
 def _merge_segment(segment, offset, left, right, last, label):
@@ -113,7 +99,10 @@ def run(audio, folder, manifest, stage, infer, write, *, speakers=False):
             key.mkdir(exist_ok=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=key) as tmp:
                 piece = Path(tmp) / 'audio.wav'
-                _write_slice(wav, piece, start, stop)
+                try:
+                    write_slice(wav, piece, start, stop)
+                except wave.Error:
+                    raise local_pipeline.PipelineError('Incomplete conversation audio') from None
                 digest = stt_install.digest(piece)
                 info = {'duration_seconds': (stop - start) / RATE, 'audio_sha256': digest, 'conversation_window': True}
                 saved_path = key / (stage + '.json')

@@ -16,7 +16,7 @@ if [ ! -x "$PYTHON" ]; then
   echo 'Backend runtime missing. Run: bash scripts/local-mac.sh install' >&2
   exit 1
 fi
-export PYTHONPATH="$PWD/scripts/dev-harness"
+export PYTHONPATH="$PWD/scripts/dev-harness:$PWD/backend"
 if [ "${1:-}" = providers ]; then
   shift
   exec "$PYTHON" -m dev_harness.local_provider_cli "$@"

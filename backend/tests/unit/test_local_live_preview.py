@@ -57,6 +57,34 @@ def test_confirmed_turn_survives_mixed_drafts_and_receives_their_final_words():
     assert final['id'] == fixed['id'] and final['text'] == joined['text'] and not final['is_draft']
 
 
+def test_short_preview_promotes_each_utterance_and_updates_speaker_in_place():
+    segment = PreviewSegment()
+    segment.configure({'diarization': True})
+    line = {'text': 'Снова', 'speaker': None, 'start': 0.6, 'end': 1.2}
+    repeated = {**line, 'start': 2.2, 'end': 2.8}
+    snapshot = {
+        'lines': [], 'buffer_transcription': 'Снова', 'omi_preview_span': [0.6, 1.2],
+    }
+    draft, = segment.update(snapshot, 2)['segments']
+    assert (draft['start'], draft['end'], draft['is_draft']) == (0.6, 1.2, True)
+    next_snapshot = {**snapshot, 'lines': [line], 'omi_preview_span': [2.2, 2.8]}
+    fixed, draft = segment.update(next_snapshot, 3)['segments']
+    assert fixed['speaker'] is None and not fixed['is_draft']
+    assert draft['is_draft'] and draft['start'] == repeated['start']
+    promoted = {**snapshot, 'lines': [{**line, 'speaker': 0}, {**repeated, 'speaker': 1}],
+                'buffer_transcription': '', 'omi_preview_span': []}
+    update = segment.update(promoted, 4)
+    first, second = update['segments']
+    assert [first['speaker_id'], second['speaker_id']] == [0, 1]
+    assert [first['text'], second['text']] == ['Снова', 'Снова']
+    assert first['id'] == fixed['id']
+    assert not first['is_draft'] and not second['is_draft']
+    assert 'withdrawn' not in update
+    withdrawn = {**promoted, 'buffer_transcription': 'гипотеза', 'omi_preview_span': [4, 4.5]}
+    assert len(segment.update(withdrawn, 5)['segments']) == 3
+    assert 'withdrawn' not in segment.update(promoted, 5)
+
+
 def test_authoritative_timed_speakers_keep_corrections_removals_and_real_translations():
     segment = PreviewSegment()
     segment.configure({'diarization': True, 'stt_provider': 'synthetic-stt'})

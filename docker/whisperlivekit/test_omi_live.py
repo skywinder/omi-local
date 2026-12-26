@@ -1,12 +1,30 @@
 import asyncio
 from contextlib import ExitStack
 import threading
+from types import SimpleNamespace
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.testclient import TestClient
 import pytest
 
 from omi_live import SessionGate, TrackedNativeCalls
+from omi_short_preview import short_hypothesis
+
+
+def test_short_hypothesis_respects_audio_span_and_preserves_spoken_repeat():
+    def word(text, start, end):
+        return SimpleNamespace(text=text, start=start, end=end)
+
+    tokens = [
+        word('first', 2.0, 2.3),
+        word(' again', 3.0, 3.3),
+        word(' again', 4.6, 4.9),
+        word(' later', 5.0, 5.4),
+    ]
+    assert short_hypothesis(tokens, 0) == tokens[2:]
+    assert short_hypothesis(tokens[1:], 3.3) == tokens[2:]
+    assert short_hypothesis(tokens[1:], 4.9) == tokens[3:]
+    assert short_hypothesis(tokens, 5.4) == []
 
 
 @pytest.mark.parametrize('override, capacity', [(None, 2), ('1', 1), ('3', 3), ('4', 4)])

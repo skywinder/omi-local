@@ -1320,8 +1320,7 @@ def test_grouped_windows_keep_absolute_words_and_one_summary_after_retry(tmp_pat
 
 def test_capture_rf64_extracts_final_pcm_after_riff_limit_and_rejects_truncation(tmp_path):
     import struct
-    from dev_harness.local_capture_wav import read_wave
-    from dev_harness.local_stt_windows import _write_slice
+    from dev_harness.local_capture_wav import read_wave, write_slice
 
     frames = 1 + (1 << 31)
     audio = tmp_path / 'audio.wav'
@@ -1335,7 +1334,7 @@ def test_capture_rf64_extracts_final_pcm_after_riff_limit_and_rejects_truncation
     piece = tmp_path / 'inference.wav'
     with audio.open('rb') as stream, read_wave(stream) as wav:
         assert (wav.getnframes(), wav.getframerate()) == (frames, 16000)
-        _write_slice(wav, piece, frames - 1, frames)
+        write_slice(wav, piece, frames - 1, frames)
     with wave.open(str(piece)) as wav:
         assert wav.getnframes() == 1 and wav.readframes(1) == b'\x23\x01'
     with audio.open('ab') as out:
@@ -1363,3 +1362,179 @@ def test_invalid_summary_retries_same_model_with_json_mode(tmp_path, monkeypatch
     assert requests[1]['response_format'] == {'type': 'json_object'}
     assert requests[1]['model'] == requests[0]['model']
     assert 'Synthetic transcript' in requests[1]['messages'][1]['content']
+
+
+def test_archive_speech_guard_skips_quiet_wav_without_import_and_pins_cache(tmp_path, monkeypatch):
+    from dev_harness import local_speech_guard as guard
+
+    settings = selected_pipeline_cfg(tmp_path)
+    audio = audio_file(tmp_path)
+    original = audio.read_bytes()
+    calls = []
+    monkeypatch.setattr(local_stt, 'backend_step', lambda cfg, folder=None: calls.append(folder))
+    monkeypatch.setattr(local_stt, 'run_openai', lambda *_: pytest.fail('Quiet WAV reached the STT provider'))
+
+    before = local_stt.EngineConfig.load(settings).profile()
+    monkeypatch.setenv('OMI_LOCAL_ARCHIVE_SPEECH_GUARD', 'enforce')
+    admitted = local_stt.EngineConfig.load(settings).profile()
+    assert 'speech_guard' not in before
+    assert admitted['speech_guard'] == guard.ENFORCE
+    assert local_stt.EngineConfig.load(settings, profile=before).speech_guard == guard.OFF
+    monkeypatch.setenv('OMI_LOCAL_ARCHIVE_SPEECH_GUARD', 'off')
+    engine = local_stt.EngineConfig.load(settings, profile=admitted)
+    for _ in range(2):
+        with pytest.raises(local_stt.NoSpeechDetected):
+            local_stt.transcribe(settings, str(audio), engine=engine)
+    assert calls == [None, None]
+    assert audio.read_bytes() == original
+    status, = settings.layout.services_dir.glob('local-transcripts/*/processing.json')
+    assert {stage['status'] for stage in json.loads(status.read_text()).values()} == {'no_speech'}
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'enforce'])
+def test_archive_guard_checks_word_audio_before_diarization_summary_and_import(tmp_path, monkeypatch, mode):
+    from dev_harness import local_pipeline
+
+    settings = selected_pipeline_cfg(tmp_path)
+    audio = audio_file(tmp_path)
+    fixture = Path(__file__).parents[1] / 'fixtures' / 'speech-check.wav'
+    with wave.open(str(fixture), 'rb') as wav:
+        speech = wav.readframes(wav.getnframes())
+    with wave.open(str(audio), 'wb') as wav:
+        wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(speech + bytes(16000 * 2 * 12) + speech)
+
+    expected = ['Продолжение следует', 'Да.', 'Субтитры.'] if mode == 'shadow' else ['Продолжение следует', 'Да.']
+    fake_result = {'language': 'ru', 'segments': [
+        {'text': 'Продолжение следует', 'start': .15, 'end': 1.1},
+        {'text': 'Да. Перевёл Дмитрий Торжок', 'start': 1.2, 'end': 9,
+         'words': [{'word': 'Да.', 'start': 1.2, 'end': 1.3},
+                   {'word': 'Перевёл', 'start': 7, 'end': 7.25},
+                   {'word': 'Дмитрий', 'start': 7.25, 'end': 7.5},
+                   {'word': 'Торжок', 'start': 7.5, 'end': 8}]},
+        {'text': 'Субтитры.', 'start': 10, 'end': 11},
+    ]}
+    fake_result['text'] = ' '.join(row['text'] for row in fake_result['segments'])
+    fake_result['word_segments'] = fake_result['segments'][1]['words']
+    if mode == 'shadow':
+        expected[1] = fake_result['segments'][1]['text']
+    seen = []
+
+    def check(stage, raw):
+        assert [row['text'] for row in raw['segments']] == expected
+        assert raw['segments'][0] == fake_result['segments'][0]
+        if mode == 'enforce':
+            assert raw['segments'][1]['words'] == fake_result['segments'][1]['words'][:1]
+            assert (raw['segments'][1]['start'], raw['segments'][1]['end']) == (1.2, 1.3)
+            assert raw['text'] == ' '.join(expected)
+            assert raw['word_segments'] == raw['segments'][1]['words']
+        seen.append(stage)
+
+    def diarization(_snapshot, _key, _audio, _folder, _manifest, raw):
+        check('diarization', raw)
+        return raw
+
+    def summary(_snapshot, _key, raw, _folder, _write):
+        check('summary', raw)
+        return {'title': 'Synthetic', 'overview': 'Speech retained.'}
+
+    def backend_step(_cfg, folder=None):
+        if folder:
+            check('import', json.loads((folder / 'audio.json').read_text()))
+        return {'import': 'passed'}
+
+    monkeypatch.setenv('OMI_LOCAL_ARCHIVE_SPEECH_GUARD', mode)
+    monkeypatch.setattr(local_stt, 'run_openai', lambda *_: fake_result)
+    monkeypatch.setattr(local_pipeline, 'remote_diarization', diarization)
+    monkeypatch.setattr(local_pipeline, 'summarize', summary)
+    monkeypatch.setattr(local_stt, 'backend_step', backend_step)
+    assert local_stt.transcribe(settings, str(audio)) == 0
+    assert seen == ['diarization', 'summary', 'import']
+
+
+def test_archive_guard_detector_failure_preserves_hypotheses(tmp_path, monkeypatch, caplog):
+    from dev_harness import local_speech_guard as guard
+    from utils.stt import silero
+
+    audio = audio_file(tmp_path)
+    manifest = local_stt.inspect_audio(audio)
+
+    def unavailable(*_):
+        raise RuntimeError('private fault')
+
+    monkeypatch.setattr(silero, 'run_vad_window', unavailable)
+    raw = {'segments': [{'text': 'Speech from the provider', 'start': .2, 'end': .8}]}
+    assert guard.archive_transcript(audio, tmp_path, manifest, guard.ENFORCE, lambda *_: raw) is raw
+    assert 'omi_fallback_event' in caplog.text and 'private fault' not in caplog.text
+
+
+def test_archive_guard_skips_quiet_grouped_windows_on_the_original_sample_clock(tmp_path, monkeypatch):
+    from dev_harness import local_stt_windows as windows
+
+    settings = cfg(tmp_path)
+    audio = audio_file(tmp_path)
+    fixture = Path(__file__).parents[1] / 'fixtures' / 'speech-check.wav'
+    with wave.open(str(fixture), 'rb') as wav:
+        speech = wav.readframes(wav.getnframes())
+    leading = 6 * windows.RATE
+    pcm = bytes(2 * leading) + speech + bytes(12 * windows.RATE)
+    with wave.open(str(audio), 'wb') as wav:
+        wav.setparams((1, 2, windows.RATE, 0, 'NONE', 'not compressed'))
+        wav.writeframes(pcm)
+    original_inspect = local_stt.inspect_audio
+
+    def inspect(path):
+        manifest = original_inspect(path)
+        return {**manifest, 'capture_key': 'synthetic-capture',
+                'conversation_group': {'start_sample': 0, 'end_sample': len(pcm) // 2}}
+
+    called = []
+
+    def recognize(_engine, _audio, cache, _manifest):
+        start, stop, _first = (int(sample) for sample in cache.name.split('-'))
+        called.append((start, stop))
+        assert start >= leading and stop > start
+        return {'language': 'ru', 'segments': [{'text': 'Да', 'start': .2, 'end': 1.0}]}
+
+    def backend_step(_cfg, folder=None):
+        if folder:
+            result = json.loads((folder / 'audio.json').read_text())
+            assert result['segments'] == [{'text': 'Да', 'start': 6.2, 'end': 7.0}]
+        return {'import': 'passed'}
+
+    monkeypatch.setenv('OMI_LOCAL_ARCHIVE_SPEECH_GUARD', 'enforce')
+    monkeypatch.setattr(windows, 'WINDOW', leading)
+    monkeypatch.setattr(windows, 'CONTEXT', 0)
+    monkeypatch.setattr(local_stt, 'inspect_audio', inspect)
+    monkeypatch.setattr(local_stt, 'run_whisperx', recognize)
+    monkeypatch.setattr(local_stt, 'backend_step', backend_step)
+    assert local_stt.transcribe(settings, str(audio)) == 0
+    assert called == [(leading, 2 * leading)]
+
+
+def test_archive_guard_trims_only_the_inference_copy(tmp_path):
+    from dev_harness import local_speech_guard as guard, stt_install
+
+    audio = audio_file(tmp_path)
+    fixture = Path(__file__).parents[1] / 'fixtures' / 'speech-check.wav'
+    with wave.open(str(fixture), 'rb') as wav:
+        speech = wav.readframes(wav.getnframes())
+    pcm = bytes(16000 * 2) + speech + bytes(16000 * 2 * 8)
+    with wave.open(str(audio), 'wb') as wav:
+        wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        wav.writeframes(pcm)
+    manifest = local_stt.inspect_audio(audio)
+    recognized = {'language': 'ru', 'segments': [{'text': 'Да', 'start': 1.15, 'end': 1.3}]}
+    calls = []
+
+    def recognize(copy, info):
+        calls.append(copy)
+        assert copy != audio and info['audio_sha256'] == stt_install.digest(copy)
+        with wave.open(str(copy), 'rb') as wav:
+            assert 6.37 < info['duration_seconds'] == wav.getnframes() / 16000 < 8
+            assert wav.readframes(wav.getnframes()) == pcm[:2 * wav.getnframes()]
+        return recognized
+
+    assert guard.archive_transcript(audio, tmp_path, manifest, guard.ENFORCE, recognize) == recognized
+    assert len(calls) == 1 and not calls[0].exists()
+    assert stt_install.digest(audio) == manifest['audio_sha256']

@@ -13,6 +13,7 @@ from websockets.exceptions import ConnectionClosed
 
 from .local_provider_http import auth_headers, validate_url
 from .local_live_translation import LiveTranslator
+from . import local_speech_guard
 
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -130,6 +131,22 @@ async def relay_session(downstream, snapshot, cfg, *, key='', raw_upstream=False
     disconnected = False
     eof_ack = False
     latest = None
+    mode = local_speech_guard.configured_mode('live')
+    # The raw endpoint supplies upstream audio to the independent diarization
+    # relay. Its final /asr snapshots go through the guard once.
+    guard = None if raw_upstream or mode == local_speech_guard.OFF else local_speech_guard.LiveSpeechGuard(mode)
+    evidence_lock = asyncio.Lock()
+
+    async def analyze(pcm, *, final=False):
+        if guard is not None:
+            async with evidence_lock:
+                work = asyncio.create_task(asyncio.to_thread(guard.evidence.feed, pcm, final=final))
+                try:
+                    await asyncio.shield(work)
+                except asyncio.CancelledError:
+                    # Thread cancellation cannot interrupt the shared state update.
+                    await work
+                    raise
 
     def preview(message, *, final=False):
         if snapshot['settings'].get('preview_mode', 'draft') != 'stable' or final:
@@ -188,8 +205,10 @@ async def relay_session(downstream, snapshot, cfg, *, key='', raw_upstream=False
                             raise RelayError('Live input must be bounded PCM16 binary frames')
                         if not pcm:
                             break
+                        await analyze(pcm)
                         await provider.send(pcm)
                 finally:
+                    await analyze(b'', final=True)
                     sent_eof.set()
                     await provider.send(b'')
 
@@ -218,6 +237,9 @@ async def relay_session(downstream, snapshot, cfg, *, key='', raw_upstream=False
                     # Remember text while translation is off so enabling it can
                     # translate the visible snapshot without waiting for speech.
                     if isinstance(decoded.get('lines'), list):
+                        if guard is not None:
+                            async with evidence_lock:
+                                decoded = guard.filter(decoded)
                         latest = decoded
                     await send(json.dumps(translator.annotate(preview(decoded))))
                 raise RelayError('Live provider closed without end acknowledgement')
@@ -234,6 +256,8 @@ async def relay_session(downstream, snapshot, cfg, *, key='', raw_upstream=False
             if not eof_ack:
                 raise RelayError('Live provider final drain failed')
     finally:
+        if guard is not None:
+            guard.log()
         if tuning:
             controls.detach(tuning)
         await translator.close()

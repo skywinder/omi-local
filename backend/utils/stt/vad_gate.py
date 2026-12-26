@@ -31,7 +31,7 @@ from utils.metrics import (
 )
 from utils.observability.fallback import record_fallback
 from utils.stt.socket import STTSocket
-from utils.stt.vad import (
+from utils.stt.silero import (
     VAD_WINDOW_SAMPLES,
     _get_ort_session,  # type: ignore[reportPrivateUsage]  # internal helper, same package
     make_fresh_state,

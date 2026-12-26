@@ -40,6 +40,26 @@ working baseline, not a guarantee of accurate transcripts or speaker labels.
 Existing selections and disabled settings are retained. Docker keeps its own
 independent defaults and model storage.
 
+## Filter transcript text against recorded audio
+
+Set `OMI_LOCAL_ARCHIVE_SPEECH_GUARD` on the server to `off` (default),
+`shadow`, or `enforce`. Shadow mode counts decisions while publishing the
+provider result. Enforce mode skips confidently quiet inference windows, trims
+verified quiet tails from the inference copy, and drops words or whole segments whose timestamps fall entirely in observed quiet
+audio. Soft or ambiguous evidence preserves the provider output. This runs
+before diarization, saved transcript import, and summaries. A fully quiet
+recording uses **No speech detected** and keeps its playable WAV.
+
+For native Mac, set the variable in the environment when starting the owned
+stack. For Compose, export it before starting or recreating the app service.
+New jobs pin the selected policy in their result key. Already queued jobs
+retain their policy when retried, and existing published transcripts and edits
+are preserved. To validate a deployment, start with shadow mode, then compare
+matched recordings from the CV1 and phone microphone before enforcing. Count
+false insertions during annotated non-speech and missed spoken words, including
+short replies and deliberately spoken subtitle phrases. Keep the recordings
+and word-level evaluation local.
+
 ## WhisperKit
 
 The selected profile is **large-v3-turbo**, the Core ML variant

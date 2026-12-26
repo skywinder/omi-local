@@ -4,6 +4,8 @@ import struct
 import wave
 from contextlib import contextmanager
 
+RATE = 16000
+
 
 class _CaptureRf64:
     def __init__(self, source):
@@ -19,7 +21,7 @@ class _CaptureRf64:
          fmt, fmt_size, codec, channels, rate, byte_rate, align, bits, samples, data_size) = fields
         if ((marker, sentinel, shape, ds64, size, table) != (b'RF64', 0xffffffff, b'WAVE', b'ds64', 28, 0)
                 or (fmt, fmt_size, codec, channels, rate, byte_rate, align, bits, samples, data_size)
-                != (b'fmt ', 16, 1, 1, 16000, 32000, 2, 16, b'data', 0xffffffff)
+                != (b'fmt ', 16, 1, 1, RATE, RATE * 2, 2, 16, b'data', 0xffffffff)
                 or frames * align != pcm_bytes or container_bytes != pcm_bytes + header.size - 8
                 or source.seek(0, os.SEEK_END) != pcm_bytes + header.size):
             raise wave.Error('Invalid local RF64 PCM')
@@ -59,3 +61,17 @@ def read_wave(source):
     else:
         with wave.open(source, 'rb') as wav:
             yield wav
+
+
+def write_slice(source, path, start, stop):
+    """Copy a half-open sample range to a standard PCM16 WAV."""
+    source.setpos(start)
+    remaining = stop - start
+    with wave.open(str(path), 'wb') as target:
+        target.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
+        while remaining:
+            pcm = source.readframes(min(remaining, RATE * 10))
+            if not pcm or len(pcm) % 2:
+                raise wave.Error('Incomplete conversation audio')
+            target.writeframesraw(pcm)
+            remaining -= len(pcm) // 2
