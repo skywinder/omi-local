@@ -18,11 +18,18 @@ logger = logging.getLogger(__name__)
 
 
 @firestore.transactional
-def _finish(tx, ref, token, revision, status):
+def _finish(tx, ref, token, revision, status, owner):
     row = ref.get(field_paths=['local_voice_job', 'local_voice_generation', 'local_voice_request_revision', 'local_voice_attempts'],
                   transaction=tx, timeout=5).to_dict() or {}
     if (row.get('local_voice_job') == 'pending' and row.get('local_voice_generation') == token
             and row.get('local_voice_request_revision') == revision):
+        if status == 'profiles_changed':
+            current = profiles.active_generation(owner, transaction=tx)
+            if current:
+                tx.update(ref, {'local_voice_generation': current, 'local_voice_attempts': 0,
+                                'local_voice_due': time.time() + 15})
+                return
+            status = firestore.DELETE_FIELD
         attempts = row.get('local_voice_attempts', 0) + 1
         if status == 'retry' and attempts < 5:
             tx.update(ref, {'local_voice_attempts': attempts, 'local_voice_due': time.time() + 15 * 3 ** (attempts - 1)})
@@ -52,7 +59,7 @@ def run_one(stopped):
         # A manual correction while the model was running should get a fresh snapshot.
         if str(error) == 'voice_source_changed' and revision is None:
             return False
-        outcome = 'changed'
+        outcome = 'profiles_changed' if revision is None and str(error) == 'voice_profiles_changed' else 'changed'
     except VoiceEngineError:
         # A Live session can temporarily hold the inference slot.
         outcome = 'retry'
@@ -61,7 +68,7 @@ def run_one(stopped):
     except (ValueError, OSError):
         outcome = 'unavailable'
     if not stopped():
-        run_transactional(db, _finish, doc.reference, token, revision, outcome)
+        run_transactional(db, _finish, doc.reference, token, revision, outcome, uid)
     return True
 
 

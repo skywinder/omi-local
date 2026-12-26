@@ -32,8 +32,8 @@ def generation(uid):
     return row.get('generation', '')
 
 
-def active_generation(uid):
-    row = _catalog(uid).get(field_paths=['generation', 'count'], timeout=5).to_dict() or {}
+def active_generation(uid, *, transaction=None):
+    row = _catalog(uid).get(field_paths=['generation', 'count'], transaction=transaction, timeout=5).to_dict() or {}
     return row.get('generation') if row.get('count') else None
 
 

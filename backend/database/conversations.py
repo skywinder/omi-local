@@ -783,7 +783,7 @@ def get_conversations_without_photos(
         # Preserve card fields and Local edit overrides without downloading or
         # decompressing transcript bytes for every row in a page.
         fields = set(Conversation.model_fields) - {'transcript_segments', 'transcript_segments_compressed'}
-        conversations_ref = conversations_ref.select(sorted(fields | {'user_title', 'user_category'}))
+        conversations_ref = conversations_ref.select(sorted(fields | {'user_title', 'user_category', 'local_voice_participants'}))
     if not include_discarded:
         conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
     if sources:
@@ -1157,12 +1157,14 @@ def _patch_local_recording(transaction, uid, conversation_id, field, expected, v
             return 'transcript_unavailable', None
 
     def save_segments(changed, fields, extra=None):
-        from utils.local_transcript import TranscriptEditLimit
+        from utils.local_transcript import TranscriptEditLimit, encode_participants
 
         try:
             patch = _local_transcript_edit_patch(raw, row, uid, changed, fields, original_segments)
         except TranscriptEditLimit:
             return 'transcript_edit_limit', None
+        if field == 'speaker':
+            patch['local_voice_participants'] = encode_participants(row['transcript_segments'], uid)
         transaction.update(ref, {**patch, **(extra or {})})
         return 'ok', row
 
@@ -1297,7 +1299,7 @@ def patch_local_recording(uid, conversation_id, field, expected, value, segment_
 def _publish_local_voices(tx, uid, identifier, version, token, assignments, stopped):
     from database import local_voice_profiles as catalog
     from utils.local_transcript import (
-        encode_voice_state, hydrate_grouped_transcript, local_transcript_root, read_voice_state, set_voice_target,
+        encode_participants, encode_voice_state, hydrate_grouped_transcript, local_transcript_root, read_voice_state, set_voice_target,
     )
     ref, raw = catalog.check_recording(uid, identifier, version, tx)
     catalog.guard_generation(tx, uid, token)
@@ -1329,6 +1331,7 @@ def _publish_local_voices(tx, uid, identifier, version, token, assignments, stop
     patch = {'local_voice_job': 'ready', 'local_voice_generation': token, 'local_voice_matches_count': matched,
              'local_voice_result_revision': transcript_revision(row), 'local_voice_due': firestore.DELETE_FIELD,
              'local_voice_attempts': firestore.DELETE_FIELD}
+    patch['local_voice_participants'] = encode_participants(row['transcript_segments'], uid)
     if changed:
         segments = row['transcript_segments']
         if raw['external_data']['local_transcript'].get('segment_storage') == 'result-file':

@@ -120,6 +120,9 @@ deletes the folder within one Firestore transaction.
 Paired speaker labels read the owner's names without voice samples. A manual
 assignment compares each included segment ID and prior assignment in the
 recording transaction. Keep recognition and training outside this route.
+Store the encrypted participant summary alongside each speaker edit or recognition
+result. Normal archive cards must load without opening transcript files. Explicit
+speaker queries inspect full evidence and report incomplete results for missing files.
 Voice enrollment requires explicit, revision-checked source turns from a verified WAV.
 Only the library can send these clips to the selected Mycelia provider. Bind
 embeddings to the provider route and embedding space. Keep automatic identities

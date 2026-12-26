@@ -870,39 +870,57 @@ def get_conversations(
 
         if local_speaker and not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', local_speaker):
             raise HTTPException(400, 'Invalid speaker filter')
+        from utils.local_transcript import participants, read_participants
+
+        # Ordinary archive cards must never require the source audio or transcript file.
+        # Only an explicit speaker search needs the full evidence for legacy rows.
         scan_limit = max(limit, 100) if local_speaker else limit
         conversations, has_more = read_local_archive_page(
             conversations_db.get_conversations_without_photos, uid, scan_limit, offset, budget=budget,
-            list_fields_only=False, archived_only=archived_only, **filters,
+            list_fields_only=list_fields_only and not local_speaker, archived_only=archived_only, **filters,
         )
         annotated = []
         consumed = 0
+        incomplete = False
         for row in conversations:
             row = dict(row)
             consumed += 1
-            if not row.get('is_locked'):
-                detail = _paired_detail(row, uid)
-                segments = detail.get('transcript_segments') or []
-                participants = {
-                    'self': any(segment.get('is_user') is True for segment in segments),
-                    'unknown': any(not segment.get('is_user') and not segment.get('person_id') for segment in segments),
-                    'person_ids': sorted({segment['person_id'] for segment in segments if segment.get('person_id')}),
-                }
-                row['external_data'] = dict(row.get('external_data') or {})
-                local = dict(row['external_data'].get('local_transcript') or {})
-                local['participants'] = participants
-                row['external_data']['local_transcript'] = local
-                if local_speaker and not (
-                    participants['self'] if local_speaker == 'self' else
-                    participants['unknown'] if local_speaker == 'unknown' else
-                    local_speaker in participants['person_ids']
-                ):
+            summary = row.pop('local_voice_participants', None)
+            people = None
+            if row.get('is_locked'):
+                if local_speaker:
                     continue
             elif local_speaker:
-                continue
+                try:
+                    detail = _paired_detail(row, uid)
+                except HTTPException as error:
+                    if error.status_code != 503:
+                        raise
+                    incomplete = True
+                    continue
+                people = participants(detail.get('transcript_segments') or [])
+                if not (people['self'] if local_speaker == 'self' else
+                        people['unknown'] if local_speaker == 'unknown' else
+                        local_speaker in people['person_ids']):
+                    continue
+            elif summary:
+                try:
+                    people = read_participants(summary, uid)
+                except (ValueError, TypeError):
+                    record_fallback(component='firestore_read', from_mode='participant_summary',
+                                    to_mode='archive_card', reason='malformed_doc', outcome='degraded')
+            if people is not None:
+                data = row.get('external_data') or {}
+                local = data.get('local_transcript') or {}
+                row['external_data'] = {**data, 'local_transcript': {**local, 'participants': people}}
             annotated.append(row)
             if local_speaker and len(annotated) == limit:
                 break
+        if incomplete:
+            record_fallback(component='firestore_read', from_mode='speaker_search',
+                            to_mode='partial_results', reason='malformed_doc', outcome='degraded')
+            if response is not None:
+                response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
         if local_speaker and consumed < len(conversations):
             has_more = True
         conversations = annotated

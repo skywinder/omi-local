@@ -248,6 +248,25 @@ def encode_grouped_transcript_edits(edits: dict, uid: str) -> str:
     return encryption.encrypt(payload, uid)
 
 
+def participants(segments):
+    return {
+        'self': any(s.get('is_user') is True for s in segments),
+        'unknown': any(not s.get('is_user') and not s.get('person_id') for s in segments),
+        'person_ids': sorted({s['person_id'] for s in segments if s.get('person_id')}),
+    }
+
+
+def encode_participants(segments, uid):
+    """Keep the list projection private, separate from the immutable transcript."""
+    from utils import encryption
+    return encryption.encrypt(json.dumps(participants(segments), separators=(',', ':')), uid)
+
+
+def read_participants(payload, uid):
+    from utils import encryption
+    return json.loads(encryption.decrypt(payload, uid))
+
+
 def read_voice_state(document, uid):
     """Stable local transcript ordinals map to an automatic target or a manual veto (null)."""
     import base64

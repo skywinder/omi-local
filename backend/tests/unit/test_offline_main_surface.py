@@ -201,7 +201,7 @@ assert first_archive.headers['X-Omi-Conversation-Page-Size'] == '1'
 assert first_archive.headers['X-Omi-Has-More'] == 'false'
 cards = client.get('/v1/conversations?limit=1&list_fields_only=true', headers=archive_headers)
 assert cards.status_code == 200 and cards.json()[0]['id'] == archive_fixture['id']
-assert projection_requests == [False, False]
+assert projection_requests == [False, True]
 # Advance through 100 anonymous rows before a named speaker. The continuation
 # represents the scanned source position even when a filtered page is empty.
 from copy import deepcopy
@@ -223,6 +223,23 @@ with patch_notes.object(local_recording_rows, 'read_local_archive_page', speaker
     assert last.status_code == 200 and len(last.json()) == 1
     assert last.json()[0]['external_data']['local_transcript']['participants']['person_ids'] == ['friend']
     assert last.headers['x-omi-next-offset'] == '101' and last.headers['x-omi-has-more'] == 'false'
+# A lost file must not hide healthy cards. A filtered result cannot identify its speakers.
+from fastapi import HTTPException
+def damaged_page(*args, **kwargs):
+    return [dict(archive_fixture, external_data={'local_transcript': {'segment_storage': 'result-file'}}),
+            dict(archive_fixture, transcript_segments=[{'person_id': 'friend'}])], False
+def damaged_detail(row, owner):
+    if row.get('external_data'):
+        raise HTTPException(503, 'Full local transcript unavailable')
+    return row
+with patch_notes.object(local_recording_rows, 'read_local_archive_page', damaged_page), \
+     patch_notes.object(main.conversations, '_paired_detail', damaged_detail):
+    page = client.get('/v1/conversations?list_fields_only=true', headers=archive_headers)
+    assert page.status_code == 200 and len(page.json()) == 2
+    assert 'x-omi-list-truncated' not in page.headers
+    page = client.get('/v1/conversations?list_fields_only=true&local_speaker=friend', headers=archive_headers)
+    assert page.status_code == 200 and len(page.json()) == 1
+    assert page.headers['x-omi-next-offset'] == '2' and page.headers['x-omi-list-truncated'] == 'true'
 cut_archive = client.get('/v1/conversations?limit=1&offset=1', headers=archive_headers)
 assert cut_archive.status_code == 200 and cut_archive.json() == []
 assert cut_archive.headers['X-Omi-List-Truncated'] == 'true'

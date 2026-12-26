@@ -105,6 +105,9 @@ def test_publication_wont_overwrite_manual_assignments_or_checked_raw(tmp_path, 
     def run():
         return conversations._publish_local_voices.to_wrap(tx, uid, model.id, 'v', 'model', targets, lambda: False)
     assert run() == 2
+    def participants():
+        return transcript.read_participants(stored['local_voice_participants'], uid)
+    assert participants() == {'self': True, 'person_ids': ['friend'], 'unknown': False}
     def read():
         row = conversations._prepare_conversation_for_read(dict(stored), uid)
         return transcript.hydrate_grouped_transcript(row, transcript.local_transcript_root(), uid)['transcript_segments']
@@ -120,6 +123,7 @@ def test_publication_wont_overwrite_manual_assignments_or_checked_raw(tmp_path, 
                 stored[k] = v
     tx.update.side_effect = apply
     assert conversations._patch_local_recording.to_wrap(tx, uid, model.id, 'speaker', {a: before}, cleared, None)[0] == 'ok'
+    assert participants() == {'self': False, 'person_ids': ['friend'], 'unknown': True}
     assert run() == 1
     assert [(s['is_user'], s['person_id']) for s in read()] == [(False, None), (False, 'friend')]
     from models.conversation import Conversation
@@ -231,6 +235,23 @@ def test_new_import_job_survives_temporary_worker_capacity(monkeypatch):
     assert jobs.run_one(lambda: False)
     assert tx.update.call_count == 1  # Successful inference publishes its own atomic completion receipt.
     infer.assert_called_with('fixture', doc.id, None, expected_token='a', stopped=infer.call_args.kwargs['stopped'])
+
+    # Enrollment during backoff should rebase only automatic work, never an explicit request.
+    infer.side_effect = jobs.profiles.VoiceConflict('voice_profiles_changed')
+    current = MagicMock(return_value='b')
+    monkeypatch.setattr(jobs.profiles, 'active_generation', current)
+    assert jobs.run_one(lambda: False)
+    current.assert_called_once_with('fixture', transaction=tx)
+    assert source['local_voice_generation'] == 'b' and source['local_voice_attempts'] == 0
+    assert source['local_voice_due'] > 0 and source['local_voice_job'] == 'pending'
+    assert jobs.run_one(lambda: False) and tx.update.call_count == 2  # Old worker cannot overwrite new job.
+    source['local_voice_request_revision'] = 'manual'
+    doc.to_dict.return_value = source.copy()
+    assert jobs.run_one(lambda: False) and source['local_voice_job'] == 'changed'
+    source.update(local_voice_job="pending", local_voice_request_revision=None, local_voice_attempts=0)
+    doc.to_dict.return_value = source.copy()
+    current.return_value = None
+    assert jobs.run_one(lambda: False) and source['local_voice_job'] is jobs.firestore.DELETE_FIELD
 
 
 def test_duplicate_reruns_share_job_and_fenced_completion_receipt(monkeypatch):
