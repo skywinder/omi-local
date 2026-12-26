@@ -107,6 +107,16 @@ class PairedArchiveProvider extends ChangeNotifier {
     await _refreshFilter();
   }
 
+  bool get hasTemporaryFilters => _starredOnly || _archivedOnly || folder != null || speaker != null || category != null;
+
+  Future<void> clearTemporaryFilters() async {
+    if (_disposed || busy) return;
+    _starredOnly = _archivedOnly = false;
+    folder = null;
+    category = speaker = null;
+    await _refreshFilter();
+  }
+
   bool get starredOnly => _starredOnly;
   bool get archivedOnly => _archivedOnly;
   Future<void> refresh() => _load(append: false);
@@ -304,7 +314,7 @@ class PairedArchiveProvider extends ChangeNotifier {
       if (_disposed) return;
       if (_library.voiceProfilesAvailable && !_peopleLoaded) unawaited(loadPeople());
       if (!_library.recordingArchive) _archivedOnly = false;
-      final refreshDepth = append || automatic ? 0 : _offset;
+      final refreshDepth = append || automatic || speaker != null ? 0 : _offset;
       var offset = append ? _offset : 0;
       var hasMore = false, pagePartial = false;
       var pages = 0;
@@ -320,7 +330,7 @@ class PairedArchiveProvider extends ChangeNotifier {
         offset += page.consumed;
         hasMore = page.more && page.consumed > 0;
         pagePartial |= page.partial;
-      } while (hasMore && (offset < refreshDepth || (speaker != null && rows.isEmpty && pages < 10)));
+      } while (hasMore && (offset < refreshDepth || (speaker != null && rows.isEmpty && !pagePartial && pages < 3)));
 
       // Keep the visible archive if a later page of the refresh fails.
       if (!append) {
@@ -469,13 +479,41 @@ class PairedArchiveFeed extends StatelessWidget {
           onRetry: archive.refresh,
         );
       }
-      return OmiEmptyState(
-        icon: Icons.forum_rounded,
-        title: archive.visibility.active
-            ? pairedSettingsLabel(context, 'archiveVisibilityEmpty')
-            : archive.archivedOnly
-            ? pairedSettingsLabel(context, 'recordingArchiveEmpty')
-            : l.noConversationsYet,
+      final temporary = archive.hasTemporaryFilters;
+      final filtered = temporary || archive.visibility.active;
+      final archiveOnly = archive.archivedOnly && !archive.starredOnly && archive.category == null &&
+          archive.folder == null && archive.speaker == null && !archive.visibility.active;
+      return RefreshIndicator(
+        onRefresh: archive.refresh,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: OmiEmptyState(
+                icon: filtered ? Icons.filter_alt_outlined : Icons.forum_rounded,
+                title: archiveOnly
+                    ? pairedSettingsLabel(context, 'recordingArchiveEmpty')
+                    : filtered
+                    ? pairedSettingsLabel(context, 'archiveVisibilityEmpty')
+                    : l.noConversationsYet,
+                action: Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (temporary)
+                      TextButton(
+                        onPressed: archive.clearTemporaryFilters,
+                        child: Text(pairedSettingsLabel(context, 'archiveClearSelection')),
+                      ),
+                    if (archive.visibility.active)
+                      TextButton(onPressed: () => archive.changeVisibility(context), child: Text(l.filters)),
+                    if (!filtered) TextButton(onPressed: archive.refresh, child: Text(l.refresh)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       );
     }
     return Column(
@@ -499,6 +537,9 @@ class PairedArchiveFeed extends StatelessWidget {
               itemBuilder: (context, index) {
                 if (index == entries.length) {
                   if (error != null) return const SizedBox.shrink();
+                  if (archive.speaker != null && !archive.busy) {
+                    return Center(child: TextButton(onPressed: archive.loadMore, child: Text(l.showMore)));
+                  }
                   // A short filtered page reaches this footer without a scroll.
                   if (!archive.busy) {
                     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -688,9 +729,22 @@ class _ArchiveRow extends StatelessWidget {
                   ),
                 ),
                 if (selected != null)
-                  Icon(selected! ? Icons.check_box : Icons.check_box_outline_blank)
-                else if (row.starred)
-                  Icon(Icons.star, size: 17, color: NextAccent.amber.of(context), semanticLabel: context.l10n.starred),
+                  Icon(
+                    row.isLocked || row.status != ConversationStatus.completed
+                        ? Icons.block
+                        : selected! ? Icons.check_box : Icons.check_box_outline_blank,
+                  )
+                else ...[
+                  if (row.starred)
+                    Icon(Icons.star, size: 17, color: NextAccent.amber.of(context), semanticLabel: context.l10n.starred),
+                  if (onHold != null)
+                    IconButton(
+                      key: ValueKey('archive-actions-${row.id}'),
+                      tooltip: '${context.l10n.moreOptions} · ${row.structured.title}',
+                      onPressed: onHold,
+                      icon: const Icon(Icons.more_horiz),
+                    ),
+                ],
               ],
             ),
           ),

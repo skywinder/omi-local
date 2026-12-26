@@ -225,6 +225,33 @@ void main() {
     archive.dispose();
   });
 
+  testWidgets('empty speaker scans pause after three pages until the user requests more', (tester) async {
+    final row = _row(_firstId, 'Example', DateTime.utc(2026));
+    final library = _ArchiveLibrary(
+      (offset) async => offset < 300
+          ? (rows: <ServerConversation>[], consumed: 100, partial: false, more: true)
+          : (rows: <ServerConversation>[row], consumed: 1, partial: false, more: false),
+      row,
+    )..voiceProfilesAvailable = true;
+    addTearDown(library.close);
+    final archive = PairedArchiveProvider(library);
+    addTearDown(archive.dispose);
+    await archive.filterSpeaker('self');
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(body: ListenableBuilder(
+        listenable: archive,
+        builder: (context, _) => PairedArchiveFeed(archive: archive, onOpen: (_) {}, errorText: (context, error) => 'error'),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    expect(library.offsets, [0, 100, 200]);
+    await tester.tap(find.byType(TextButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Example'), findsOneWidget);
+    expect(library.offsets.last, 300);
+  });
+
   testWidgets('visibility filters keep exact threshold, audio without text and prefs for this pairing', (tester) async {
     final start = DateTime.utc(2026);
     final short = _row(_firstId, '', start, localState: 'saved', recording: {'duration_seconds': 9.99});

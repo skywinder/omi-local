@@ -174,8 +174,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Goals'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add Goal'));

@@ -235,6 +235,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('archive controls wrap within 320 logical pixels at double text size in RTL', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final library = _EditableLibrary()
+      ..recordingArchive = true
+      ..voiceProfilesAvailable = true;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: Directionality(textDirection: TextDirection.rtl, child: child!),
+        ),
+        home: LocalNextLibraryPage(library: library),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final key in ['archived', 'starred', 'category', 'people', 'visibility']) {
+      final rect = tester.getRect(find.byKey(ValueKey('archive-$key')));
+      expect(rect.height, greaterThanOrEqualTo(48));
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(320));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('long press edits favorites, handles stale edits, archives and restores from the list', (tester) async {
     final library = _EditableLibrary()..recordingArchive = true;
     addTearDown(library.close);
@@ -340,6 +369,31 @@ void main() {
     expect(find.text('Share Audio'), findsNothing);
   });
 
+  testWidgets('folder selection filters the archive and clearing temporary filters restores rows', (tester) async {
+    final library = _ManagedLibrary();
+    addTearDown(library.close);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: LocalNextLibraryPage(library: library),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('archive-actions-$_id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to favorites'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _menu(tester, 'Manage folders');
+    await tester.tap(find.widgetWithText(ListTile, 'first'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsNothing);
+    expect(find.widgetWithText(InputChip, 'first'), findsOneWidget);
+    expect(find.text('No recordings match these filters'), findsOneWidget);
+    await tester.tap(find.text('Clear temporary filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsOneWidget);
+    expect(find.byType(InputChip), findsNothing);
+  });
+
   testWidgets('bulk folder control moves selected rows and confirms folder removal without removing the row', (
     tester,
   ) async {
@@ -431,6 +485,10 @@ void main() {
     await tester.tap(find.text('No Folder'));
     await tester.pumpAndSettle();
     await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Original title'), findsNothing);
+    expect(find.text('No recordings match these filters'), findsOneWidget);
+    await tester.tap(find.byTooltip('All recordings'));
     await tester.pumpAndSettle();
     expect(find.text('Original title'), findsOneWidget);
     expect(library.requests, [

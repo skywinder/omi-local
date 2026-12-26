@@ -6,6 +6,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/local_next/paired_library.dart';
 import 'package:omi/local_next/recording_page.dart';
 import 'package:omi/local_next/voice_profiles_page.dart';
+import 'package:omi/local_next/voice_index_page.dart';
 
 const _id = '00000000-0000-4000-8000-000000000001';
 const _part = '00000000-0000-4000-8000-000000000002';
@@ -16,6 +17,18 @@ class _VoiceLibrary extends PairedLibrary {
   final samples = <String, int>{};
   final writes = <(String, List<String>, String)>[];
   var outdated = false;
+  String indexState = 'idle';
+  int starts = 0;
+
+  @override
+  Future<Map<String, dynamic>> voiceIndex({bool start = false}) async {
+    if (start) {
+      starts++;
+      if (samples.isEmpty) throw VoiceProfileFailure.stale;
+      indexState = 'running';
+    }
+    return {'status': indexState};
+  }
 
   @override
   Future<List<Person>> readLocalPeople() async => [
@@ -74,6 +87,35 @@ class _VoiceLibrary extends PairedLibrary {
 }
 
 void main() {
+  testWidgets('archive recognition recovers from unknown status and missing samples without restarting a scan', (tester) async {
+    final library = _VoiceLibrary()..indexState = 'future-state';
+    addTearDown(library.close);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: VoiceIndexPage(library: library),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Start scan'), findsNothing);
+    library.indexState = 'idle';
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start scan'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Add a sample'), findsOneWidget);
+    library.samples['self'] = 1;
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start scan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Running'), findsOneWidget);
+    expect(find.text('Start scan'), findsNothing);
+    library.indexState = 'completed';
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(library.starts, 2);
+    expect(find.text('Start scan'), findsOneWidget);
+  });
+
   testWidgets('review saved samples and identify unavailable legacy sources', (tester) async {
     final library = _VoiceLibrary()..samples['self'] = 2;
     addTearDown(library.close);

@@ -129,7 +129,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { voiceIndex, voices, refresh, offline, tasks, recaps, goals, memories, folders, select, about }
+enum _ArchiveAction { voiceIndex, voices, refresh, offline, folders, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -292,17 +292,24 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
   void _select(String id) {
     final selection = _selection;
     final row = _archive.rowById(id);
-    if (_selectionBusy ||
-        selection == null ||
-        row == null ||
-        row.status != ConversationStatus.completed ||
-        row.isLocked) {
+    if (_selectionBusy || selection == null || row == null) return;
+    final removing = selection.containsKey(id);
+    final limit = widget.library.folderManagementAvailable ? 100 : 8;
+    final reason = row.status != ConversationStatus.completed || row.isLocked
+        ? 'archiveSelectionUnavailable'
+        : selection.length >= limit
+        ? (limit == 8 ? 'archiveCategoryLimit' : 'archiveSelectionLimit')
+        : null;
+    if (!removing && reason != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(pairedSettingsLabel(context, reason))));
       return;
     }
     setState(() {
       if (selection.containsKey(id)) {
         selection.remove(id);
-      } else if (selection.length < 100) {
+      } else {
         selection[id] = row.folderId;
       }
     });
@@ -367,7 +374,6 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     _archive = PairedArchiveProvider(widget.library, canRefreshRecordings: _canRefreshRecordings)
       ..addListener(_changed);
     _archive.refresh();
-    unawaited(_archive.loadPeople());
     _watchServer();
   }
 
@@ -418,10 +424,54 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     final serverName = widget.serverName ?? library.origin.authority;
     void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     void openOfflineRecordings() => open(OfflineRecordingsPage(library: library, downloads: _offlineDownloads));
-    void manageFolders() => unawaited(
-      pickLocalFolder(context, library, moving: false, onDelete: (_) => archive.refreshAfterArchiveEdit()),
-    );
+    Future<void> manageFolders() async {
+      final choice = await pickLocalFolder(
+        context,
+        library,
+        moving: false,
+        onRename: archive.renameFolder,
+        onDelete: (id) => archive.refreshAfterArchiveEdit(deletedFolderId: id),
+      );
+      if (mounted && identical(archive, _archive) && choice != null) await archive.filterFolder(choice.folder);
+    }
+
+    final destinations = [
+      if (library.tasksAvailable)
+        (Icons.checklist, l.tasks, () => open(LocalTasksPage(library: library, reminders: widget.reminders))),
+      if (library.dailyRecapsAvailable)
+        (Icons.today_outlined, l.dailyRecaps, () => open(DailyRecapsPage(library: library))),
+      if (library.memoriesAvailable)
+        (Icons.bookmarks_outlined, pairedSettingsLabel(context, 'memoryTitle'), () => open(LocalMemoriesPage(library: library))),
+      if (library.goalsAvailable)
+        (Icons.flag_outlined, l.goals, () => open(LocalGoalsPage(library: library))),
+    ];
     return Scaffold(
+      bottomNavigationBar: destinations.isEmpty || selection != null
+          ? null
+          : SafeArea(
+              top: false,
+              child: Row(
+                children: [
+                  for (final (icon, label, show) in destinations)
+                    Expanded(
+                      child: Tooltip(
+                        message: label,
+                        excludeFromSemantics: true,
+                        child: TextButton(
+                          onPressed: show,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(icon, size: 22),
+                              Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
       appBar: AppBar(
         centerTitle: false,
         toolbarHeight: kToolbarHeight + (MediaQuery.textScalerOf(context).scale(24) - 24).clamp(0.0, 40.0),
@@ -475,23 +525,15 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             onSelected: (action) {
               switch (action) {
                 case _ArchiveAction.voiceIndex:
-            open(VoiceIndexPage(library: library));
-          case _ArchiveAction.voices:
+                  open(VoiceIndexPage(library: library));
+                case _ArchiveAction.voices:
                   open(VoiceProfilesPage(library: library));
                 case _ArchiveAction.refresh:
                   archive.refresh();
                 case _ArchiveAction.offline:
                   openOfflineRecordings();
-                case _ArchiveAction.tasks:
-                  open(LocalTasksPage(library: library, reminders: widget.reminders));
-                case _ArchiveAction.recaps:
-                  open(DailyRecapsPage(library: library));
-                case _ArchiveAction.memories:
-                  open(LocalMemoriesPage(library: library));
-                case _ArchiveAction.goals:
-                  open(LocalGoalsPage(library: library));
                 case _ArchiveAction.folders:
-                  manageFolders();
+                  unawaited(manageFolders());
                 case _ArchiveAction.select:
                   setState(() => _selection = {});
                 case _ArchiveAction.about:
@@ -508,14 +550,10 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                 PopupMenuItem(value: _ArchiveAction.voices, child: Text(pairedSettingsLabel(context, 'voiceProfiles'))),
               if (library.voiceProfilesAvailable)
                 PopupMenuItem(value: _ArchiveAction.voiceIndex, child: Text(pairedSettingsLabel(context, 'voiceIndex'))),
-              if (library.tasksAvailable) PopupMenuItem(value: _ArchiveAction.tasks, child: Text(l.tasks)),
-              if (library.dailyRecapsAvailable) PopupMenuItem(value: _ArchiveAction.recaps, child: Text(l.dailyRecaps)),
-              if (library.memoriesAvailable)
-                PopupMenuItem(value: _ArchiveAction.memories, child: Text(pairedSettingsLabel(context, 'memoryTitle'))),
-              if (library.goalsAvailable) PopupMenuItem(value: _ArchiveAction.goals, child: Text(l.goals)),
               if (library.foldersAvailable)
                 PopupMenuItem(
                   value: _ArchiveAction.folders,
+                  enabled: !archive.busy && selection == null,
                   child: Text(pairedSettingsLabel(context, 'localManageFolders')),
                 ),
               if ((library.folderManagementAvailable || library.categoryBackfill) && selection == null)
@@ -658,6 +696,16 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                 ),
               ],
             ),
+          if (selection == null && archive.folder != null)
+            InputChip(
+              avatar: const Icon(Icons.folder_outlined, size: 18),
+              label: Text(archive.folder!.name, overflow: TextOverflow.ellipsis),
+              onPressed: archive.busy ? null : manageFolders,
+              onDeleted: archive.busy ? null : () => archive.filterFolder(null),
+              deleteButtonTooltipMessage: pairedSettingsLabel(context, 'localAllFolders'),
+            ),
+          if (library.categoryBackfill && selection != null && selection.length > 8)
+            Text(pairedSettingsLabel(context, 'archiveCategoryLimit')),
           if (_selectionActivity == _ArchiveSelectionActivity.classify && selection != null)
             const LinearProgressIndicator(minHeight: 2),
           Expanded(
@@ -702,13 +750,13 @@ class _LibraryToolbar extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, box) {
-          final baseWidth = MediaQuery.textScalerOf(context).scale(12) * 4.7;
-          final width = (box.maxWidth / children.length).clamp(baseWidth, double.infinity);
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [for (final control in children) SizedBox(width: width, child: control)],
-            ),
+          final preferred = MediaQuery.textScalerOf(context).scale(74);
+          final columns = box.maxWidth >= preferred * children.length ? children.length : (children.length + 1) ~/ 2;
+          return Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              for (final control in children) SizedBox(width: box.maxWidth / columns, child: control),
+            ],
           );
         },
       ),
@@ -764,7 +812,7 @@ class _LibraryControl extends StatelessWidget {
                     Text(
                       label,
                       textAlign: TextAlign.center,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: color,

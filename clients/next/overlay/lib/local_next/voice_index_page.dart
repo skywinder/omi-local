@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/utils/l10n_extensions.dart';
+
 import 'paired_library.dart';
 import 'settings_labels.dart';
 
@@ -16,7 +18,7 @@ class VoiceIndexPage extends StatefulWidget {
 class _VoiceIndexPageState extends State<VoiceIndexPage> {
   Map<String, dynamic>? status;
   bool busy = false;
-  bool failed = false;
+  String? errorKey;
   Timer? timer;
 
   @override
@@ -33,17 +35,28 @@ class _VoiceIndexPageState extends State<VoiceIndexPage> {
 
   Future<void> refresh({bool start = false}) async {
     if (busy) return;
-    setState(() { busy = true; failed = false; });
+    timer?.cancel();
+    setState(() {
+      busy = true;
+      errorKey = null;
+    });
     try {
       final result = await widget.library.voiceIndex(start: start);
       if (!mounted) return;
+      if (!const {'idle', 'running', 'completed', 'failed'}.contains(result['status'])) {
+        throw VoiceProfileFailure.unavailable;
+      }
       setState(() => status = result);
-      timer?.cancel();
       if (result['status'] == 'running') {
         timer = Timer(const Duration(seconds: 5), () => refresh());
       }
-    } catch (_) {
-      if (mounted) setState(() => failed = true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          status = null;
+          errorKey = start && error == VoiceProfileFailure.stale ? 'voiceNoProfiles' : 'voiceUnavailable';
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -55,7 +68,10 @@ class _VoiceIndexPageState extends State<VoiceIndexPage> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (failed) Text(pairedSettingsLabel(context, 'voiceUnavailable')),
+        if (errorKey case final key?) ...[
+          Semantics(liveRegion: true, child: Text(pairedSettingsLabel(context, key))),
+          OutlinedButton(onPressed: refresh, child: Text(context.l10n.refresh)),
+        ],
         if (status != null) ...[
           for (final row in [
             ('voiceIndexStatus', 'status'),
@@ -63,13 +79,21 @@ class _VoiceIndexPageState extends State<VoiceIndexPage> {
             ('voiceIndexCompleted', 'completed'),
             ('voiceIndexFailed', 'failed'),
           ])
-            ListTile(title: Text(pairedSettingsLabel(context, row.$1)), trailing: Text(row.$2 == 'status' ? pairedSettingsLabel(context, 'voiceIndexState_${status![row.$2]}') : '${status![row.$2] ?? 0}')),
+            ListTile(
+              title: Text(pairedSettingsLabel(context, row.$1)),
+              trailing: Text(
+                row.$2 == 'status'
+                    ? pairedSettingsLabel(context, 'voiceIndexState_${status![row.$2]}')
+                    : '${status![row.$2] ?? 0}',
+              ),
+            ),
         ],
         if (busy) const LinearProgressIndicator(),
-        FilledButton(
-          onPressed: busy ? null : () => refresh(start: true),
-          child: Text(pairedSettingsLabel(context, 'voiceIndexStart')),
-        ),
+        if (status != null && status!['status'] != 'running')
+          FilledButton(
+            onPressed: busy ? null : () => refresh(start: true),
+            child: Text(pairedSettingsLabel(context, 'voiceIndexStart')),
+          ),
       ],
     ),
   );

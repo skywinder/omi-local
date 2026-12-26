@@ -1051,7 +1051,7 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                   context,
                   'voiceMatched',
                 ).replaceFirst('{count}', '${voice?['voice_matched_segments']}'),
-                'changed' => pairedSettingsLabel(context, 'voiceStale'),
+                'changed' => pairedSettingsLabel(context, 'voiceJobChanged'),
                 'unavailable' => pairedSettingsLabel(context, 'voiceUnavailable'),
                 _ => null,
               }
@@ -1070,7 +1070,7 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                 PopupMenuButton<_RecordingEditAction>(
                   key: _menu,
                   enabled: !opening && !_editing,
-                  icon: Icon(loaded.row.starred ? Icons.star : Icons.more_horiz),
+                  icon: const Icon(Icons.more_horiz),
                   onSelected: (action) => switch (action) {
                     _RecordingEditAction.voiceSample => _voiceAction(loaded, enroll: true),
                     _RecordingEditAction.recognize => _voiceAction(loaded, enroll: false),
