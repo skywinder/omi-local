@@ -261,7 +261,20 @@ void main() {
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(320));
     }
-    expect(tester.takeException(), isNull);
+    for (final starred in [false, true]) {
+      if (starred) {
+        await tester.tap(find.byKey(const ValueKey('archive-actions-$_id')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add to favorites'));
+        await tester.pumpAndSettle();
+        expect(library.starred, isTrue);
+      }
+      final title = tester.getRect(find.text('Original title'));
+      final time = tester.getRect(find.byKey(const ValueKey('archive-row-time')));
+      expect(time.top, greaterThanOrEqualTo(title.bottom));
+      expect(title.width, greaterThan(100));
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('long press edits favorites, handles stale edits, archives and restores from the list', (tester) async {

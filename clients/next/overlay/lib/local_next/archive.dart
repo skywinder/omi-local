@@ -652,17 +652,17 @@ class _ArchiveRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      OverflowBar(
+                        alignment: MainAxisAlignment.spaceBetween,
+                        overflowAlignment: OverflowBarAlignment.end,
+                        spacing: 8,
                         children: [
-                          Expanded(
-                            child: Text(
-                              recordingTitle(context, row),
-                              style: Theme.of(context).textTheme.titleMedium,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                          Text(
+                            recordingTitle(context, row),
+                            style: Theme.of(context).textTheme.titleMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(width: 8),
                           Text(time, key: const ValueKey('archive-row-time'), style: detailsStyle),
                         ],
                       ),
@@ -729,11 +729,9 @@ class _ArchiveRow extends StatelessWidget {
                   ),
                 ),
                 if (selected != null)
-                  Icon(
-                    row.isLocked || row.status != ConversationStatus.completed
-                        ? Icons.block
-                        : selected! ? Icons.check_box : Icons.check_box_outline_blank,
-                  )
+                  row.isLocked || row.status != ConversationStatus.completed
+                      ? Icon(Icons.block, semanticLabel: pairedSettingsLabel(context, 'archiveSelectionUnavailable'))
+                      : Icon(selected! ? Icons.check_box : Icons.check_box_outline_blank)
                 else ...[
                   if (row.starred)
                     Icon(Icons.star, size: 17, color: NextAccent.amber.of(context), semanticLabel: context.l10n.starred),
