@@ -1070,6 +1070,7 @@ void main() {
       await tester.tap(muteControl);
       await tester.pumpAndSettle();
       expect(inputs.cv1.intent, Cv1CaptureIntent.muted);
+      expect(find.text('Phone capture paused. Pendant mute has not been confirmed.'), findsOneWidget);
       expect(find.byKey(const ValueKey('next-live-actions')), findsNothing);
       await tester.tap(find.descendant(of: strip, matching: find.byTooltip('Unmute')));
       await tester.pumpAndSettle();
@@ -1092,7 +1093,9 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('next-mute-unconfirmed')), findsOneWidget);
       expect(find.byIcon(Icons.mic_off), findsOneWidget);
-      expect(find.text('Pendant mute has not been confirmed.'), findsNothing);
+      expect(find.text('Phone capture paused. Pendant mute has not been confirmed.'), findsOneWidget);
+      expect(find.text('Muted'), findsNothing);
+      expect(find.text('Stop'), findsOneWidget);
       inputs.cv1.toggleMute();
       await tester.pump();
       for (final counter in [0, 1]) {
@@ -1262,6 +1265,33 @@ void main() {
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await inputs.close();
+      inputs.dispose();
+      journal.dispose();
+    }
+  });
+
+  testWidgets('microphone permission failure announces recovery without restarting capture', (tester) async {
+    final journal = _Journal();
+    final inputs = NextCaptureInputs(NextPhoneCapture(journal, 'fixture', _Microphone()), _Wire());
+    inputs.phone.problem = CaptureProblem.permission;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: _controlsScaffold(inputs),
+        ),
+      );
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.ancestor(
+        of: find.byTooltip('Open Settings'),
+        matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
+      ), findsWidgets);
+      expect(inputs.phone.active, isFalse);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      final closing = inputs.close();
+      await tester.pump();
+      await closing;
       inputs.dispose();
       journal.dispose();
     }
