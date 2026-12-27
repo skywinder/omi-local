@@ -7,7 +7,7 @@ the earlier `live-stt.json` remains a copy of the original settings.
 
 ## Monitoring in the web library
 
-Open `http://127.0.0.1:20001` on the Mac and select **Now**.
+Open `http://127.0.0.1:20001` on the Mac and select **Live**.
 The screen shows the actual audio source, received audio duration, live text,
 both STT states, and events. If the frame counter does not change for more than
 five seconds, a stream-paused message appears. Server transmission of live text
@@ -343,7 +343,7 @@ and long-session reliability remain unverified.
 
 ### Live diarization status
 
-The Mac library's **Now** view and the expanded **Local Mac** status card on
+The Mac library's **Live** view and the expanded **Local Mac** status card on
 iPhone show live speaker-label status separately from transcription and audio.
 The phone row is labeled **Instant speaker labels** (localized in the app).
 
