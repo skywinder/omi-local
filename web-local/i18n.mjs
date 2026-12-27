@@ -37,8 +37,8 @@ export function mountLanguage(doc, changed) {
       if (initial) {
         const original = node.nodeValue;
         const key = original.trim();
-        const build = /^ · Build (\d+)$/.exec(original);
-        if (build) bindings.set(node, () => ' · ' + t('Build {number}', {number: build[1]}));
+        const build = /^Build (\d+)$/.exec(original);
+        if (build) bindings.set(node, () => t('Build {number}', {number: build[1]}));
         else if (Object.hasOwn(ru, key)) bindings.set(node, () => original.replace(key, () => t(key)));
       }
       if (bindings.has(node)) node.nodeValue = resolve(bindings.get(node));
@@ -90,7 +90,7 @@ const ru = {
   "Open transcripts folder": "Открыть папку с расшифровками",
   "Recording workspace": "Работа с записью",
   "Workspace navigation": "Разделы",
-  "Live transcription": "Расшифровка в эфире",
+  "Live transcription": "Прямой эфир",
   "Live transcription settings": "Настройки расшифровки",
   "Settings sections": "Разделы настроек",
   "Providers": "Провайдеры",
@@ -101,6 +101,8 @@ const ru = {
   "Retry": "Повторить",
   "Delete recording": "Удалить запись",
   "Delete": "Удалить",
+  "Remove from favorites": "Убрать из избранного",
+  "Remove filter {name}": "Убрать фильтр «{name}»",
   "Add to favorites": "В избранное",
   "Processing stages": "Этапы обработки",
   "Summary": "Сводка",
@@ -301,8 +303,8 @@ const ru = {
   "No frames for at least 5 seconds": "Нет кадров 5 секунд или дольше",
   "Connecting…": "Подключаемся…",
   "Audio source": "Источник звука",
-  "Live STT": "Распознавание в эфире",
-  "Live speaker labels": "Участники в эфире",
+  "Live STT": "Речь в текст",
+  "Live speaker labels": "Участники",
   "After recording stops": "После завершения записи",
   "Checking status…": "Проверяем состояние…",
   "Speaker labeling": "Разметка участников",
@@ -320,7 +322,7 @@ const ru = {
   "Speaker labeling error": "Ошибка разметки участников",
   "Stream failed": "Ошибка потока",
   "Service unavailable": "Сервис недоступен",
-  "Labeled segments in this transcript: {count}": "Фрагментов с разметкой — {count}",
+  "Labeled segments: {count}": "Фрагментов с разметкой — {count}",
   "Labels cleared. Check text and audio status separately.": "Разметка удалена. Проверьте состояние текста и аудио по отдельности.",
   "Waiting for a result from this recording.": "Ожидаем результат для этой записи.",
   "Live speaker labels are disabled.": "Разметка участников в эфире отключена.",
@@ -333,8 +335,9 @@ const ru = {
   "No recent provider checks are available.": "Свежих проверок провайдеров нет.",
   "Available": "Доступно",
   "Check configuration": "Проверьте настройки",
-  "No active recording. Start recording on your phone or CV1 to see the live transcript here.": "Запись не идёт. Начните запись на телефоне или CV1, и здесь появится текст.",
-  "Server disconnected. Live text unavailable. Retrying.": "Нет связи с сервером. Текст недоступен. Подключаемся снова.",
+  "Transcript preview": "Здесь появятся реплики",
+  "Start recording on your phone or CV1 to see the transcript here.": "Начните запись на телефоне или CV1.",
+  "Live text unavailable. Retrying.": "Текст недоступен. Подключаемся снова.",
   "Draft": "Черновик",
   "Unknown speaker": "Неизвестный участник",
   "Previous text · unconfirmed": "Предыдущий текст · не подтверждён",
@@ -494,7 +497,7 @@ const ru = {
   "Profile deleted.": "Профиль удалён.",
   "Choose another provider before deleting this profile.": "Перед удалением профиля выберите другого провайдера.",
   "No providers for this category.": "В этой категории нет провайдеров.",
-  "Test connection checks reachability from Omi without sending recordings.": "Проверка связи выполняется с сервера Omi без отправки записей.",
+  "Test connection checks reachability from Omi without sending recordings.": "Сервер Omi проверяет связь без отправки записей.",
   "Refresh": "Обновить",
   "Reload providers": "Загрузить провайдеров снова",
   // Template editor

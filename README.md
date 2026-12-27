@@ -133,8 +133,14 @@ After setup, open the library from any directory in Terminal:
 omiloc
 ```
 
-The [audio library](http://127.0.0.1:20001/) is accessible only on your Mac. Select
-a recording to play it, or click a transcript segment to seek to that moment.
+The [audio library](http://127.0.0.1:20001/) is accessible only on your Mac.
+Recordings are grouped by day. Use **Filters** beside search to choose a
+category, set a minimum duration or hide silent and missing audio. Click the
+category chip to remove it without clearing other filters. **Folders** beside
+the recording count opens the shortcuts to the audio and transcript folders.
+
+Select a recording to play it, or click a transcript segment to seek to that moment.
+The star and archive buttons are next to the recording date.
 In an open transcript, type in **Find a phrase** to highlight a phrase.
 Use the arrows or Enter / Shift+Enter to browse matching turns. Playback stays
 at its current position until you click a turn.
@@ -143,6 +149,7 @@ New recordings and completed transcripts appear automatically.
 Use **EN / RU** in the header to switch between English (default) and Russian.
 The browser remembers the choice when local storage is available. It only
 changes the interface language. Recordings, transcripts and prompts stay intact.
+The library serves [Inter](web-local/assets/Inter-LICENSE.txt) and icons locally.
 
 On narrow screens, **Recordings** opens the full list. Select a recording to
 open its player and transcript. **Back to recordings** or the browser's Back

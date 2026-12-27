@@ -11,7 +11,7 @@ function shell(context, stored, blocked = false) {
   let change;
   const picker = {addEventListener(event, handler) { change = handler; }};
   const header = {nodeType: 3, nodeValue: ' Recordings '};
-  const build = {nodeType: 3, nodeValue: ' · Build 61'};
+  const build = {nodeType: 3, nodeValue: 'Build 61'};
   const button = {
     nodeType: 1, attributes: [],
     setAttribute(name, nodeValue) { this.attributes.push({name, nodeValue}); },
@@ -55,7 +55,7 @@ test('only UI labels switch in place, including generated attributes and build n
   ui.choose('ru');
   assert.equal(ui.saved(), 'ru');
   assert.equal(ui.header.nodeValue, ' Записи ');
-  assert.equal(ui.build.nodeValue, ' · Сборка 61');
+  assert.equal(ui.build.nodeValue, 'Сборка 61');
   assert.equal(ui.button.firstChild.nodeValue, 'Удалить');
   assert.equal(ui.button.attributes[0].nodeValue, 'Удалить запись');
   assert.equal(transcript.nodeValue, 'Delete');

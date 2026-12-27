@@ -1,3 +1,4 @@
+import {icon} from './icons.mjs';
 import {locale, setLabel, t} from './i18n.mjs';
 import {formatTime} from './player.mjs';
 
@@ -78,7 +79,9 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     const card = element('div', 'monitor-card');
     const value = element('strong', '', '—');
     const detail = element('span', '', 'Checking status…');
-    card.append(element('span', 'monitor-card-label', label), value, detail);
+    const caption = element('span', 'monitor-card-label');
+    caption.append(icon({audio: 'mic', live: 'wave', diarization: 'people', final: 'text'}[id]), element('span', '', label));
+    card.append(caption, value, detail);
     fields[id] = {value, detail};
     (id === 'final' ? afterRecording : cards).append(card);
   }
@@ -92,7 +95,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     return {id, item, status};
   });
   const transcriptHeading = element('div', 'transcript-heading');
-  transcriptHeading.append(element('h3', '', 'Transcript'));
+  transcriptHeading.append(icon('text'), element('h3', '', 'Transcript'));
   const text = element('div', 'live-draft');
   const journal = element('details', 'monitor-journal');
   const summary = element('summary', '', 'Events');
@@ -101,9 +104,13 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
   journal.append(summary, journalNote, events);
   const freshness = element('p', 'monitor-freshness');
   const diagnostics = element('details', 'monitor-journal monitor-diagnostics');
-  diagnostics.append(element('summary', '', 'Diagnostics'),
+  const diagnosticsLabel = element('summary');
+  diagnosticsLabel.append(icon('pulse'), element('span', '', 'Diagnostics'));
+  diagnostics.append(diagnosticsLabel,
     afterRecording, element('h3', '', 'Provider checks'), checks, services, journal, freshness);
-  root.append(title, ...(controls ? [controls] : []), cards, transcriptHeading, text, diagnostics);
+  const transcript = element('section', 'live-transcript');
+  transcript.append(transcriptHeading, text);
+  root.append(title, cards, transcript, ...(controls ? [controls] : []), diagnostics);
   let previous = null, lastProgress = Date.now(), lastDraft = '', lastEvents = '', timer;
   let streams = new Map(), indicators = [];
   let paused = false, request = null, generation = 0;
@@ -117,14 +124,16 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     const sessions = data.backend === 'ready' ? (data.sessions || []) : [];
     const live = data.live_transcript || {}, final = data.final_stt || {};
     setLabel(fields.live.value, () => live.provider || t('Live STT'));
-    setLabel(fields.live.detail, () => `${t(states[live.state] || 'Unknown')} · ${t('{count} text updates', {count: live.updates || 0})}`);
+    setLabel(fields.live.detail, () => [
+      t(states[live.state] || 'Unknown'), live.updates ? t('{count} text updates', {count: live.updates}) : '',
+    ].filter(Boolean).join(' · '));
     const diarization = data.diarization || {};
     const diarizationStates = {disabled: 'Disabled', ready: 'Service ready', busy: 'Service busy',
       pending: 'Enabled · waiting for labels', labeled: 'Labels received', degraded: 'Speaker labeling error',
       failed: 'Stream failed', unavailable: 'Service unavailable', unknown: 'Unknown'};
     setLabel(fields.diarization.value, diarizationStates[diarization.state] || 'Unknown');
     setLabel(fields.diarization.detail, diarization.state === 'labeled'
-      ? () => t('Labeled segments in this transcript: {count}', {count: diarization.labeled_segments || 0})
+      ? () => t('Labeled segments: {count}', {count: diarization.labeled_segments || 0})
       : diarization.state === 'degraded' ? 'Labels cleared. Check text and audio status separately.'
       : ['ready', 'busy', 'pending'].includes(diarization.state) ? 'Waiting for a result from this recording.'
       : diarization.state === 'disabled' ? 'Live speaker labels are disabled.'
@@ -156,9 +165,14 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
       lastDraft = draft;
       indicators = [];
       const fragment = document.createDocumentFragment();
-      if (!sessions.length) fragment.append(element('p', 'live-empty', data.backend === 'ready'
-        ? 'No active recording. Start recording on your phone or CV1 to see the live transcript here.'
-        : 'Server disconnected. Live text unavailable. Retrying.'));
+      if (!sessions.length) {
+        const empty = element('div', 'live-placeholder');
+        const online = data.backend === 'ready';
+        empty.append(icon('wave'), element('strong', '', online ? 'Transcript preview' : 'Server disconnected'),
+          element('p', '', online ? 'Start recording on your phone or CV1 to see the transcript here.'
+            : 'Live text unavailable. Retrying.'));
+        fragment.append(empty);
+      }
       for (const session of sessions) {
         const block = element('div', 'live-session');
         const header = element('header', 'live-session-header');
@@ -213,7 +227,10 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
       }
     }
     const sources = () => [...new Set((receiving.length ? receiving : sessions).map(liveSourceLabel))];
-    setLabel(fields.audio.value, () => sources().join(' + ') || t('No active recording'));
+    const idle = data.backend === 'ready' && data.capture?.state === 'idle' && !sessions.length;
+    setLabel(fields.audio.value, () => sources().join(' + ') || t(idle ? 'No active recording' : 'Unknown'));
+    fields.audio.detail.hidden = !sessions.length;
+    fields.diarization.detail.hidden = idle && diarization.state === 'ready';
     let sourceStatus = {label: activity.label, tone: badge.dataset.tone};
     if (receiving.length) {
       sourceStatus = {label: 'Receiving audio', tone: 'active'};
@@ -222,7 +239,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
       if (receiving.every(session => Number.isFinite(session.audio_seconds))) {
         details.push(formatTime(receiving.reduce((total, session) => total + session.audio_seconds, 0)));
       }
-      setLabel(fields.audio.detail, () => [t(sourceStatus.label), ...details, t('{count} frames', {count: frames})].join(' · '));
+      setLabel(fields.audio.detail, () => [...details, t('{count} frames', {count: frames})].join(' · '));
     } else {
       if (sessions.length && activity.tone !== 'error') sourceStatus = {label: 'Connected inputs', tone: 'waiting'};
       setLabel(fields.audio.detail, sourceStatus.label);

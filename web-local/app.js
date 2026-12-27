@@ -1,5 +1,6 @@
-import {locale, mountLanguage, setLabel, t} from './i18n.mjs';
-import {mountRecordingSummary} from '/recording-summary.mjs';
+import {icon} from './icons.mjs';
+import {locale, mountLanguage, setAttributeLabel, setLabel, t} from './i18n.mjs';
+import {mountRecordingSummary, summaryStatus} from '/recording-summary.mjs';
 import {mountLiveTuning} from './live-tuning.mjs';
 import {formatTime, segmentAt, seekTo, playFrom, speakerBadge, findTurns} from '/player.mjs';
 import {mountLiveMonitor} from '/live.mjs';
@@ -56,10 +57,10 @@ function localDate(options) {
   return {en, ru, format: date => (locale() === 'ru-RU' ? ru : en).format(date)};
 }
 const dayFormat = localDate({day: 'numeric', month: 'long', year: 'numeric'});
-const cardDate = localDate({day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 const detailDate = localDate({weekday: 'short', day: 'numeric', month: 'long', year: 'numeric',
   hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset'});
-const mobileDate = localDate({day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+const displayDate = localDate({day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+const mobileDate = localDate({day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 const timeFormat = localDate({hour: '2-digit', minute: '2-digit'});
 const isoDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit'});
 const day = value => dayFormat.format(new Date(value));
@@ -80,11 +81,19 @@ function sourceLabel(record) {
 }
 
 function renderRecordingInfo(record) {
-  recordingTime($('recording-date'), record.started_at, mobile.matches ? mobileDate : detailDate);
+  recordingTime($('recording-date'), record.started_at, mobile.matches ? mobileDate : displayDate);
   $('recording-date').title = detailDate.format(new Date(record.started_at));
-  $('player-title').textContent = [sourceLabel(record), hour(record.started_at)].filter(Boolean).join(' · ');
-  const facts = [sourceLabel(record), formatTime(record.duration), t(statuses[record.status])];
-  $('recording-meta').replaceChildren(...facts.filter(Boolean).map(value => node('span', 'meta-pill', value)));
+  const info = $('recording-meta');
+  const source = node('span', 'recording-source');
+  source.append(icon('mic'), node('span', '', sourceLabel(record)));
+  const duration = node('span', 'recording-duration');
+  duration.append(icon('clock'), node('span', '', formatTime(record.duration)));
+  info.replaceChildren(source, duration);
+  if (statuses[record.status]) {
+    const status = node('span', 'recording-state', t(statuses[record.status]));
+    status.dataset.status = record.status;
+    info.append(status);
+  }
 }
 
 function showView(view = state.view) {
@@ -193,26 +202,36 @@ function renderList() {
     button.setAttribute('aria-pressed', String(state.selected === r.id));
     button.dataset.recordingId = r.id;
     if (r.id === focusedId) replacement = button;
-    const top = node('span', 'recording-top');
-    top.append(recordingTime(node('time', 'recording-time'), r.started_at, cardDate),
-      node('span', 'recording-length', formatTime(r.duration)));
     const title = node('span', 'recording-name');
     if (r.note?.emoji) title.append(node('span', 'recording-emoji', r.note.emoji));
-    title.append(node('span', '', r.summary?.title || t('Untitled recording')));
-    const bottom = node('span', 'recording-bottom');
-    for (const label of [sourceLabel(r), categoryLabel(r.note?.category)].filter(Boolean)) {
-      bottom.append(node('span', 'source', label));
-    }
-    const status = processingFailure(r) || t(statuses[r.status]);
-    if (status && r.status !== 'ready') bottom.append(node('span', 'recording-status', status));
+    title.append(node('span', 'recording-label', r.summary?.title || t('Untitled recording')));
     if (r.note?.starred) {
-      const star = node('span', 'favorite-mark', '★');
+      const star = node('span', 'favorite-mark');
       star.setAttribute('aria-label', t('Favorited'));
+      star.append(icon('star'));
       title.append(star);
     }
-    button.append(top, title);
+    const time = recordingTime(node('time', 'recording-time'), r.started_at, timeFormat);
+    time.title = detailDate.format(new Date(r.started_at));
+    button.append(title, time);
     if (r.preview) button.append(node('span', 'recording-preview', r.preview));
-    if (bottom.childElementCount) button.append(bottom);
+
+    const bottom = node('span', 'recording-bottom');
+    if (r.note?.category && categories.has(r.note.category)) {
+      bottom.append(node('span', 'recording-category', t(categories.get(r.note.category)[1])));
+    }
+    const source = node('span', 'source');
+    source.append(icon('mic'), node('span', '', sourceLabel(r)));
+    const length = node('span', 'recording-length');
+    length.append(icon('clock'), node('span', '', formatTime(r.duration)));
+    bottom.append(source, length);
+    button.append(bottom);
+    const status = processingFailure(r) || t(statuses[r.status]);
+    if (status && r.status !== 'ready') {
+      const notice = node('span', 'recording-status', status);
+      notice.dataset.status = r.status;
+      button.append(notice);
+    }
     button.addEventListener('click', () => openRecording(r.id, button));
     fragment.append(button);
   }
@@ -233,9 +252,13 @@ function noteFeedback(text = '') {
 function renderNoteActions() {
   const note = state.detail?.note;
   $('note-actions').hidden = !note;
-  setLabel($('note-star'), note?.starred ? 'Favorited' : 'Add to favorites');
+  $('category-control').hidden = !note;
+  for (const attr of ['aria-label', 'title']) {
+    setAttributeLabel($('note-star'), attr, note?.starred ? 'Remove from favorites' : 'Add to favorites');
+    setAttributeLabel($('note-archive'), attr, note?.archived ? 'Restore from archive' : 'Archive');
+  }
   $('note-star').setAttribute('aria-pressed', String(note?.starred === true));
-  setLabel($('note-archive'), note?.archived ? 'Restore from archive' : 'Archive');
+  $('note-archive').dataset.archived = String(!!note?.archived);
   $('note-category').value = categories.has(note?.category) ? note.category : 'other';
   for (const id of ['note-star', 'note-archive', 'note-category']) {
     $(id).disabled = state.noteWrite || state.detail?.notes_unavailable === true;
@@ -274,6 +297,10 @@ async function changeNote(field, value) {
 }
 
 const turnQuery = $('turn-query');
+// Keep search results reachable below the player, including when its controls wrap.
+new ResizeObserver(([entry]) => {
+  $('recording-detail').style.setProperty('--player-height', entry.target.offsetHeight + 'px');
+}).observe($('player'));
 let turnMatches = [], turnPosition = 0, turnButtons = [], highlightedPhrase;
 
 function showTurnMatch(scroll) {
@@ -328,15 +355,15 @@ function renderTranscript(record) {
     const button = node('button', 'segment');
     const speaker = speakerBadge(segment);
     button.setAttribute('aria-label', [speaker.label, t('Play from {time}: {phrase}', {time: formatTime(segment.start), phrase: segment.text})].filter(Boolean).join('. '));
-    button.append(node('span', 'segment-time', formatTime(segment.start)));
-    const content = node('span', '');
+    const time = node('span', 'segment-time');
+    time.append(icon('play'), node('span', '', formatTime(segment.start)));
+    button.append(time);
     if (speaker.label) {
       const badge = node('span', 'segment-speaker', speaker.label);
       badge.dataset.speaker = speaker.tone;
-      content.append(badge);
+      button.append(badge);
     }
-    content.append(node('span', 'segment-text', segment.text));
-    button.append(content);
+    button.append(node('span', 'segment-text', segment.text));
     button.addEventListener('click', async () => {
       message();
       try { await playFrom(audio, segment.start, record.duration); syncPlayer(); }
@@ -365,7 +392,11 @@ function renderRecap(record) {
 }
 
 function syncRecap(id, options) {
-  if (state.detail?.id !== id || typeof options.overview !== 'string') return;
+  if (state.detail?.id !== id) return;
+  const progress = $('summary-progress');
+  progress.hidden = !['queued', 'failed'].includes(options.job?.state);
+  if (!progress.hidden) setLabel(progress, () => summaryStatus(options.job));
+  if (typeof options.overview !== 'string') return;
   if (state.detail.summary_current) {
     if (state.detail.summary?.overview !== options.overview) refresh();
     return;
@@ -377,6 +408,9 @@ function syncRecap(id, options) {
 async function select(id, open = true) {
   const request = ++state.request;
   summaryControls.open(null);
+  $('summary-progress').hidden = true;
+  $('summary-options').hidden = true;
+  $('summary-options').open = false;
   turnQuery.value = '';
   turnMatches = [];
   audio.pause();
@@ -411,6 +445,7 @@ async function select(id, open = true) {
     renderTranscript(record);
     $('recording-detail').scrollTop = 0;
     if (focusTitle) $('recording-title').focus({preventScroll: true});
+    $('summary-options').hidden = !record.summary_editable;
     summaryControls.open(record.summary_editable ? id : null);
   } catch {
     if (request !== state.request) return;
@@ -432,10 +467,13 @@ function refreshLanguage() {
 }
 
 function syncPlayer() {
-  $('play').textContent = audio.paused ? '▶' : 'Ⅱ';
+  $('play').dataset.playing = String(!audio.paused);
   $('play').setAttribute('aria-label', t(audio.paused ? 'Play' : 'Pause'));
   $('elapsed').textContent = formatTime(audio.currentTime);
-  if (document.activeElement !== $('seek')) $('seek').value = audio.currentTime;
+  const seek = $('seek');
+  seek.value = audio.currentTime;
+  const fraction = seek.max > 0 ? Math.min(1, Number(seek.value) / seek.max) : 0;
+  seek.style.setProperty('--played', 100 * fraction + '%');
   const active = segmentAt(state.detail?.segments || [], audio.currentTime);
   if (active !== state.active) {
     const buttons = $('transcript').querySelectorAll('.segment');
@@ -586,25 +624,35 @@ for (const [name, key] of [['archive', 'archived'], ['favorites', 'favorites'], 
 }
 const visibilityDialog = $('visibility-dialog');
 const visibilityButton = $('filter-visibility');
-function fillVisibilityForm(values) {
+function fillVisibilityForm(values, category = '') {
+  $('filter-category').value = category;
   $('filter-minimum-duration').value = values.minimumSeconds;
   $('filter-no-audio').checked = values.hideWithoutAudio;
   $('filter-no-speech').checked = values.hideNoSpeech;
 }
 function syncVisibilityButton() {
-  const count = Number(visibility.minimumSeconds > 0) + Number(visibility.hideWithoutAudio) + Number(visibility.hideNoSpeech);
+  const count = Number(visibility.minimumSeconds > 0) + Number(visibility.hideWithoutAudio) + Number(visibility.hideNoSpeech) + Number(!!state.category);
   visibilityButton.classList.toggle('selected', count > 0);
-  visibilityButton.textContent = count ? `${t('Filters')} (${count})` : t('Filters');
+  visibilityButton.setAttribute('aria-label', count ? `${t('Filters')} (${count})` : t('Filters'));
+  $('filter-count').textContent = count;
+  $('filter-count').hidden = !count;
+  $('clear-category').hidden = !state.category;
+  if (state.category) {
+    const name = t(categories.get(state.category)[1]);
+    $('selected-category').textContent = name;
+    $('clear-category').setAttribute('aria-label', t('Remove filter {name}', {name}));
+  }
 }
 syncVisibilityButton();
 visibilityButton.addEventListener('click', () => {
-  fillVisibilityForm(visibility);
+  fillVisibilityForm(visibility, state.category);
   visibilityDialog.showModal();
 });
 $('filter-reset').addEventListener('click', () => fillVisibilityForm(defaultVisibility));
 $('filter-cancel').addEventListener('click', () => visibilityDialog.close());
 $('visibility-form').addEventListener('submit', event => {
   event.preventDefault();
+  state.category = $('filter-category').value;
   visibility = {
     minimumSeconds: $('filter-minimum-duration').valueAsNumber,
     hideWithoutAudio: $('filter-no-audio').checked,
@@ -618,12 +666,18 @@ $('visibility-form').addEventListener('submit', event => {
 for (const key of categories.keys()) {
   for (const id of ['filter-category', 'note-category']) {
     const option = node('option');
-    setLabel(option, () => categoryLabel(key));
+    setLabel(option, () => t(categories.get(key)[1]));
     option.value = key;
     $(id).append(option);
   }
 }
-$('filter-category').addEventListener('change', event => { state.category = event.target.value; renderList(); });
+$('clear-category').addEventListener('click', () => {
+  state.category = '';
+  syncVisibilityButton();
+  renderList();
+  visibilityButton.focus();
+});
+$('folders').addEventListener('click', () => $('folders-dialog').showModal());
 $('note-star').addEventListener('click', () => changeNote('starred'));
 $('note-archive').addEventListener('click', () => changeNote('archived'));
 $('note-category').addEventListener('change', event => changeNote('category', event.target.value));

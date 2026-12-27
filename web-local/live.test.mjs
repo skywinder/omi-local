@@ -22,13 +22,14 @@ function monitor(t, options) {
     children = [];
     dataset = {};
     content = '';
+    setAttribute() {}
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     set textContent(value) { this.content = value; this.children = []; }
     get textContent() { return this.content + this.children.map(child => child.textContent).join(''); }
   }
   const root = new Element(), listeners = new Map(), timers = new Map(), requests = [];
-  const document = {hidden: false, createElement: () => new Element(), createDocumentFragment: () => new Element()};
+  const document = {hidden: false, createElementNS: () => new Element(), createElement: () => new Element(), createDocumentFragment: () => new Element()};
   for (const [key, value] of Object.entries({document, addEventListener: (event, listener) => listeners.set(event, listener)})) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, {value, configurable: true});
@@ -41,11 +42,11 @@ function monitor(t, options) {
   t.mock.method(globalThis, 'fetch', (url, options) => new Promise((resolve, reject) => {
     assert.equal(url, '/api/runtime');
     assert.equal(options.cache, 'no-store');
-    requests.push({signal: options.signal, reject, reply: (text, diarization, sessions, stages) => resolve({ok: true, json: async () => ({
+    requests.push({signal: options.signal, reject, reply: (text, diarization, sessions, stages, runtime = {}) => resolve({ok: true, json: async () => ({
       backend: 'ready', capture: {state: 'received', frames_received: requests.length},
       sessions: sessions ?? [{source: 'omi', preview_id: 'synthetic-draft', text}],
       live_transcript: {state: 'streaming', updates: requests.length}, final_stt: {state: 'ready'}, events: [],
-      observed_at: '2026-09-10T12:00:00Z', diarization, stages,
+      observed_at: '2026-09-10T12:00:00Z', diarization, stages, ...runtime,
     })})});
   }));
   mountLiveMonitor(root, options);
@@ -63,6 +64,21 @@ function monitor(t, options) {
 async function settle() {
   for (let step = 0; step < 6; step++) await Promise.resolve();
 }
+
+test('idle Live shows one recording prompt and removes it when the server disconnects', async t => {
+  const ui = monitor(t);
+  ui.requests[0].reply('', {state: 'ready'}, [], null, {
+    capture: {state: 'idle'}, live_transcript: {state: 'ready', updates: 0},
+  });
+  await settle();
+  assert.match(ui.root.textContent, /Start recording on your phone or CV1/);
+  assert.doesNotMatch(ui.root.textContent, /0 text updates/);
+  ui.tick();
+  ui.requests[1].reject(new Error('Disconnected'));
+  await settle();
+  assert.doesNotMatch(ui.root.textContent, /Start recording on your phone or CV1/);
+  assert.match(ui.root.textContent, /Live text unavailable. Retrying/);
+});
 
 test('live monitor resumes after page restoration, skips hidden tabs, and recovers from fetch failure', async t => {
   const ui = monitor(t);
@@ -131,8 +147,8 @@ test('diarization distinguishes service readiness, labels, degradation and lost 
     await settle();
     assert.ok(ui.root.textContent.includes(label));
     assert.match(ui.root.textContent, /Live text received/);
-    if (state === 'labeled') assert.match(ui.root.textContent, /this transcript: 3/);
-    else assert.doesNotMatch(ui.root.textContent, /this transcript: 3/);
+    if (state === 'labeled') assert.match(ui.root.textContent, /Labeled segments: 3/);
+    else assert.doesNotMatch(ui.root.textContent, /Labeled segments:/);
   }
   ui.tick();
   ui.requests.at(-1).reject(new Error('Disconnected'));
