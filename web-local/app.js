@@ -136,10 +136,16 @@ function showView(view = state.view) {
 // Keep the card's position in memory even if polling inserts more recordings.
 // Browser history contains only a page marker, never an ID or a search.
 let cardTop;
+function ensureDetailEntry() {
+  if (history.state?.omilocDetail !== performance.timeOrigin) {
+    history.pushState({omilocDetail: performance.timeOrigin}, '');
+  }
+}
+
 function openRecording(id, card) {
   if (mobile.matches && state.view === 'library') {
     cardTop = card?.getBoundingClientRect().top;
-    history.pushState({omilocDetail: performance.timeOrigin}, '');
+    ensureDetailEntry();
   }
   return select(id);
 }
@@ -169,12 +175,13 @@ addEventListener('popstate', event => {
   } else if (state.view === 'recording') {
     if ($('delete-dialog').open) {
       if (!state.deleting) $('delete-dialog').close();
-      history.pushState({omilocDetail: performance.timeOrigin}, '');
+      ensureDetailEntry();
     } else returnToList();
   }
 });
 mobile.addEventListener('change', () => {
   cardTop = undefined;
+  if (mobile.matches && state.view === 'recording') ensureDetailEntry();
   if (!mobile.matches && state.view === 'library') showView('live');
   if (state.detail) renderRecordingInfo(state.detail);
 });

@@ -41,12 +41,19 @@ function browser(narrow = false) {
   const nodes = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const requests = [];
   const events = {};
+  const entries = [null];
+  let index = 0;
   const history = {
-    state: null,
-    pushState(state) { this.state = state; },
-    back() { this.next = this.state; this.state = null; events.popstate({state: null}); },
-    forward() { this.state = this.next; events.popstate({state: this.state}); },
+    get state() { return entries[index]; },
+    pushState(state) { entries.splice(++index, entries.length, state); },
+    back() { if (index > 0) events.popstate({state: entries[--index]}); },
+    forward() { if (index + 1 < entries.length) events.popstate({state: entries[++index]}); },
   };
+  const media = {matches: narrow, addEventListener(event, handler) { this[event] = handler; }};
+  function resize(matches) {
+    media.matches = matches;
+    media.change();
+  }
   const dom = {body: new Element(), cardPosition: 500,
       getElementById(id) { assert.ok(nodes[id], `HTML contains ${id}`); return nodes[id]; },
       createElement: () => new Element(), createDocumentFragment: () => new Element(),
@@ -63,10 +70,10 @@ function browser(narrow = false) {
     mountSettings: () => ({show() {}}),
     mountSummaryTemplates() {}, mountLiveTuning() {}, mountLiveMonitor() {}, renderProcessing() {},
     ResizeObserver: class { observe() {} },
-    matchMedia: () => ({matches: narrow, addEventListener() {}}), location: {hash: ''}, setInterval() {}, AbortSignal,
+    matchMedia: () => media, location: {hash: ''}, setInterval() {}, AbortSignal,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, reply: (body, ok = true) => resolve({ok, json: async () => body})})),
   });
-  return {nodes, requests, dom, history};
+  return {nodes, requests, dom, history, resize};
 }
 const record = {id: 'synthetic', started_at: '2026-10-29T10:00:00Z', source: 'CV1', duration: 20,
   preview: 'Сохранённая фраза', status: 'ready', segments: []};
@@ -251,6 +258,40 @@ test('mobile history restores the list, selection and filters without exposing a
   assert.equal(dom.body.dataset.view, 'library');
   assert.equal(nodes.library.scrollTop, 490);
   assert.equal(requests.length, 2);
+});
+
+test('rotating between desktop and mobile keeps just one history entry for detail', async () => {
+  const ui = browser(false);
+  const {nodes, requests, history, dom, resize} = ui;
+  const next = {...record, id: 'other'};
+  requests[0].reply({recordings: [record, next]});
+  await settle();
+  const open = archiveButton(ui).click();
+  requests[1].reply(record);
+  await open;
+  resize(true);
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+
+  resize(false);
+  nodes['view-live'].click();
+  resize(true);
+  nodes['view-library'].click();
+  const reopen = nodes.recordings.querySelectorAll('.recording')[1].click();
+  requests[2].reply(next);
+  await reopen;
+  assert.deepEqual(Object.keys(history.state), ['omilocDetail']);
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+  resize(false);
+  history.back();
+  resize(true);
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
 });
 
 test('mobile Back works after a failed read and a removed recording never opens its neighbor', async () => {
