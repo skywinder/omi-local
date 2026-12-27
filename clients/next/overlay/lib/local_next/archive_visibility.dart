@@ -101,38 +101,60 @@ class _ArchiveVisibilityDialogState extends State<ArchiveVisibilityDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final labelStyle = Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600);
+    final durationLabel = pairedSettingsLabel(context, 'archiveMinimumSeconds');
+    final deviceLabel = pairedSettingsLabel(context, 'archiveDevice');
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 20, 16),
       title: Text(pairedSettingsLabel(context, 'archiveVisibility')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: seconds,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(labelText: pairedSettingsLabel(context, 'archiveMinimumSeconds')),
-              maxLength: 9,
-            ),
-            if (widget.devices.isNotEmpty)
-              DropdownButtonFormField<String>(
-                key: const ValueKey('archive-device-filter'),
-                initialValue: device,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: pairedSettingsLabel(context, 'archiveDevice')),
-                items: [
-                  DropdownMenuItem(child: Text(pairedSettingsLabel(context, 'archiveAllDevices'))),
-                  for (final label in widget.devices)
-                    DropdownMenuItem(
-                      value: label,
-                      child: Text(
-                        label.isEmpty ? pairedSettingsLabel(context, 'archiveUnknownDevice') : label,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: (value) => device = value,
+            ExcludeSemantics(child: Text(durationLabel, style: labelStyle)),
+            const SizedBox(height: 6),
+            Semantics(
+              label: durationLabel,
+              child: TextField(
+                controller: seconds,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(counterText: ''),
+                maxLength: 9,
               ),
+            ),
+            if (widget.devices.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              ExcludeSemantics(child: Text(deviceLabel, style: labelStyle)),
+              const SizedBox(height: 6),
+              Semantics(
+                label: deviceLabel,
+                child: DropdownButtonFormField<String>(
+                  key: const ValueKey('archive-device-filter'),
+                  initialValue: device,
+                  isExpanded: true,
+                  icon: const Icon(Icons.expand_more),
+                  itemHeight: null,
+                  isDense: false,
+                  decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 3)),
+                  items: [
+                    DropdownMenuItem(child: Text(pairedSettingsLabel(context, 'archiveAllDevices'))),
+                    for (final label in widget.devices)
+                      DropdownMenuItem(
+                        value: label,
+                        child: Text(
+                          label.isEmpty ? pairedSettingsLabel(context, 'archiveUnknownDevice') : label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => device = value,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(pairedSettingsLabel(context, 'archiveHideWithoutAudio')),
@@ -150,7 +172,7 @@ class _ArchiveVisibilityDialogState extends State<ArchiveVisibilityDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
-        TextButton(
+        FilledButton(
           onPressed: () => Navigator.pop(
             context,
             ArchiveVisibility(

@@ -16,6 +16,7 @@ import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import 'accents.dart';
+import 'next_panel.dart';
 import 'paired_library.dart';
 import 'archive_cache.dart';
 import 'archive_visibility.dart';
@@ -626,103 +627,128 @@ class _ArchiveRow extends StatelessWidget {
       if (participants['unknown'] == true) names.add(pairedSettingsLabel(context, 'archiveUnknownSpeaker'));
     }
     final time = OmiDateFormat.of(context).time(started);
-    final detailsStyle = OmiType.caption.copyWith(color: OmiColors.textTertiary);
+    final detailsStyle = Theme.of(context).textTheme.bodySmall!.copyWith(color: OmiColors.textTertiary);
+    final title = Text(
+      recordingTitle(context, row),
+      style: Theme.of(context).textTheme.titleMedium,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final timestamp = Text(time, key: const ValueKey('archive-row-time'), style: detailsStyle);
+    final favorite = row.starred && selected == null;
     final stageDescription = showCategory ? null : recordingStatus(context, row);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 5, 16, 0),
-      child: Material(
-        color: OmiColors.surface1,
-        borderRadius: OmiRadius.xlAll,
-        clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.fromLTRB(16, 7, 16, 0),
+      child: NextPanel(
         child: InkWell(
           onTap: () => onOpen(row.id),
           onLongPress: onHold,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 10),
             child: Row(
               children: [
-                ExcludeSemantics(
-                  // The stock failure glyph announces "summary failed". Local
-                  // processing can fail earlier; its exact label is in the subtitle.
-                  excluding: local != null || (failed && tile == null),
-                  child: ConversationStateTile(conversation: row, state: failed ? ConversationTileState.failed : tile),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ExcludeSemantics(
+                      // The stock failure glyph announces "summary failed". Local
+                      // processing can fail earlier; its exact label is in the subtitle.
+                      excluding: local != null || (failed && tile == null),
+                      child: ConversationStateTile(
+                        conversation: row,
+                        state: failed ? ConversationTileState.failed : tile,
+                      ),
+                    ),
+                    if (favorite)
+                      PositionedDirectional(
+                        end: -4,
+                        bottom: -4,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: OmiColors.surface1, shape: BoxShape.circle),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.star,
+                              size: 16,
+                              color: NextAccent.amber.of(context),
+                              semanticLabel: context.l10n.starred,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      OverflowBar(
-                        alignment: MainAxisAlignment.spaceBetween,
-                        overflowAlignment: OverflowBarAlignment.end,
-                        spacing: 8,
-                        children: [
-                          Text(
-                            recordingTitle(context, row),
-                            style: Theme.of(context).textTheme.titleMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(time, key: const ValueKey('archive-row-time'), style: detailsStyle),
-                        ],
-                      ),
-                      if (names.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Wrap(
-                            spacing: 5,
-                            runSpacing: 2,
+                      LayoutBuilder(
+                        builder: (context, box) {
+                          if (box.maxWidth < MediaQuery.textScalerOf(context).scale(155)) {
+                            return OverflowBar(
+                              alignment: MainAxisAlignment.spaceBetween,
+                              overflowAlignment: OverflowBarAlignment.end,
+                              spacing: 8,
+                              children: [title, timestamp],
+                            );
+                          }
+                          return Row(
                             children: [
-                              for (final name in names)
-                                DecoratedBox(
-                                  decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: BorderRadius.circular(8)),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    child: Text(name, style: detailsStyle),
-                                  ),
-                                ),
+                              Expanded(child: title),
+                              const SizedBox(width: 8),
+                              timestamp,
                             ],
-                          ),
-                        ),
-                      const SizedBox(height: 2),
-                      Row(
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (meta.isNotEmpty)
-                            Flexible(
-                              child: Text(
-                                meta,
-                                key: const ValueKey('archive-row-details'),
-                                style: detailsStyle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                            Text(
+                              meta,
+                              key: const ValueKey('archive-row-details'),
+                              style: detailsStyle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           if (showCategory)
-                            Flexible(
-                              child: Padding(
-                                padding: EdgeInsetsDirectional.only(start: meta.isEmpty ? 0 : 6),
-                                child: Text(
-                                  conversationCategoryLabel(context, category),
-                                  key: const ValueKey('archive-row-category'),
-                                  style: detailsStyle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                            Text(
+                              conversationCategoryLabel(context, category),
+                              key: const ValueKey('archive-row-category'),
+                              style: detailsStyle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          if (stageDescription != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(stageIcon, size: 14, color: stageAccent.of(context)),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    stageDescription,
+                                    style: detailsStyle.copyWith(color: stageAccent.of(context)),
+                                  ),
                                 ),
+                              ],
+                            ),
+                          for (final name in names)
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: OmiColors.surface2,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Text(name, style: detailsStyle),
                               ),
                             ),
-                          if (stageDescription != null) ...[
-                            if (meta.isNotEmpty) const SizedBox(width: 6),
-                            Icon(stageIcon, size: 13, color: stageAccent.of(context)),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                stageDescription,
-                                style: detailsStyle.copyWith(color: stageAccent.of(context)),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ],
@@ -731,16 +757,17 @@ class _ArchiveRow extends StatelessWidget {
                 if (selected != null)
                   row.isLocked || row.status != ConversationStatus.completed
                       ? Icon(Icons.block, semanticLabel: pairedSettingsLabel(context, 'archiveSelectionUnavailable'))
-                      : Icon(selected! ? Icons.check_box : Icons.check_box_outline_blank)
+                      : Semantics(
+                          checked: selected,
+                          child: Icon(selected! ? Icons.check_box : Icons.check_box_outline_blank),
+                        )
                 else ...[
-                  if (row.starred)
-                    Icon(Icons.star, size: 17, color: NextAccent.amber.of(context), semanticLabel: context.l10n.starred),
                   if (onHold != null)
                     IconButton(
                       key: ValueKey('archive-actions-${row.id}'),
                       tooltip: '${context.l10n.moreOptions} · ${row.structured.title}',
                       onPressed: onHold,
-                      icon: const Icon(Icons.more_horiz),
+                      icon: Icon(Icons.more_horiz, color: OmiColors.textTertiary),
                     ),
                 ],
               ],

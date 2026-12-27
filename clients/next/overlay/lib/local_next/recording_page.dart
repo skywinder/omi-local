@@ -21,6 +21,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'paired_library.dart';
+import 'accents.dart';
+import 'next_panel.dart';
 import 'offline_recordings.dart';
 import 'folder_picker.dart';
 import 'local_goals_page.dart';
@@ -1061,9 +1063,9 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
             title: Text(
               loaded?.results != null
                   ? pairedSettingsLabel(context, 'nextRecordingResults')
-                  : row == null
+                  : row == null || recordingTitle(context, row) == l.recording
                   ? l.conversations
-                  : recordingTitle(context, row),
+                  : l.recording,
             ),
             actions: [
               if (loaded != null && loaded.results == null)
@@ -1257,129 +1259,179 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                 )
               : loaded.results != null
               ? _recordingResults(loaded, loaded.results!)
-              : Column(
-                  children: [
-                    if (widget.library.processingRetryAvailable && loaded.failed)
-                      TextButton.icon(
-                        icon: const Icon(Icons.refresh),
-                        onPressed: _editing ? null : _retryProcessing,
-                        label: Text(pairedSettingsLabel(context, 'nextRetryProcessing')),
-                      ),
-                    if (_recordingMetadata(context, loaded.row) case final metadata?) Text(metadata),
-                    if (_readingOffline) Text(pairedSettingsLabel(context, 'nextOfflineCopy')),
-                    if (!loaded.pending && loaded.row.status == ConversationStatus.completed)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(conversationCategoryLabel(context, loaded.row.structured.category)),
-                      ),
+              : NextPanelLayout(
+                  controls: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border(bottom: BorderSide(color: OmiColors.border)),
-                        ),
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: TabBar(
-                            controller: tabs,
-                            isScrollable: true,
-                            padding: EdgeInsets.zero,
-                            tabAlignment: TabAlignment.start,
-                            labelPadding: const EdgeInsetsDirectional.only(end: 22),
-                            labelStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
-                            labelColor: OmiColors.textPrimary,
-                            unselectedLabelColor: OmiColors.textTertiary,
-                            indicator: UnderlineTabIndicator(borderSide: BorderSide(color: OmiColors.accent, width: 2)),
-                            indicatorSize: TabBarIndicatorSize.label,
-                            tabs: [
-                              Tab(text: l.summary),
-                              Tab(text: l.transcript),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (canPlay) _playbackControls(Duration(seconds: recordingDuration(loaded.row))),
-                    if (loaded.failed)
-                      Padding(
-                        padding: const EdgeInsets.all(OmiSpacing.md),
-                        child: SelectableText(recordingStatus(context, loaded.row)),
-                      ),
-                    if (_initialExcerptUnavailable)
-                      ListTile(title: Text(pairedSettingsLabel(context, 'recordingChatSourceUnavailable'))),
-                    if (opening || _editing || _downloading) const LinearProgressIndicator(),
-                    Expanded(
-                      child: TabBarView(
-                        controller: tabs,
-                        children: [
-                          _Summary(
-                            detail: loaded,
-                            controls:
-                                !_readingOffline &&
-                                    !loaded.pending &&
-                                    (widget.library.summaryRegenerationAvailable || widget.library.summaryJobsAvailable)
-                                ? RecordingSummaryInfo(
-                                    key: ObjectKey(loaded),
-                                    id: _id,
-                                    library: widget.library,
-                                    onChoose: _regenerateSummary,
-                                  )
-                                : null,
-                            onOpenLine: (line) => _openLine(line, canPlay: canPlay),
-                          ),
-                          loaded.lines.isEmpty
-                              ? Center(
-                                  child: Text(
-                                    loaded.pending
-                                        ? (loaded.failed
-                                              ? l.noTranscriptAvailable
-                                              : recordingStatus(context, loaded.row))
-                                        : [l.noTranscriptAvailable, if (diarization != null) diarization].join('\n'),
-                                  ),
-                                )
-                              : ListenableBuilder(
-                                  listenable: playback,
-                                  builder: (context, _) => TranscriptWidget(
-                                    segments: loaded.lines,
-                                    leadingItemIds: [
-                                      if (recognition != null) 'local-voice-recognition',
-                                      if (diarization != null) 'local-diarization',
-                                    ],
-                                    leadingItems: [
-                                      if (recognition != null)
-                                        ListTile(
-                                          leading: const Icon(Icons.record_voice_over_outlined),
-                                          title: Text(recognition),
-                                        ),
-                                      if (diarization != null)
-                                        ListTile(leading: const Icon(Icons.people_outline), title: Text(diarization)),
-                                    ],
-                                    localPeople: _people.values.toList(),
-                                    editSegment:
-                                        canEdit && widget.library.speakerLabelsAvailable && !opening && !_editing
-                                        ? (id, _) => _labelSpeaker(loaded, id)
-                                        : null,
-                                    isConversationDetail: true,
-                                    bottomMargin: OmiSpacing.md,
-                                    onSegmentTap: canPlay && !opening ? (line) => _openLine(line, canPlay: true) : null,
-                                    onEditSegmentText: canEdit && !opening && !_editing
-                                        ? (index) {
-                                            final line = loaded.lines[index];
-                                            if (loaded.sources.contains(line)) unawaited(_editText(loaded, line: line));
-                                          }
-                                        : null,
-                                    currentSegmentId: focusedLine ?? (_hasPlayhead ? playback.currentSegmentId : null),
-                                    followTargetSegmentId:
-                                        focusedLine ?? (_hasPlayhead ? playback.followTargetSegmentId : null),
-                                    playbackFollowRequest: focusRequest + playback.followRequest,
-                                    followCurrentSegment: playback.isFollowing,
-                                    onUserScroll: playback.suspendFollowing,
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                      child: NextPanel(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: Text(
+                                      recordingTitle(context, loaded.row),
+                                      key: const ValueKey('recording-heading'),
+                                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                        fontSize: 20,
+                                        height: 1.22,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                        ],
+                                if (canEdit)
+                                  IconButton(
+                                    key: const ValueKey('recording-star'),
+                                    tooltip: pairedSettingsLabel(
+                                      context,
+                                      loaded.row.starred ? 'recordingUnstar' : 'recordingStar',
+                                    ),
+                                    icon: Icon(
+                                      loaded.row.starred ? Icons.star : Icons.star_outline,
+                                      color: loaded.row.starred ? NextAccent.amber.of(context) : OmiColors.textTertiary,
+                                    ),
+                                    onPressed: opening || _editing ? null : () => _changeStar(loaded),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            DefaultTextStyle(
+                              style: Theme.of(context).textTheme.bodySmall!,
+                              child: Wrap(
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  if (_recordingMetadata(context, loaded.row) case final metadata?) Text(metadata),
+                                  if (!loaded.pending && loaded.row.status == ConversationStatus.completed)
+                                    Text(conversationCategoryLabel(context, loaded.row.structured.category)),
+                                  if (_readingOffline) Text(pairedSettingsLabel(context, 'nextOfflineCopy')),
+                                ],
+                              ),
+                            ),
+                            if (canPlay) _playbackControls(Duration(seconds: recordingDuration(loaded.row))),
+                            if (widget.library.processingRetryAvailable && loaded.failed)
+                              TextButton.icon(
+                                icon: const Icon(Icons.refresh),
+                                onPressed: _editing ? null : _retryProcessing,
+                                label: Text(pairedSettingsLabel(context, 'nextRetryProcessing')),
+                              ),
+                            if (loaded.failed)
+                              Padding(
+                                padding: const EdgeInsets.all(OmiSpacing.md),
+                                child: SelectableText(recordingStatus(context, loaded.row)),
+                              ),
+                            if (_initialExcerptUnavailable)
+                              ListTile(title: Text(pairedSettingsLabel(context, 'recordingChatSourceUnavailable'))),
+                            if (opening || _editing || _downloading) const LinearProgressIndicator(),
+                          ],
+                        ),
                       ),
                     ),
                   ],
+                  tabs: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: OmiColors.border)),
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TabBar(
+                          controller: tabs,
+                          isScrollable: true,
+                          padding: EdgeInsets.zero,
+                          tabAlignment: TabAlignment.start,
+                          labelPadding: const EdgeInsetsDirectional.only(end: 22),
+                          labelStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
+                          labelColor: NextAccent.teal.of(context),
+                          unselectedLabelColor: OmiColors.textTertiary,
+                          indicator: UnderlineTabIndicator(
+                            borderSide: BorderSide(color: NextAccent.teal.of(context), width: 3),
+                          ),
+                          indicatorSize: TabBarIndicatorSize.label,
+                          tabs: [
+                            Tab(text: l.summary),
+                            Tab(text: l.transcript),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  body: TabBarView(
+                    controller: tabs,
+                    children: [
+                      _Summary(
+                        detail: loaded,
+                        controls:
+                            !_readingOffline &&
+                                !loaded.pending &&
+                                (widget.library.summaryRegenerationAvailable || widget.library.summaryJobsAvailable)
+                            ? RecordingSummaryInfo(
+                                key: ObjectKey(loaded),
+                                id: _id,
+                                library: widget.library,
+                                onChoose: _regenerateSummary,
+                              )
+                            : null,
+                        onOpenLine: (line) => _openLine(line, canPlay: canPlay),
+                      ),
+                      loaded.lines.isEmpty
+                          ? Center(
+                              child: Text(
+                                loaded.pending
+                                    ? (loaded.failed ? l.noTranscriptAvailable : recordingStatus(context, loaded.row))
+                                    : [l.noTranscriptAvailable, if (diarization != null) diarization].join('\n'),
+                              ),
+                            )
+                          : ListenableBuilder(
+                              listenable: playback,
+                              builder: (context, _) => TranscriptWidget(
+                                segments: loaded.lines,
+                                leadingItemIds: [
+                                  if (recognition != null) 'local-voice-recognition',
+                                  if (diarization != null) 'local-diarization',
+                                ],
+                                leadingItems: [
+                                  if (recognition != null)
+                                    ListTile(
+                                      leading: const Icon(Icons.record_voice_over_outlined),
+                                      title: Text(recognition),
+                                    ),
+                                  if (diarization != null)
+                                    ListTile(leading: const Icon(Icons.people_outline), title: Text(diarization)),
+                                ],
+                                localPeople: _people.values.toList(),
+                                editSegment: canEdit && widget.library.speakerLabelsAvailable && !opening && !_editing
+                                    ? (id, _) => _labelSpeaker(loaded, id)
+                                    : null,
+                                isConversationDetail: true,
+                                bottomMargin: OmiSpacing.md,
+                                onSegmentTap: canPlay && !opening ? (line) => _openLine(line, canPlay: true) : null,
+                                onEditSegmentText: canEdit && !opening && !_editing
+                                    ? (index) {
+                                        final line = loaded.lines[index];
+                                        if (loaded.sources.contains(line)) {
+                                          unawaited(_editText(loaded, line: line));
+                                        }
+                                      }
+                                    : null,
+                                currentSegmentId: focusedLine ?? (_hasPlayhead ? playback.currentSegmentId : null),
+                                followTargetSegmentId:
+                                    focusedLine ?? (_hasPlayhead ? playback.followTargetSegmentId : null),
+                                playbackFollowRequest: focusRequest + playback.followRequest,
+                                followCurrentSegment: playback.isFollowing,
+                                onUserScroll: playback.suspendFollowing,
+                              ),
+                            ),
+                    ],
+                  ),
                 ),
         );
       },

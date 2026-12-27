@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/providers/locale_provider.dart';
 
 import 'accents.dart';
+import 'next_panel.dart';
 import 'live_preview.dart';
 import 'cv1_transport.dart';
 import 'device_diagnostics_page.dart';
@@ -240,24 +241,26 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
       final secondary = waitingForInput ? null : notice ?? (line.isEmpty ? null : line);
       final theme = Theme.of(context).textTheme;
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-        child: Card(
-          margin: EdgeInsets.zero,
-          color: OmiColors.surface1,
-          elevation: 0,
-          shape: const RoundedRectangleBorder(borderRadius: OmiRadius.mdAll),
-          clipBehavior: Clip.antiAlias,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: NextPanel(
           child: InkWell(
             key: const ValueKey('next-live-strip'),
             onTap: _open,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 child: Row(
                   spacing: 8,
                   children: [
-                    if (!muted) Icon(icon, color: accent.of(context), size: 20),
+                    if (!muted)
+                      DecoratedBox(
+                        decoration: BoxDecoration(color: accent.tint(context), borderRadius: BorderRadius.circular(10)),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(icon, color: accent.of(context), size: 20),
+                        ),
+                      ),
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -291,7 +294,12 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   );
 }
 
-String _liveStatus(BuildContext context, NextLivePreview preview, {required bool recording, required LiveMuteState mute}) {
+String _liveStatus(
+  BuildContext context,
+  NextLivePreview preview, {
+  required bool recording,
+  required LiveMuteState mute,
+}) {
   final l = context.l10n;
   if (!recording) {
     return pairedSettingsLabel(context, preview.lines.isEmpty ? 'nextIdleTranscript' : 'nextLastTranscript');
@@ -387,15 +395,19 @@ class _LivePageState extends State<_LivePage> {
 
   Widget _limits(BuildContext context, LocalNextLiveButton view, {required bool recording}) {
     final seconds = view.silenceThreshold?.call();
+    final stack = MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(280);
+    Widget limit(int flex, Widget child) => stack ? child : Expanded(flex: flex, child: child);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
-      child: Row(
-        spacing: OmiSpacing.md,
-        crossAxisAlignment: CrossAxisAlignment.center,
+      child: Flex(
+        direction: stack ? Axis.vertical : Axis.horizontal,
+        mainAxisSize: MainAxisSize.min,
+        spacing: stack ? 4 : OmiSpacing.md,
+        crossAxisAlignment: stack ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
         children: [
-          Expanded(
-            flex: 3,
-            child: FutureBuilder<int?>(
+          limit(
+            3,
+            FutureBuilder<int?>(
               future: _configuredSpeakers,
               builder: (context, snapshot) {
                 final status = recording ? view.preview.speakerStatus : null;
@@ -424,19 +436,23 @@ class _LivePageState extends State<_LivePage> {
                 return InkWell(
                   key: const ValueKey('next-live-speaker-control'),
                   onTap: view.library == null ? null : () => _openLiveTuning(context, view.library!),
-                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: described),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Align(alignment: AlignmentDirectional.centerStart, child: described),
+                  ),
                 );
               },
             ),
           ),
           if (view.silenceThreshold != null)
-            Expanded(
-              flex: 2,
-              child: InkWell(
+            limit(
+              2,
+              InkWell(
                 key: const ValueKey('next-live-silence-control'),
                 onTap: view.captureSettings == null ? null : () => _openSilence(context, view.captureSettings!),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     seconds != null && seconds > 0
                         ? pairedSettingsLabel(
@@ -460,6 +476,14 @@ class _LivePageState extends State<_LivePage> {
                   : status == 'ready'
                   ? 'nextTranslationReady'
                   : 'nextTranslationWaiting';
+              if (stack) {
+                return TextButton.icon(
+                  key: const ValueKey('next-live-translation-control'),
+                  icon: const Icon(Icons.translate),
+                  label: Text(pairedSettingsLabel(context, label)),
+                  onPressed: () => _openTranslation(context),
+                );
+              }
               return IconButton(
                 key: const ValueKey('next-live-translation-control'),
                 tooltip: pairedSettingsLabel(context, label),
@@ -492,7 +516,12 @@ class _LivePageState extends State<_LivePage> {
       listenable: Listenable.merge([view.capture, preview, view.silencePreference]),
       builder: (context, _) {
         final recording = view.isRecording();
-        final status = _liveStatus(context, preview, recording: recording, mute: view.muteState?.call() ?? LiveMuteState.unmuted);
+        final status = _liveStatus(
+          context,
+          preview,
+          recording: recording,
+          mute: view.muteState?.call() ?? LiveMuteState.unmuted,
+        );
         return Scaffold(
           appBar: AppBar(
             title: Cv1HeaderTitle(title: l.liveTranscript, link: view.cv1),
@@ -512,64 +541,69 @@ class _LivePageState extends State<_LivePage> {
                     constraints: BoxConstraints(maxHeight: box.maxHeight * .6),
                     child: SingleChildScrollView(
                       primary: false,
-                      child: Column(
-                        children: [
-                          _limits(context, view, recording: recording),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: view.library != null
-                                  ? NextServerIndicator(library: view.library!, name: view.serverLabel)
-                                  : Text(view.serverLabel),
-                            ),
-                          ),
-                          ListTile(
-                            leading: Icon(
-                              Icons.subtitles_outlined,
-                              color: recording && preview.phase == NextPreviewPhase.listening
-                                  ? OmiColors.success
-                                  : OmiColors.textTertiary,
-                            ),
-                            title: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (view.recordingTime?.call(context) case final timer?) timer,
-                                Semantics(liveRegion: true, child: Text(status)),
-                              ],
-                            ),
-                            subtitle: switch (view.inputNotice?.call(context)) {
-                              final String notice => Text(notice),
-                              _ when !recording && preview.lines.isEmpty && preview.savedGroupId == null => Text(
-                                pairedSettingsLabel(context, 'nextStartForText'),
-                              ),
-                              _ => null,
-                            },
-                          ),
-                          if (preview.savedGroupId case final group?)
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                      child: NextPanel(
+                        child: Column(
+                          children: [
                             ListTile(
-                              dense: true,
-                              leading: const Icon(Icons.save_outlined),
-                              title: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
-                              subtitle: Text(
-                                '${pairedSettingsLabel(context, 'nextLiveBoundarySince')} '
-                                '${OmiDuration.offset(preview.boundarySeconds)}',
+                              minTileHeight: 44,
+                              leading: Icon(
+                                Icons.subtitles_outlined,
+                                color: recording && preview.phase == NextPreviewPhase.listening
+                                    ? OmiColors.success
+                                    : OmiColors.textTertiary,
                               ),
-                              trailing: view.library == null ? null : const Icon(Icons.chevron_right),
-                              onTap: view.library == null
-                                  ? null
-                                  : () => Navigator.of(context).push<void>(
-                                      MaterialPageRoute(
-                                        builder: (_) => RecordingPage(
-                                          library: view.library!,
-                                          id: PairedLibrary.savedGroupResultsId(group),
-                                          fromSavedRecording: true,
+                              title: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (view.recordingTime?.call(context) case final timer?) timer,
+                                  Semantics(liveRegion: true, child: Text(status)),
+                                ],
+                              ),
+                              subtitle: switch (view.inputNotice?.call(context)) {
+                                final String notice => Text(notice),
+                                _ when !recording && preview.lines.isEmpty && preview.savedGroupId == null => Text(
+                                  pairedSettingsLabel(context, 'nextStartForText'),
+                                ),
+                                _ => null,
+                              },
+                            ),
+                            if (preview.savedGroupId case final group?)
+                              ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.save_outlined),
+                                title: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
+                                subtitle: Text(
+                                  '${pairedSettingsLabel(context, 'nextLiveBoundarySince')} '
+                                  '${OmiDuration.offset(preview.boundarySeconds)}',
+                                ),
+                                trailing: view.library == null ? null : const Icon(Icons.chevron_right),
+                                onTap: view.library == null
+                                    ? null
+                                    : () => Navigator.of(context).push<void>(
+                                        MaterialPageRoute(
+                                          builder: (_) => RecordingPage(
+                                            library: view.library!,
+                                            id: PairedLibrary.savedGroupResultsId(group),
+                                            fromSavedRecording: true,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                              ),
+                            Divider(height: 1, color: OmiColors.border),
+                            _limits(context, view, recording: recording),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: view.library != null
+                                    ? NextServerIndicator(library: view.library!, name: view.serverLabel)
+                                    : Text(view.serverLabel),
+                              ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -582,8 +616,9 @@ class _LivePageState extends State<_LivePage> {
                   ),
                   if (recording)
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                       child: Row(
+                        spacing: 12,
                         key: const ValueKey('next-live-actions'),
                         mainAxisAlignment: MainAxisAlignment.end,
                         mainAxisSize: MainAxisSize.max,
@@ -594,6 +629,10 @@ class _LivePageState extends State<_LivePage> {
                               message: l.stopRecording,
                               child: FilledButton.icon(
                                 key: const ValueKey('next-live-stop'),
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(136, 48),
+                                  backgroundColor: NextAccent.red.of(context),
+                                ),
                                 onPressed: _stopping ? null : _stop,
                                 icon: const Icon(Icons.stop),
                                 label: Text(l.stop),

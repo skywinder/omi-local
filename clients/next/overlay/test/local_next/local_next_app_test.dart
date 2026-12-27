@@ -82,6 +82,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Omi Next'), findsOneWidget);
     expect(find.textContaining('./omiloc pair'), findsOneWidget);
+    expect(find.text('Connect your server'), findsOneWidget);
+    final key = find.byKey(const ValueKey('server-key'));
+    expect(tester.widget<TextField>(key).obscureText, isTrue);
+    expect(tester.getTopLeft(key).dx, tester.getTopLeft(find.byKey(const ValueKey('server-address'))).dx);
+    expect(tester.getSize(find.byKey(const ValueKey('server-connect'))).height, greaterThanOrEqualTo(48));
     await tester.enterText(find.byType(TextField).first, '100.64.0.1');
     await tester.enterText(find.byType(TextField).last, 'short');
     await tester.tap(find.text('Connect'));
