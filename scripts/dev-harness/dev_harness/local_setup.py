@@ -40,7 +40,7 @@ def check(cfg, *, preparing=False):
         missing, _warnings = cli.prerequisite_report(cfg)
     if missing:
         raise SetupError('Native prerequisites failed. Run: ./omiloc bootstrap')
-    if not all((cfg.repo_root / 'web-local' / f).is_file() for f in ('index.html', 'style.css', 'app.js', 'player.mjs', 'live.mjs', 'reload.mjs')):
+    if not all((cfg.repo_root / 'web-local' / name).is_file() for name, _ in local_library.ASSETS.values()):
         raise SetupError('Library assets are missing. Restore the project checkout.')
     try:
         local_launcher.install_plan(cfg.repo_root)

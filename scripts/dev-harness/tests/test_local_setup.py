@@ -468,3 +468,18 @@ def test_builtin_docker_inference_keeps_device_and_model_contract(monkeypatch, c
     monkeypatch.setattr(runtime_probe.local_openai_stt, 'transcribe', transcribe)
     runtime_probe.docker_inference(root, device)
     assert 'Verified STT device: ' + device in capsys.readouterr().out
+
+
+def test_setup_checks_the_assets_served_by_the_library(tmp_path, monkeypatch):
+    cfg = SimpleNamespace(repo_root=tmp_path, local_transport='tailscale')
+    monkeypatch.setattr(local_setup.cli, 'prerequisite_report', lambda _: ([], []))
+    monkeypatch.setattr(local_setup.local_launcher, 'install_plan', lambda _: None)
+    web = tmp_path / 'web-local'
+    for name, _ in local_setup.local_library.ASSETS.values():
+        asset = web / name
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        asset.touch()
+    assert local_setup.check(cfg, preparing=True) == 0
+    (web / 'i18n.mjs').unlink()
+    with pytest.raises(local_setup.SetupError, match='Library assets are missing'):
+        local_setup.check(cfg, preparing=True)
