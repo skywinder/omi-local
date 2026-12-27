@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {locale, setLabel, t} from './i18n.mjs';
 import {processingFailure} from './recording-processing.mjs';
 import {categories, categoryLabel} from './recording-categories.mjs';
 import {findTurns, formatTime, segmentAt} from './player.mjs';
@@ -23,9 +24,12 @@ function browser(narrow = false) {
     removeAttribute(key) { delete this.attrs[key]; if (key === 'src') delete this.src; }
     addEventListener(event, listener) { this.listeners[event] = listener; }
     click() { return this.listeners.click?.(); }
-    querySelectorAll() { return []; }
+    querySelectorAll(selector) {
+      return selector === '.recording' ? this.children[0].children.filter(card => card.dataset.recordingId) : [];
+    }
     querySelector() { return null; }
     focus() { dom.activeElement = this; }
+    getBoundingClientRect() { return {top: dom.cardPosition - (nodes.library.scrollTop || 0)}; }
     scrollIntoView() { dom.scrolled = this; }
     closest() { return this; }
     showModal() { this.open = true; }
@@ -35,19 +39,28 @@ function browser(narrow = false) {
   }
   const nodes = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const requests = [];
-  const dom = {getElementById(id) { assert.ok(nodes[id], `HTML contains ${id}`); return nodes[id]; },
+  const events = {};
+  const history = {
+    state: null,
+    pushState(state) { this.state = state; },
+    back() { this.next = this.state; this.state = null; events.popstate({state: null}); },
+    forward() { this.state = this.next; events.popstate({state: this.state}); },
+  };
+  const dom = {body: new Element(), cardPosition: 500,
+      getElementById(id) { assert.ok(nodes[id], `HTML contains ${id}`); return nodes[id]; },
       createElement: () => new Element(), createDocumentFragment: () => new Element(),
       createTextNode: textContent => ({textContent}),
       querySelectorAll: () => [], addEventListener() {}};
   runInNewContext(source, {
-    document: dom,
+    document: dom, history, performance, locale, setLabel, t, mountLanguage() {},
+    addEventListener: (event, listener) => { events[event] = listener; },
     formatTime, segmentAt, findTurns, categories, categoryLabel, processingFailure,
-    mountRecordingSummary: () => ({open() {}, refresh() {}}), mountSettings: () => ({}),
+    mountRecordingSummary: () => ({open() {}, refresh() {}}), mountSettings: () => ({show() {}}),
     mountSummaryTemplates() {}, mountLiveTuning() {}, mountLiveMonitor() {}, renderProcessing() {},
-    matchMedia: () => ({matches: narrow}), location: {hash: ''}, setInterval() {}, AbortSignal,
+    matchMedia: () => ({matches: narrow, addEventListener() {}}), location: {hash: ''}, setInterval() {}, AbortSignal,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, reply: (body, ok = true) => resolve({ok, json: async () => body})})),
   });
-  return {nodes, requests, dom};
+  return {nodes, requests, dom, history};
 }
 const record = {id: 'synthetic', started_at: '2026-10-29T10:00:00Z', source: 'CV1', duration: 20,
   preview: 'Сохранённая фраза', status: 'ready', segments: []};
@@ -94,13 +107,17 @@ test('mobile detail reveals a waiting upload but respects focus changes during a
   await settle();
   await archiveButton(ui).click();
   assert.equal(ui.dom.activeElement, ui.nodes['welcome-title']);
-  assert.equal(ui.dom.scrolled, ui.nodes.welcome);
+  assert.equal(ui.dom.body.dataset.view, 'recording');
+  ui.nodes['back-to-recordings'].click();
+  assert.equal(ui.dom.activeElement, archiveButton(ui));
   const selection = ui.nodes.recordings.children[0].children.find(card => card.dataset.recordingId === record.id).click();
+  ui.history.back();
   ui.nodes.search.focus();
   ui.requests[1].reply(record);
   await selection;
   assert.equal(ui.dom.activeElement, ui.nodes.search);
-  assert.equal(ui.dom.scrolled, ui.nodes.welcome);
+  assert.equal(ui.dom.body.dataset.view, 'library');
+  assert.equal(ui.nodes.player.hidden, true);
 });
 
 test('retry opens the selected recording after a transient detail error', async () => {
@@ -116,4 +133,64 @@ test('retry opens the selected recording after a transient detail error', async 
   assert.equal(ui.nodes['recording-detail'].hidden, false);
   assert.equal(ui.nodes.player.hidden, false);
   assert.equal(ui.nodes.audio.src, '/api/recordings/synthetic/audio');
+});
+
+test('mobile history restores the list, selection and filters without exposing a recording ID', async () => {
+  const ui = browser(true);
+  const {nodes, dom, history, requests} = ui;
+  assert.equal(dom.body.dataset.view, 'library');
+  requests[0].reply({recordings: [{...record, note: {starred: true}}]});
+  await settle();
+  nodes.search.value = 'фраза';
+  nodes['filter-favorites'].click();
+  nodes.library.scrollTop = 370;
+  const open = archiveButton(ui).click();
+  assert.ok(!JSON.stringify(history.state).includes(record.id));
+  assert.equal(dom.body.dataset.view, 'recording');
+  requests[1].reply(record);
+  await open;
+  assert.equal(dom.activeElement, nodes['recording-title']);
+  nodes.delete.click();
+  history.back();
+  assert.equal(nodes['delete-dialog'].open, false);
+  assert.equal(dom.body.dataset.view, 'recording');
+  nodes.audio.paused = false;
+  nodes.library.scrollTop = 0;
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(nodes.audio.paused, true);
+  assert.equal(nodes.search.value, 'фраза');
+  assert.equal(nodes['filter-favorites'].attrs['aria-pressed'], 'true');
+  assert.equal(nodes.library.scrollTop, 370);
+  assert.equal(dom.activeElement, archiveButton(ui));
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+  assert.equal(nodes.player.hidden, false);
+  dom.cardPosition += 120;
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(nodes.library.scrollTop, 490);
+  assert.equal(requests.length, 2);
+});
+
+test('mobile Back works after a failed read and a removed recording never opens its neighbor', async () => {
+  const {nodes, dom, requests} = browser(true);
+  const next = {...record, id: 'other'};
+  requests[0].reply({recordings: [record, next]});
+  await settle();
+  const attempt = archiveButton({nodes}).click();
+  requests[1].reply({}, false);
+  await attempt;
+  assert.equal(nodes['retry-recording'].hidden, false);
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
+  const open = archiveButton({nodes}).click();
+  requests[2].reply(record);
+  await open;
+  const refresh = nodes.refresh.click();
+  requests[3].reply({recordings: [next]});
+  await refresh;
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(requests.length, 4);
+  assert.equal(dom.activeElement, nodes.search);
 });

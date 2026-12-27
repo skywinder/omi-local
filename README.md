@@ -140,9 +140,17 @@ Use the arrows or Enter / Shift+Enter to browse matching turns. Playback stays
 at its current position until you click a turn.
 New recordings and completed transcripts appear automatically.
 
-The **Now** section shows live text, the audio
-source, transcription status, and events. Select a recording in the left-hand
-list to open its completed transcript and player. See
+Use **EN / RU** in the header to switch between English (default) and Russian.
+The browser remembers the choice when local storage is available. It only
+changes the interface language. Recordings, transcripts and prompts stay intact.
+
+On narrow screens, **Recordings** opens the full list. Select a recording to
+open its player and transcript. **Back to recordings** or the browser's Back
+button pauses playback and returns to the same place with search and filters
+intact. On wider screens the list stays on the left.
+
+The **Live** section shows live text, the audio
+source, transcription status, and events. See
 [Live preview](docs/LIVE_PREVIEW.md) for monitoring and log details.
 
 Use `./start.command` whenever you want to receive new recordings. Use `omiloc`

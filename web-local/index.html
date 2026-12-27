@@ -12,9 +12,32 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="/" aria-label="omiloc recordings">omiloc<span class="brand-dot"></span></a><span class="top-label">Personal audio library</span><span class="local-badge"><span></span>Omi server__OMILOC_BUILD_LABEL__</span></header>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="omiloc recordings">omiloc<span class="brand-dot"></span></a>
+    <button id="back-to-recordings" type="button" class="back-to-recordings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h17"/></svg>Back to recordings
+    </button>
+    <span class="top-label">Personal audio library</span>
+    <span class="local-badge"><span>Omi server</span>__OMILOC_BUILD_LABEL__</span>
+    <select id="language" aria-label="Interface language">
+      <option value="en" lang="en">EN</option>
+      <option value="ru" lang="ru">RU</option>
+    </select>
+  </header>
   <main class="workspace">
-    <aside class="library" aria-label="Recordings">
+    <nav class="detail-tabs" aria-label="Workspace navigation">
+      <button id="view-library" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/></svg>Recordings
+      </button>
+      <button id="view-live" aria-pressed="true" class="selected">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>Live
+      </button>
+      <button id="view-recording" aria-pressed="false">Recording</button>
+      <button id="view-settings" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>Settings
+      </button>
+    </nav>
+    <aside id="library" class="library" aria-label="Recordings">
       <div id="library-heading" class="library-heading"><div><h1>Recordings <span id="count"></span></h1></div><button id="refresh" class="icon-button" title="Refresh recordings" aria-label="Refresh recordings">↻</button></div>
       <button type="button" id="active-recordings" class="active-recordings" hidden>
         <strong>Live recording</strong><span id="active-inputs"></span>
@@ -41,7 +64,6 @@
       </footer>
     </aside>
     <section class="detail" aria-label="Recording workspace">
-      <nav class="detail-tabs" aria-label="Workspace navigation"><button id="view-live" class="selected" aria-pressed="true">Live</button><button id="view-recording" aria-pressed="false">Recording</button><button id="view-settings" aria-pressed="false">Settings</button></nav>
       <section id="live-monitor" class="live-monitor" aria-label="Live transcription"><details id="live-tuning" class="live-tuning" open><summary>Live transcription settings</summary></details></section>
       <section id="settings-workspace" class="provider-settings" aria-labelledby="settings-title" hidden>
         <h2 id="settings-title">Settings</h2>
@@ -52,9 +74,8 @@
         <section id="provider-settings" aria-label="Provider settings"></section>
         <section id="summary-templates" aria-label="Summary templates" hidden></section>
       </section>
-      <div id="welcome" class="welcome"><h2 id="welcome-title" tabindex="-1">Select a recording</h2><p id="welcome-description">Open a recording to play its audio and read the transcript.</p><button type="button" class="filter" id="retry-recording" hidden>Retry</button></div>
+      <div id="welcome" class="welcome" role="status"><h2 id="welcome-title" tabindex="-1">Select a recording</h2><p id="welcome-description">Open a recording to play its audio and read the transcript.</p><button type="button" class="filter" id="retry-recording" hidden>Retry</button></div>
       <div id="recording-detail" class="recording-detail" hidden>
-        <button id="back-to-recordings" type="button" class="filter back-to-recordings">← Back to recordings</button>
         <header class="detail-heading">
           <div class="detail-actions">
             <time id="recording-date" class="recording-date"></time>
