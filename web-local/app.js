@@ -1,4 +1,6 @@
-import {mountRecordingSummary} from '/recording-summary.mjs';
+import {icon} from './icons.mjs';
+import {locale, mountLanguage, setAttributeLabel, setLabel, t} from './i18n.mjs';
+import {mountRecordingSummary, summaryStatus} from '/recording-summary.mjs';
 import {mountLiveTuning} from './live-tuning.mjs';
 import {formatTime, segmentAt, seekTo, playFrom, speakerBadge, findTurns} from '/player.mjs';
 import {mountLiveMonitor} from '/live.mjs';
@@ -8,6 +10,9 @@ import {categories, categoryLabel} from '/recording-categories.mjs';
 
 const $ = id => document.getElementById(id);
 const audio = $('audio');
+const mobile = matchMedia('(max-width: 650px)');
+const views = ['library', 'live', 'recording', 'settings'];
+mountLanguage(document, refreshLanguage);
 let settingsSection = location.hash === '#summary-templates' ? 'templates' : 'providers';
 const providerSettings = mountSettings($('provider-settings'), {
   openTemplates: () => showSettingsSection('templates', {focus: true}),
@@ -28,7 +33,7 @@ function showSettingsSection(section, {focus = false} = {}) {
   if (templates) summaryTemplates.show();
   else providerSettings.show();
 }
-const state = {records: [], selected: null, detail: null, view: settingsSection === 'templates' ? 'settings' : 'live', archived: false, favorites: false, ready: false, category: '', noteWrite: false, detailFailed: false,
+const state = {records: [], selected: null, detail: null, view: settingsSection === 'templates' ? 'settings' : mobile.matches ? 'library' : 'live', archived: false, favorites: false, ready: false, category: '', noteWrite: false, detailFailed: false,
   waitingForParts: false, noteVersion: 0, request: 0, active: -1, loading: false, deleting: false, deleteId: null};
 const defaultVisibility = {minimumSeconds: 0, hideWithoutAudio: false, hideNoSpeech: false};
 const visibilityKey = 'omiloc.library.visibility';
@@ -46,18 +51,23 @@ let visibility = readVisibility();
 
 const statuses = {ready: 'Transcript ready', pending: 'Queued', processing: 'Processing',
   waiting_for_parts: 'Waiting for upload', no_speech: 'No speech detected', failed: 'Processing failed', unavailable: 'No transcript'};
-const dayFormat = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
-const cardDate = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
-const detailDate = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'long', year: 'numeric',
+function localDate(options) {
+  const en = new Intl.DateTimeFormat('en-GB', options);
+  const ru = new Intl.DateTimeFormat('ru-RU', options);
+  return {en, ru, format: date => (locale() === 'ru-RU' ? ru : en).format(date)};
+}
+const dayFormat = localDate({day: 'numeric', month: 'long', year: 'numeric'});
+const detailDate = localDate({weekday: 'short', day: 'numeric', month: 'long', year: 'numeric',
   hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset'});
-const timeFormat = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit'});
+const displayDate = localDate({day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+const mobileDate = localDate({day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+const timeFormat = localDate({hour: '2-digit', minute: '2-digit'});
 const isoDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit'});
-const russianDay = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric'});
 const day = value => dayFormat.format(new Date(value));
 const hour = value => timeFormat.format(new Date(value));
 function node(tag, cls, text) { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; }
 async function get(path) { const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(10000)}); if (!response.ok) throw new Error('Unavailable'); return response.json(); }
-function message(text = '') { $('player-message').textContent = text; $('player-message').hidden = !text; }
+function message(text = '') { setLabel($('player-message'), text); $('player-message').hidden = !text; }
 
 function recordingTime(element, value, formatter) {
   element.dateTime = value;
@@ -66,18 +76,29 @@ function recordingTime(element, value, formatter) {
 }
 
 function sourceLabel(record) {
-  const source = record.source === 'Микрофон телефона' ? 'Phone microphone' : record.source;
+  const source = ['Phone microphone', 'Микрофон телефона'].includes(record.source) ? t('Phone microphone') : record.source;
   return [record.phone, source].filter(Boolean).join(' · ');
 }
 
 function renderRecordingInfo(record) {
-  recordingTime($('recording-date'), record.started_at, detailDate);
-  const facts = [sourceLabel(record), formatTime(record.duration), statuses[record.status]];
-  $('recording-meta').replaceChildren(...facts.filter(Boolean).map(value => node('span', 'meta-pill', value)));
+  recordingTime($('recording-date'), record.started_at, mobile.matches ? mobileDate : displayDate);
+  $('recording-date').title = detailDate.format(new Date(record.started_at));
+  const info = $('recording-meta');
+  const source = node('span', 'recording-source');
+  source.append(icon('mic'), node('span', '', sourceLabel(record)));
+  const duration = node('span', 'recording-duration');
+  duration.append(icon('clock'), node('span', '', formatTime(record.duration)));
+  info.replaceChildren(source, duration);
+  if (statuses[record.status]) {
+    const status = node('span', 'recording-state', t(statuses[record.status]));
+    status.dataset.status = record.status;
+    info.append(status);
+  }
 }
 
 function showView(view = state.view) {
   state.view = view;
+  document.body.dataset.view = view;
   const live = view === 'live';
   const recording = view === 'recording';
   $('live-monitor').hidden = !live;
@@ -98,19 +119,72 @@ function showView(view = state.view) {
       title = 'Loading recording…';
       description = '';
     }
-    $('welcome-title').textContent = title;
-    $('welcome-description').textContent = description;
+    setLabel($('welcome-title'), title);
+    setLabel($('welcome-description'), description);
     $('retry-recording').hidden = !state.detailFailed;
   }
   $('recording-detail').hidden = !recording || !state.detail;
   $('player').hidden = !recording || !state.detail;
-  for (const mode of ['live', 'recording', 'settings']) {
+  for (const mode of views) {
     $(`view-${mode}`).classList.toggle('selected', mode === view);
     $(`view-${mode}`).setAttribute('aria-pressed', String(mode === view));
   }
   if (!recording) audio.pause();
   if (view === 'settings') showSettingsSection(settingsSection);
 }
+
+// Keep the card's position in memory even if polling inserts more recordings.
+// Browser history contains only a page marker, never an ID or a search.
+let cardTop;
+function ensureDetailEntry() {
+  if (history.state?.omilocDetail !== performance.timeOrigin) {
+    history.pushState({omilocDetail: performance.timeOrigin}, '');
+  }
+}
+
+function openRecording(id, card) {
+  if (mobile.matches && state.view === 'library') {
+    cardTop = card?.getBoundingClientRect().top;
+    ensureDetailEntry();
+  }
+  return select(id);
+}
+
+function returnToList() {
+  showView('library');
+  const selected = [...$('recordings').querySelectorAll('.recording')]
+    .find(card => card.dataset.recordingId === state.selected);
+  if (selected && cardTop !== undefined) $('library').scrollTop += selected.getBoundingClientRect().top - cardTop;
+  else if (selected) selected.scrollIntoView({block: 'nearest'});
+  else $('library').scrollTop = 0;
+  (selected || $('search')).focus({preventScroll: true});
+}
+
+function backToList() {
+  if (history.state?.omilocDetail === performance.timeOrigin) history.back();
+  else returnToList();
+}
+
+addEventListener('popstate', event => {
+  if (!mobile.matches) return;
+  if (event.state?.omilocDetail === performance.timeOrigin && state.selected) {
+    if (state.detail) {
+      showView('recording');
+      $('recording-title').focus({preventScroll: true});
+    } else select(state.selected);
+  } else if (state.view === 'recording') {
+    if ($('delete-dialog').open) {
+      if (!state.deleting) $('delete-dialog').close();
+      ensureDetailEntry();
+    } else returnToList();
+  }
+});
+mobile.addEventListener('change', () => {
+  cardTop = undefined;
+  if (mobile.matches && state.view === 'recording') ensureDetailEntry();
+  if (!mobile.matches && state.view === 'library') showView('live');
+  if (state.detail) renderRecordingInfo(state.detail);
+});
 
 function renderList() {
   const focusedId = document.activeElement?.dataset?.recordingId;
@@ -122,8 +196,8 @@ function renderList() {
     && (!visibility.hideWithoutAudio || (r.has_audio ?? r.status !== 'waiting_for_parts'))
     && (!visibility.hideNoSpeech || r.status !== 'no_speech')
     && (!state.category || r.note?.category === state.category)
-    && [r.summary?.title, r.preview, day(r.started_at), hour(r.started_at), isoDay.format(new Date(r.started_at)),
-      russianDay.format(new Date(r.started_at)), sourceLabel(r), r.source, categoryLabel(r.note?.category)]
+    && [r.summary?.title, r.preview, dayFormat.en.format(new Date(r.started_at)), hour(r.started_at), isoDay.format(new Date(r.started_at)),
+      dayFormat.ru.format(new Date(r.started_at)), sourceLabel(r), r.source, categoryLabel(r.note?.category)]
       .join(' ').toLocaleLowerCase('ru-RU').includes(query));
   $('count').textContent = items.length;
   const fragment = document.createDocumentFragment();
@@ -135,54 +209,63 @@ function renderList() {
     button.setAttribute('aria-pressed', String(state.selected === r.id));
     button.dataset.recordingId = r.id;
     if (r.id === focusedId) replacement = button;
-    const top = node('span', 'recording-top');
-    top.append(recordingTime(node('time', 'recording-time'), r.started_at, cardDate),
-      node('span', 'recording-length', formatTime(r.duration)));
     const title = node('span', 'recording-name');
     if (r.note?.emoji) title.append(node('span', 'recording-emoji', r.note.emoji));
-    title.append(node('span', '', r.summary?.title || 'Untitled recording'));
-    const bottom = node('span', 'recording-bottom');
-    for (const label of [sourceLabel(r), categoryLabel(r.note?.category)].filter(Boolean)) {
-      bottom.append(node('span', 'source', label));
-    }
-    const status = processingFailure(r) || statuses[r.status];
-    if (status && r.status !== 'ready') bottom.append(node('span', 'recording-status', status));
+    title.append(node('span', 'recording-label', r.summary?.title || t('Untitled recording')));
     if (r.note?.starred) {
-      const star = node('span', 'favorite-mark', '★');
-      star.setAttribute('aria-label', 'Favorited');
+      const star = node('span', 'favorite-mark');
+      star.setAttribute('aria-label', t('Favorited'));
+      star.append(icon('star'));
       title.append(star);
     }
-    button.append(top, title);
+    const time = recordingTime(node('time', 'recording-time'), r.started_at, timeFormat);
+    time.title = detailDate.format(new Date(r.started_at));
+    button.append(title, time);
     if (r.preview) button.append(node('span', 'recording-preview', r.preview));
-    if (bottom.childElementCount) button.append(bottom);
-    button.addEventListener('click', async () => {
-      const selection = select(r.id);
-      const focus = document.activeElement;
-      await selection;
-      if (state.selected === r.id && state.view === 'recording' && document.activeElement === focus
-          && matchMedia('(max-width: 650px)').matches) {
-        $(state.detail ? 'recording-detail' : 'welcome').scrollIntoView({block: 'start'});
-        $(state.detail ? 'recording-title' : 'welcome-title').focus({preventScroll: true});
-      }
-    });
+
+    const bottom = node('span', 'recording-bottom');
+    if (r.note?.category && categories.has(r.note.category)) {
+      bottom.append(node('span', 'recording-category', t(categories.get(r.note.category)[1])));
+    }
+    const source = node('span', 'source');
+    source.append(icon('mic'), node('span', '', sourceLabel(r)));
+    const length = node('span', 'recording-length');
+    length.append(icon('clock'), node('span', '', formatTime(r.duration)));
+    bottom.append(source, length);
+    button.append(bottom);
+    const status = processingFailure(r) || t(statuses[r.status]);
+    if (status && r.status !== 'ready') {
+      const notice = node('span', 'recording-status', status);
+      notice.dataset.status = r.status;
+      button.append(notice);
+    }
+    button.addEventListener('click', () => openRecording(r.id, button));
     fragment.append(button);
   }
-  if (!items.length) fragment.append(node('p', 'empty-list', state.records.length ? 'No matching recordings.' : 'No recordings yet.'));
+  if (!items.length) {
+    const empty = state.records.length ? 'No matching recordings.'
+      : $('connection').hidden ? 'No recordings yet.' : 'Waiting for connection…';
+    fragment.append(node('p', 'empty-list', t(empty)));
+  }
   $('recordings').replaceChildren(fragment);
-  if (focusedId) (replacement || $('search')).focus({preventScroll: true});
+  if (focusedId && (!mobile.matches || state.view === 'library')) (replacement || $('search')).focus({preventScroll: true});
 }
 
 function noteFeedback(text = '') {
-  $('note-feedback').textContent = text;
+  setLabel($('note-feedback'), text);
   $('note-feedback').hidden = !text;
 }
 
 function renderNoteActions() {
   const note = state.detail?.note;
   $('note-actions').hidden = !note;
-  $('note-star').textContent = note?.starred ? 'Favorited' : 'Add to favorites';
+  $('category-control').hidden = !note;
+  for (const attr of ['aria-label', 'title']) {
+    setAttributeLabel($('note-star'), attr, note?.starred ? 'Remove from favorites' : 'Add to favorites');
+    setAttributeLabel($('note-archive'), attr, note?.archived ? 'Restore from archive' : 'Archive');
+  }
   $('note-star').setAttribute('aria-pressed', String(note?.starred === true));
-  $('note-archive').textContent = note?.archived ? 'Restore from archive' : 'Archive';
+  $('note-archive').dataset.archived = String(!!note?.archived);
   $('note-category').value = categories.has(note?.category) ? note.category : 'other';
   for (const id of ['note-star', 'note-archive', 'note-category']) {
     $(id).disabled = state.noteWrite || state.detail?.notes_unavailable === true;
@@ -212,7 +295,7 @@ async function changeNote(field, value) {
     }
     renderList();
   } catch (error) {
-    if (request === state.request) noteFeedback(error.message || 'Change not confirmed.');
+    if (request === state.request) noteFeedback(error instanceof TypeError ? 'Change not confirmed.' : error.message || 'Change not confirmed.');
   } finally {
     state.noteWrite = false;
     renderNoteActions();
@@ -221,6 +304,10 @@ async function changeNote(field, value) {
 }
 
 const turnQuery = $('turn-query');
+// Keep search results reachable below the player, including when its controls wrap.
+new ResizeObserver(([entry]) => {
+  $('recording-detail').style.setProperty('--player-height', entry.target.offsetHeight + 'px');
+}).observe($('player'));
 let turnMatches = [], turnPosition = 0, turnButtons = [], highlightedPhrase;
 
 function showTurnMatch(scroll) {
@@ -232,7 +319,7 @@ function showTurnMatch(scroll) {
   }
   const match = turnMatches[turnPosition];
   $('turn-count').textContent = !turnQuery.value.trim() ? '' : match
-    ? `Turn ${turnPosition + 1} of ${turnMatches.length}` : 'No matches';
+    ? t('Turn {current} of {total}', {current: turnPosition + 1, total: turnMatches.length}) : t('No matches');
   for (const id of ['turn-prev', 'turn-next']) $(id).disabled = turnMatches.length < 2;
   if (!match) return;
   const button = turnButtons[match.index];
@@ -270,20 +357,20 @@ function renderTranscript(record) {
   const fragment = document.createDocumentFragment();
   const notice = record.transcript_source === 'original' ? 'Showing the original transcript while updates from Next are being verified.'
     : record.speaker_names_unavailable ? 'Speaker names are temporarily unavailable.' : '';
-  if (notice) fragment.append(node('p', 'monitor-note', notice));
+  if (notice) fragment.append(node('p', 'monitor-note', t(notice)));
   record.segments.forEach(segment => {
     const button = node('button', 'segment');
     const speaker = speakerBadge(segment);
-    button.setAttribute('aria-label', [speaker.label, `Play from ${formatTime(segment.start)}: ${segment.text}`].filter(Boolean).join('. '));
-    button.append(node('span', 'segment-time', formatTime(segment.start)));
-    const content = node('span', '');
+    button.setAttribute('aria-label', [speaker.label, t('Play from {time}: {phrase}', {time: formatTime(segment.start), phrase: segment.text})].filter(Boolean).join('. '));
+    const time = node('span', 'segment-time');
+    time.append(icon('play'), node('span', '', formatTime(segment.start)));
+    button.append(time);
     if (speaker.label) {
       const badge = node('span', 'segment-speaker', speaker.label);
       badge.dataset.speaker = speaker.tone;
-      content.append(badge);
+      button.append(badge);
     }
-    content.append(node('span', 'segment-text', segment.text));
-    button.append(content);
+    button.append(node('span', 'segment-text', segment.text));
     button.addEventListener('click', async () => {
       message();
       try { await playFrom(audio, segment.start, record.duration); syncPlayer(); }
@@ -293,7 +380,7 @@ function renderTranscript(record) {
   });
   if (!record.segments.length) {
     const copy = {pending: 'Waiting for transcription. Audio is available.', processing: 'Transcribing. Text will appear here.', no_speech: 'No speech detected. Audio is available.', failed: 'Processing failed. Audio is available.', unavailable: 'No transcript yet. Audio is available.'};
-    fragment.append(node('p', 'empty-transcript', record.transcript_source === 'unavailable' ? 'Could not load the current transcript. Refresh to retry. Audio is available.' : copy[record.status] || copy.unavailable));
+    fragment.append(node('p', 'empty-transcript', record.transcript_source === 'unavailable' ? t('Could not load the current transcript. Refresh to retry. Audio is available.') : t(copy[record.status] || copy.unavailable)));
   }
   $('transcript').replaceChildren(fragment);
   highlightedPhrase = null;
@@ -306,13 +393,17 @@ function renderTranscript(record) {
 
 let canonicalRecap;
 function renderRecap(record) {
-  $('recording-title').textContent = record.summary?.title || 'Untitled recording';
+  $('recording-title').textContent = record.summary?.title || t('Untitled recording');
   const summary = !record.summary_current && canonicalRecap?.id === record.id ? {...record.summary, overview: canonicalRecap.overview} : record.summary;
   renderProcessing($('recording-processing'), $('recording-summary'), {...record, summary});
 }
 
 function syncRecap(id, options) {
-  if (state.detail?.id !== id || typeof options.overview !== 'string') return;
+  if (state.detail?.id !== id) return;
+  const progress = $('summary-progress');
+  progress.hidden = !['queued', 'failed'].includes(options.job?.state);
+  if (!progress.hidden) setLabel(progress, () => summaryStatus(options.job));
+  if (typeof options.overview !== 'string') return;
   if (state.detail.summary_current) {
     if (state.detail.summary?.overview !== options.overview) refresh();
     return;
@@ -324,6 +415,9 @@ function syncRecap(id, options) {
 async function select(id, open = true) {
   const request = ++state.request;
   summaryControls.open(null);
+  $('summary-progress').hidden = true;
+  $('summary-options').hidden = true;
+  $('summary-options').open = false;
   turnQuery.value = '';
   turnMatches = [];
   audio.pause();
@@ -338,17 +432,17 @@ async function select(id, open = true) {
   message();
   renderList();
   state.waitingForParts = state.records.some(r => r.id === id && r.status === 'waiting_for_parts');
+  if (open && mobile.matches) $('welcome-title').focus({preventScroll: true});
   if (state.waitingForParts) return;
   try {
     const record = await get(`/api/recordings/${id}`);
     if (request !== state.request) return;
+    const focusTitle = state.view === 'recording' && mobile.matches && document.activeElement === $('welcome-title');
     state.detail = record;
     renderNoteActions();
     if (record.notes_unavailable) noteFeedback('Favorites and categories are temporarily unavailable.');
     showView();
     renderRecordingInfo(record);
-    $('recording-title').textContent = 'Untitled recording';
-    $('player-title').textContent = [sourceLabel(record), hour(record.started_at)].filter(Boolean).join(' · ');
     $('duration').textContent = formatTime(record.duration);
     $('seek').max = record.duration;
     $('seek').value = 0;
@@ -356,6 +450,9 @@ async function select(id, open = true) {
     audio.playbackRate = Number($('speed').value);
     if (record.decode_warning) message('The recording may have audio gaps.');
     renderTranscript(record);
+    $('recording-detail').scrollTop = 0;
+    if (focusTitle) $('recording-title').focus({preventScroll: true});
+    $('summary-options').hidden = !record.summary_editable;
     summaryControls.open(record.summary_editable ? id : null);
   } catch {
     if (request !== state.request) return;
@@ -367,11 +464,23 @@ async function select(id, open = true) {
 
 const summaryControls = mountRecordingSummary($('summary-controls'), {onOptions: syncRecap});
 
+function refreshLanguage() {
+  syncVisibilityButton();
+  renderList();
+  if (state.detail) {
+    renderRecordingInfo(state.detail);
+    renderTranscript(state.detail);
+  }
+}
+
 function syncPlayer() {
-  $('play').textContent = audio.paused ? '▶' : 'Ⅱ';
-  $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+  $('play').dataset.playing = String(!audio.paused);
+  $('play').setAttribute('aria-label', t(audio.paused ? 'Play' : 'Pause'));
   $('elapsed').textContent = formatTime(audio.currentTime);
-  if (document.activeElement !== $('seek')) $('seek').value = audio.currentTime;
+  const seek = $('seek');
+  seek.value = audio.currentTime;
+  const fraction = seek.max > 0 ? Math.min(1, Number(seek.value) / seek.max) : 0;
+  seek.style.setProperty('--played', 100 * fraction + '%');
   const active = segmentAt(state.detail?.segments || [], audio.currentTime);
   if (active !== state.active) {
     const buttons = $('transcript').querySelectorAll('.segment');
@@ -404,13 +513,14 @@ async function refresh() {
     if (state.selected && !recordings.some(r => r.id === state.selected)) {
       audio.pause(); state.selected = null; state.detail = null; state.detailFailed = false; ++state.request;
       summaryControls.open(null);
-      showView();
+      if (mobile.matches && state.view === 'recording') backToList();
+      else showView();
     }
-    if (changed) renderList();
-    if (!state.selected && recordings.length && state.view === 'recording') await select(recordings[0].id);
+    if (changed || !recordings.length) renderList();
+    if (!mobile.matches && !state.selected && recordings.length && state.view === 'recording') await select(recordings[0].id);
     else if (state.waitingForParts && state.view === 'recording' &&
              recordings.some(r => r.id === state.selected && r.status !== 'waiting_for_parts')) {
-      await select(state.selected);
+      await select(state.selected, false);
     } else if (state.detail && state.view === 'recording') {
       const id = state.selected;
       const request = state.request;
@@ -437,11 +547,10 @@ async function refresh() {
         summaryControls.refresh(id);
       }
     }
-    if (!recordings.length) renderList();
   } catch {
-    $('connection').textContent = 'Cannot reach the audio library. Reconnecting…';
+    setLabel($('connection'), 'Cannot reach the audio library. Reconnecting…');
     $('connection').hidden = false;
-    if (!state.records.length) $('recordings').replaceChildren(node('p', 'empty-list', 'Waiting for connection…'));
+    if (!state.records.length) renderList();
   } finally { state.loading = false; $('refresh').disabled = false; }
 }
 
@@ -464,11 +573,11 @@ for (const button of document.querySelectorAll('[data-folder]')) button.addEvent
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Could not open the folder.');
-    $('folder-message').textContent = 'Folder opened in Finder.';
+    setLabel($('folder-message'), 'Folder opened in Finder.');
   } catch (error) {
-    $('folder-message').textContent = error instanceof TypeError || error instanceof SyntaxError
+    setLabel($('folder-message'), error instanceof TypeError || error instanceof SyntaxError
       ? 'Library unavailable. Refresh the page and try again.'
-      : error.name === 'TimeoutError' ? 'Response delayed. Check Finder.' : error.message;
+      : error.name === 'TimeoutError' ? 'Response delayed. Check Finder.' : error.message);
   } finally {
     $('folder-message').hidden = false;
     buttons.forEach(item => { item.disabled = false; });
@@ -487,7 +596,7 @@ $('delete-confirm').addEventListener('click', async () => {
   state.deleting = true;
   $('delete-confirm').disabled = true;
   $('delete-cancel').disabled = true;
-  $('delete-confirm').textContent = 'Deleting…';
+  setLabel($('delete-confirm'), 'Deleting…');
   audio.pause();
   try {
     const response = await fetch(`/api/recordings/${state.deleteId}`, {method: 'DELETE', headers: {'X-Omiloc-Request': 'delete'}, signal: AbortSignal.timeout(70000)});
@@ -495,13 +604,14 @@ $('delete-confirm').addEventListener('click', async () => {
     if (!response.ok) throw new Error(result.error || 'Could not delete the recording.');
     $('delete-dialog').close();
   } catch (error) {
-    $('delete-error').textContent = error.name === 'TimeoutError' ? 'Response delayed. Refresh the list to check the result.' : error.message;
+    setLabel($('delete-error'), error.name === 'TimeoutError' ? 'Response delayed. Refresh the list to check the result.'
+      : error instanceof TypeError ? 'Could not delete the recording.' : error.message);
     $('delete-error').hidden = false;
   } finally {
     state.deleting = false;
     $('delete-confirm').disabled = false;
     $('delete-cancel').disabled = false;
-    $('delete-confirm').textContent = 'Delete';
+    setLabel($('delete-confirm'), 'Delete');
     await refresh();
   }
 });
@@ -509,12 +619,7 @@ $('search').addEventListener('input', renderList);
 for (const section of ['providers', 'templates']) {
   $(`settings-${section}-tab`).addEventListener('click', () => showSettingsSection(section));
 }
-$('back-to-recordings').addEventListener('click', () => {
-  const selected = [...$('recordings').querySelectorAll('.recording')]
-    .find(card => card.dataset.recordingId === state.selected);
-  $('library-heading').scrollIntoView({block: 'start'});
-  (selected || $('search')).focus({preventScroll: true});
-});
+$('back-to-recordings').addEventListener('click', backToList);
 for (const [name, key] of [['archive', 'archived'], ['favorites', 'favorites'], ['ready', 'ready']]) {
   const control = $(`filter-${name}`);
   control.addEventListener('click', () => {
@@ -526,25 +631,35 @@ for (const [name, key] of [['archive', 'archived'], ['favorites', 'favorites'], 
 }
 const visibilityDialog = $('visibility-dialog');
 const visibilityButton = $('filter-visibility');
-function fillVisibilityForm(values) {
+function fillVisibilityForm(values, category = '') {
+  $('filter-category').value = category;
   $('filter-minimum-duration').value = values.minimumSeconds;
   $('filter-no-audio').checked = values.hideWithoutAudio;
   $('filter-no-speech').checked = values.hideNoSpeech;
 }
 function syncVisibilityButton() {
-  const count = Number(visibility.minimumSeconds > 0) + Number(visibility.hideWithoutAudio) + Number(visibility.hideNoSpeech);
+  const count = Number(visibility.minimumSeconds > 0) + Number(visibility.hideWithoutAudio) + Number(visibility.hideNoSpeech) + Number(!!state.category);
   visibilityButton.classList.toggle('selected', count > 0);
-  visibilityButton.textContent = count ? `Filters (${count})` : 'Filters';
+  visibilityButton.setAttribute('aria-label', count ? `${t('Filters')} (${count})` : t('Filters'));
+  $('filter-count').textContent = count;
+  $('filter-count').hidden = !count;
+  $('clear-category').hidden = !state.category;
+  if (state.category) {
+    const name = t(categories.get(state.category)[1]);
+    $('selected-category').textContent = name;
+    $('clear-category').setAttribute('aria-label', t('Remove filter {name}', {name}));
+  }
 }
 syncVisibilityButton();
 visibilityButton.addEventListener('click', () => {
-  fillVisibilityForm(visibility);
+  fillVisibilityForm(visibility, state.category);
   visibilityDialog.showModal();
 });
 $('filter-reset').addEventListener('click', () => fillVisibilityForm(defaultVisibility));
 $('filter-cancel').addEventListener('click', () => visibilityDialog.close());
 $('visibility-form').addEventListener('submit', event => {
   event.preventDefault();
+  state.category = $('filter-category').value;
   visibility = {
     minimumSeconds: $('filter-minimum-duration').valueAsNumber,
     hideWithoutAudio: $('filter-no-audio').checked,
@@ -557,18 +672,25 @@ $('visibility-form').addEventListener('submit', event => {
 });
 for (const key of categories.keys()) {
   for (const id of ['filter-category', 'note-category']) {
-    const option = node('option', '', categoryLabel(key));
+    const option = node('option');
+    setLabel(option, () => t(categories.get(key)[1]));
     option.value = key;
     $(id).append(option);
   }
 }
-$('filter-category').addEventListener('change', event => { state.category = event.target.value; renderList(); });
+$('clear-category').addEventListener('click', () => {
+  state.category = '';
+  syncVisibilityButton();
+  renderList();
+  visibilityButton.focus();
+});
+$('folders').addEventListener('click', () => $('folders-dialog').showModal());
 $('note-star').addEventListener('click', () => changeNote('starred'));
 $('note-archive').addEventListener('click', () => changeNote('archived'));
 $('note-category').addEventListener('change', event => changeNote('category', event.target.value));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
-for (const view of ['live', 'recording', 'settings']) $(`view-${view}`).addEventListener('click', () => {
+for (const view of views) $(`view-${view}`).addEventListener('click', () => {
   showView(view);
   if (view === 'recording') refresh();
 });
@@ -602,7 +724,7 @@ if (document.modelContext?.registerTool) {
       annotations: {readOnlyHint: false, untrustedContentHint: true},
       execute: async input => {
         if (typeof input?.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(input.id) || $('delete-dialog').open) throw new Error('Recording cannot be opened.');
-        await select(input.id);
+        await openRecording(input.id);
         if (state.detail?.id !== input.id) throw new Error('Recording unavailable.');
         return {status: 'opened', segments: state.detail.segments.length};
       }},

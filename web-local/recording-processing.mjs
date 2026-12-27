@@ -1,3 +1,4 @@
+import {t} from './i18n.mjs';
 const stageNames = {stt: 'Transcription', diarization: 'Speaker identification', summary: 'Summarization'};
 const statusNames = {ready: 'Ready', completed: 'Ready', passed: 'Ready', processing: 'Processing', running: 'Processing', pending: 'Queued', queued: 'Queued', failed: 'Failed', disabled: 'Off', skipped: 'Skipped', no_speech: 'No speech detected'};
 
@@ -8,14 +9,14 @@ export function processingRows(processing) {
     if (!value) return [];
     const status = typeof value === 'string' ? value : value.status;
     const detail = [value.provider_name, value.model].filter(item => typeof item === 'string' && item.trim()).join(' · ');
-    return [{stage, label, status, text: statusNames[status] || 'Unknown status', detail}];
+    return [{stage, label: t(label), status, text: t(statusNames[status] || 'Unknown status'), detail}];
   });
 }
 
 export function processingFailure(record) {
   if (record.status !== 'failed') return '';
   const failed = Object.entries(stageNames).find(([stage]) => record.processing?.[stage]?.status === 'failed');
-  if (!failed) return 'The failed stage was not recorded. Check the processing and archive import logs.';
+  if (!failed) return t('The failed stage was not recorded. Check the processing and archive import logs.');
   const [stage, label] = failed;
   const code = record.processing[stage].error_code;
   const reasons = {
@@ -25,9 +26,13 @@ export function processingFailure(record) {
     invalid_json: 'The model returned invalid JSON. Check JSON support and the response template.',
   };
   const http = /^http_([1-5][0-9]{2})$/.exec(code || '');
-  const reason = reasons[code] || (http ? `Service returned HTTP ${http[1]}. ${['401','403'].includes(http[1]) ? 'Check the access key.' : 'Check provider settings and availability.'}` : 'No details were recorded.');
-  const attempts = Number.isInteger(record.attempts) && record.attempts > 0 ? ` Attempts: ${record.attempts}.` : '';
-  return `${label}. ${reason}${attempts}`;
+  const reason = http ? [
+    t('Service returned HTTP {status}.', {status: http[1]}),
+    t(['401', '403'].includes(http[1]) ? 'Check the access key.' : 'Check provider settings and availability.'),
+  ].join(' ') : t(reasons[code] || 'No details were recorded.');
+  const attempts = Number.isInteger(record.attempts) && record.attempts > 0
+    ? ' ' + t('Attempts: {count}.', {count: record.attempts}) : '';
+  return `${t(label)}. ${reason}${attempts}`;
 }
 
 function node(tag, cls, text) {
@@ -58,8 +63,8 @@ export function renderProcessing(processingRoot, summaryRoot, record) {
   const notes = {pending: 'Summary will appear after processing.', queued: 'Summary will appear after processing.',
     processing: 'Generating summary…', running: 'Generating summary…', failed: 'Summary generation failed.'};
   const note = priorFailure && (state === 'pending' || state === 'queued')
-    ? `Summary is waiting for processing. ${priorFailure.label} failed.` : notes[state];
+    ? t('Summary is waiting for processing. {stage} failed.', {stage: priorFailure.label}) : t(notes[state]);
   summaryRoot.hidden = !overview && !note;
   summaryRoot.replaceChildren();
-  if (!summaryRoot.hidden) summaryRoot.append(node('h3', '', 'Summary'), node('p', overview ? '' : 'summary-status', overview || note));
+  if (!summaryRoot.hidden) summaryRoot.append(node('h3', '', t('Summary')), node('p', overview ? '' : 'summary-status', overview || note));
 }

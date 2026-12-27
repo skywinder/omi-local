@@ -10,7 +10,7 @@ tunnel. The phone keeps queued parts until the server confirms storage.
 By default Next filters out audio classified as silence before queuing. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.4.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Release notes](docs/releases/v0.5.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
@@ -133,16 +133,31 @@ After setup, open the library from any directory in Terminal:
 omiloc
 ```
 
-The [audio library](http://127.0.0.1:20001/) is accessible only on your Mac. Select
-a recording to play it, or click a transcript segment to seek to that moment.
+The [audio library](http://127.0.0.1:20001/) is accessible only on your Mac.
+Recordings are grouped by day. Use **Filters** beside search to choose a
+category, set a minimum duration or hide silent and missing audio. Click the
+category chip to remove it without clearing other filters. **Folders** beside
+the recording count opens the shortcuts to the audio and transcript folders.
+
+Select a recording to play it, or click a transcript segment to seek to that moment.
+The star and archive buttons are next to the recording date.
 In an open transcript, type in **Find a phrase** to highlight a phrase.
 Use the arrows or Enter / Shift+Enter to browse matching turns. Playback stays
 at its current position until you click a turn.
 New recordings and completed transcripts appear automatically.
 
-The **Now** section shows live text, the audio
-source, transcription status, and events. Select a recording in the left-hand
-list to open its completed transcript and player. See
+Use **EN / RU** in the header to switch between English (default) and Russian.
+The browser remembers the choice when local storage is available. It only
+changes the interface language. Recordings, transcripts and prompts stay intact.
+The library serves [Inter](web-local/assets/Inter-LICENSE.txt) and icons locally.
+
+On narrow screens, **Recordings** opens the full list. Select a recording to
+open its player and transcript. **Back to recordings** or the browser's Back
+button pauses playback and returns to the same place with search and filters
+intact. On wider screens the list stays on the left.
+
+The **Live** section shows live text, the audio
+source, transcription status, and events. See
 [Live preview](docs/LIVE_PREVIEW.md) for monitoring and log details.
 
 Use `./start.command` whenever you want to receive new recordings. Use `omiloc`

@@ -953,6 +953,9 @@ void main() {
     await tester.tap(find.byTooltip('Back 10 seconds'));
     await tester.pumpAndSettle();
     expect(transcript().currentSegmentId, 'first');
+    final speed = find.byKey(const ValueKey('recording-speed'));
+    expect(tester.getSize(speed).shortestSide, greaterThanOrEqualTo(48));
+    expect(tester.getBottomRight(speed).dy, lessThanOrEqualTo(tester.getTopLeft(find.byType(TabBar)).dy));
     await tester.tap(find.text('1.0×'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('1.5×'));

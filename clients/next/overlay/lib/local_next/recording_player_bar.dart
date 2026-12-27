@@ -37,32 +37,49 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
     final position = (dragging ?? widget.position.inMilliseconds.toDouble()).clamp(0.0, length > 0 ? length : 0.0);
     final canSeek = length > 0 && widget.onSeek != null;
     String clock(double milliseconds) => OmiDuration.offset(milliseconds ~/ 1000);
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: 12),
+    final accent = NextAccent.teal.of(context);
+    final clockText = Text(
+      '${clock(position)} / ${clock(length)}',
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+    );
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        trackHeight: 4,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Slider(
-                  activeColor: NextAccent.teal.of(context),
-                  value: position,
-                  max: length > 0 ? length : 1,
-                  semanticFormatterCallback: clock,
-                  onChanged: canSeek ? (value) => setState(() => dragging = value) : null,
-                  onChangeEnd: canSeek
-                      ? (value) {
-                          setState(() => dragging = null);
-                          widget.onSeek!(Duration(milliseconds: value.round()));
-                        }
-                      : null,
-                ),
-              ),
-              Text('${clock(position)} / ${clock(length)}'),
-            ],
+          LayoutBuilder(
+            builder: (context, box) {
+              final slider = Slider(
+                activeColor: NextAccent.teal.of(context),
+                value: position,
+                max: length > 0 ? length : 1,
+                semanticFormatterCallback: clock,
+                onChanged: canSeek ? (value) => setState(() => dragging = value) : null,
+                onChangeEnd: canSeek
+                    ? (value) {
+                        setState(() => dragging = null);
+                        widget.onSeek!(Duration(milliseconds: value.round()));
+                      }
+                    : null,
+              );
+              if (box.maxWidth < MediaQuery.textScalerOf(context).scale(226)) {
+                return Column(children: [slider, clockText]);
+              }
+              return Row(
+                children: [
+                  Expanded(child: slider),
+                  const SizedBox(width: 4),
+                  clockText,
+                ],
+              );
+            },
           ),
           Wrap(
+            spacing: 6,
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -73,16 +90,16 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
                     ? () => widget.onSeek!(Duration(milliseconds: (position - 10000).clamp(0.0, length).round()))
                     : null,
               ),
-              IconButton.filledTonal(
-                style: widget.onToggle == null
-                    ? null
-                    : IconButton.styleFrom(
-                        backgroundColor: NextAccent.teal.tint(context),
-                        foregroundColor: NextAccent.teal.of(context),
-                      ),
-                tooltip: widget.playing ? context.l10n.pause : context.l10n.play,
-                icon: Icon(widget.playing ? Icons.pause : Icons.play_arrow),
-                onPressed: widget.onToggle,
+              Material(
+                shape: const CircleBorder(),
+                color: widget.onToggle == null ? Theme.of(context).disabledColor : accent,
+                child: IconButton(
+                  iconSize: 28,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                  tooltip: widget.playing ? context.l10n.pause : context.l10n.play,
+                  icon: Icon(widget.playing ? Icons.pause : Icons.play_arrow),
+                  onPressed: widget.onToggle,
+                ),
               ),
               IconButton(
                 tooltip: context.l10n.skipForward10Seconds,
@@ -99,7 +116,32 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
                   for (final rate in const [0.75, 1.0, 1.25, 1.5, 2.0])
                     CheckedPopupMenuItem(value: rate, checked: rate == widget.speed, child: Text('$rate×')),
                 ],
-                child: Padding(padding: const EdgeInsets.all(12), child: Text('${widget.speed}×')),
+                child: ConstrainedBox(
+                  key: const ValueKey('recording-speed'),
+                  constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+                  child: Center(
+                    widthFactor: 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: NextAccent.teal.tint(context),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.fromSTEB(10, 7, 6, 7),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${widget.speed}×',
+                              style: Theme.of(context).textTheme.labelLarge?.copyWith(color: accent),
+                            ),
+                            Icon(Icons.expand_more, size: 18, color: accent),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),

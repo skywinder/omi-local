@@ -15,6 +15,7 @@ import 'package:omi/services/capture/local_audio_journal.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'accents.dart';
+import 'next_panel.dart';
 import 'capture.dart';
 import 'cv1_capture.dart';
 import 'cv1_archive.dart';
@@ -875,224 +876,260 @@ class LocalNextCaptureControls extends StatelessWidget {
               builder: (context, refresh) => ListenableBuilder(
                 listenable: Listenable.merge([capture, link, journal]),
                 builder: (context, _) => ListView(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 24 + MediaQuery.paddingOf(context).bottom),
                   children: [
-                    if (library.voiceProfilesAvailable)
-                      ListTile(
-                        leading: const Icon(Icons.record_voice_over_outlined),
-                        title: Text(pairedSettingsLabel(context, 'voiceProfiles')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => open(VoiceProfilesPage(library: library)),
-                      ),
-                    if (library.voiceProfilesAvailable)
-                      ListTile(
-                        leading: const Icon(Icons.manage_search),
-                        title: Text(pairedSettingsLabel(context, 'voiceIndex')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => open(VoiceIndexPage(library: library)),
-                      ),
-                    if (openOfflineRecordings != null)
-                      ListTile(
-                        leading: const Icon(Icons.download_outlined),
-                        title: Text(pairedSettingsLabel(context, 'nextOfflineRecordings')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: openOfflineRecordings,
-                      ),
-                    if (speechMode case final mode?)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: mode,
-                        builder: (context, enabled, _) => SwitchListTile(
-                          title: Text(pairedSettingsLabel(context, 'nextSpeechMode')),
+                    _SettingsGroup(
+                      title: pairedSettingsLabel(context, 'nextCaptureSection'),
+                      children: [
+                        ListTile(
+                          leading: Icon(Icons.mic_none, color: NextAccent.blue.of(context)),
+                          title: Text(l.recording),
                           subtitle: Text(
-                            pairedSettingsLabel(
-                              context,
-                              !inputs.canChangeSpeechMode ? 'nextSpeechModeBusy' : 'nextSpeechModeHint',
+                            inputs.phone.active
+                                ? l.phone
+                                : inputs.cv1.active
+                                ? 'Omi CV1'
+                                : l.off,
+                          ),
+                        ),
+                        if (speechMode case final mode?)
+                          ValueListenableBuilder<bool>(
+                            valueListenable: mode,
+                            builder: (context, enabled, _) => SwitchListTile(
+                              secondary: const Icon(Icons.graphic_eq),
+                              title: Text(pairedSettingsLabel(context, 'nextSpeechMode')),
+                              subtitle: Text(
+                                pairedSettingsLabel(
+                                  context,
+                                  !inputs.canChangeSpeechMode ? 'nextSpeechModeBusy' : 'nextSpeechModeHint',
+                                ),
+                              ),
+                              value: enabled,
+                              onChanged: !inputs.canChangeSpeechMode || onSpeechMode == null
+                                  ? null
+                                  : (value) async {
+                                      if (!await onSpeechMode!(value) && context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(SnackBar(content: Text(l.failedToSaveCheckConnection)));
+                                      }
+                                    },
                             ),
                           ),
-                          value: enabled,
-                          onChanged: !inputs.canChangeSpeechMode || onSpeechMode == null
-                              ? null
-                              : (value) async {
-                                  if (!await onSpeechMode!(value) && context.mounted) {
-                                    ScaffoldMessenger.of(
-                                      context,
-                                    ).showSnackBar(SnackBar(content: Text(l.failedToSaveCheckConnection)));
-                                  }
-                                },
-                        ),
-                      ),
-                    if (hasCv1) ...[
-                      ListTile(
-                        leading: cv1DeviceIcon(link),
-                        title: const Text('Omi CV1'),
-                        subtitle: Text(cv1DeviceStatus(context, link)),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: link.importingStorage
-                            ? null
-                            : () {
-                                unawaited(showNextDevices(context, inputs, library: library));
-                              },
-                      ),
-                      ListTile(
-                        leading: Icon(Icons.monitor_heart_outlined, color: NextAccent.teal.of(context)),
-                        title: Text(l.deviceDiagnostics),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _openDiagnostics(context, inputs, library: library),
-                      ),
-                      if (inputs.cv1.resumeSettings case final resume?)
-                        SwitchListTile(
-                          title: Text(pairedSettingsLabel(context, 'nextAutoListen')),
-                          subtitle: Text(pairedSettingsLabel(context, 'nextAutoListenHint')),
-                          value: resume.enabled,
-                          onChanged: inputs.hasCaptureInProgress
-                              ? null
-                              : (value) async {
-                                  final saved = await resume.save(value ? Cv1ResumeMode.armed : Cv1ResumeMode.off);
-                                  if (!context.mounted) return;
-                                  refresh(() {});
-                                  if (!saved) {
-                                    ScaffoldMessenger.of(
-                                      context,
-                                    ).showSnackBar(SnackBar(content: Text(l.failedToSaveCheckConnection)));
-                                  }
-                                },
-                        ),
-                      if (onDoubleTap != null)
                         ListTile(
-                          leading: Icon(Icons.touch_app_outlined, color: NextAccent.teal.of(context)),
-                          title: Text(l.doubleTap),
-                          subtitle: Text(gestureLabel(gesture)),
-                          trailing: PopupMenuButton<Cv1DoubleTapAction>(
-                            tooltip: l.edit,
-                            enabled: !inputs.hasCaptureInProgress,
-                            initialValue: gesture,
-                            onSelected: (action) async {
-                              final saved = await onDoubleTap!(action);
-                              if (saved && context.mounted) refresh(() => gesture = action);
-                            },
-                            itemBuilder: (context) => [
-                              for (final action in Cv1DoubleTapAction.values)
-                                PopupMenuItem(value: action, child: Text(gestureLabel(action))),
-                            ],
+                          leading: Icon(Icons.cloud_upload_outlined, color: NextAccent.amber.of(context)),
+                          title: Text(pairedSettingsLabel(context, 'nextPhoneOutbox')),
+                          subtitle: Text(
+                            [
+                              if (journal.pendingParts > 0)
+                                "${pairedSettingsLabel(context, 'nextAudioOnPhone')} · ${journal.pendingParts} · ${_storageSize(journal.pendingBytes)}"
+                              else if (!journal.deliveryFailed)
+                                pairedSettingsLabel(context, 'nextOutboxHealthy'),
+                              ..._deliveryReasons(context, journal),
+                            ].join('\n'),
                           ),
+                          trailing: journal.deliveryFailed
+                              ? TextButton(onPressed: journal.retrySpeechReview, child: Text(l.retry))
+                              : null,
                         ),
-                    ],
-                    ListTile(
-                      leading: Icon(Icons.mic_none, color: NextAccent.blue.of(context)),
-                      title: Text(l.recording),
-                      subtitle: Text(
-                        inputs.phone.active
-                            ? l.phone
-                            : inputs.cv1.active
-                            ? 'Omi CV1'
-                            : l.off,
-                      ),
+                        if (library.conversationGroups && groupSilence != null && onGroupSilence != null)
+                          _boundaries(library),
+                      ],
                     ),
-                    if (hasCv1)
-                      _PendantStorageTile(
-                        diagnostics: link.diagnostics,
-                        onRefresh:
-                            link.phase == Cv1LinkPhase.ready && !inputs.hasCaptureInProgress && !link.clearingStorage
-                            ? link.sampleDiagnostics
-                            : null,
-                      ),
-                    if (hasCv1)
-                      ListTile(
-                        leading: Icon(Icons.download_outlined, color: NextAccent.teal.of(context)),
-                        title: Text(
-                          pairedSettingsLabel(
-                            context,
-                            inputs.hasRetainedArchive ? 'nextImportRetry' : 'nextImportAction',
-                          ),
-                        ),
-                        subtitle: _cv1ImportSubtitle(context, inputs),
-                        trailing: inputs.importWindows > 1
-                            ? TextButton(
-                                onPressed: inputs.stoppingImport ? null : inputs.stopImport,
-                                child: Text(
-                                  pairedSettingsLabel(
-                                    context,
-                                    inputs.stoppingImport ? 'nextImportStopping' : 'nextImportStop',
-                                  ),
-                                ),
-                              )
-                            : null,
-                        enabled:
-                            inputs.importWindows > 1 ||
-                            (!inputs.hasCaptureInProgress && (inputs.hasRetainedArchive || link.importTarget != null)),
-                        onTap: inputs.importWindows > 0
-                            ? null
-                            : inputs.hasRetainedArchive
-                            ? inputs.retryStagedArchive
-                            : () => _importPendant(context, link),
+                    if (library.voiceProfilesAvailable || openOfflineRecordings != null)
+                      _SettingsGroup(
+                        title: pairedSettingsLabel(context, 'nextLibrarySection'),
+                        children: [
+                          if (library.voiceProfilesAvailable)
+                            ListTile(
+                              leading: const Icon(Icons.record_voice_over_outlined),
+                              title: Text(pairedSettingsLabel(context, 'voiceProfiles')),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => open(VoiceProfilesPage(library: library)),
+                            ),
+                          if (library.voiceProfilesAvailable)
+                            ListTile(
+                              leading: const Icon(Icons.manage_search),
+                              title: Text(pairedSettingsLabel(context, 'voiceIndex')),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => open(VoiceIndexPage(library: library)),
+                            ),
+                          if (openOfflineRecordings != null)
+                            ListTile(
+                              leading: const Icon(Icons.download_outlined),
+                              title: Text(pairedSettingsLabel(context, 'nextOfflineRecordings')),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: openOfflineRecordings,
+                            ),
+                        ],
                       ),
                     if (hasCv1)
-                      ListTile(
-                        leading: const Icon(Icons.delete_outline),
-                        title: Text(pairedSettingsLabel(context, 'nextPendantClearAction')),
-                        enabled: !inputs.hasCaptureInProgress && link.storageTarget != null && !link.clearingStorage,
-                        trailing: link.clearingStorage
-                            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                            : null,
-                        onTap: () => _clearPendant(context, link),
-                      ),
-                    ListTile(
-                      leading: Icon(Icons.cloud_upload_outlined, color: NextAccent.amber.of(context)),
-                      title: Text(pairedSettingsLabel(context, 'nextPhoneOutbox')),
-                      subtitle: Text(
-                        [
-                          if (journal.pendingParts > 0)
-                            "${pairedSettingsLabel(context, 'nextAudioOnPhone')} · ${journal.pendingParts} · ${_storageSize(journal.pendingBytes)}"
-                          else if (!journal.deliveryFailed)
-                            pairedSettingsLabel(context, 'nextOutboxHealthy'),
-                          ..._deliveryReasons(context, journal),
-                        ].join('\n'),
-                      ),
-                      trailing: journal.deliveryFailed
-                          ? TextButton(onPressed: journal.retrySpeechReview, child: Text(l.retry))
-                          : null,
-                    ),
-                    if (library.conversationGroups && groupSilence != null && onGroupSilence != null)
-                      _boundaries(library),
-                    const Divider(),
-                    ListTile(
-                      leading: Icon(Icons.dns_outlined, color: NextAccent.slate.of(context)),
-                      title: Text(pairedSettingsLabel(context, 'localMacServers')),
-                      subtitle: Text(serverLabel),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: openServers,
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.health_and_safety_outlined, color: NextAccent.teal.of(context)),
-                      title: Text(pairedSettingsLabel(context, 'serverStatus')),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => open(NextServerStatusPage(library: library, serverName: serverLabel)),
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.tune),
-                      title: Text(l.processing),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => open(
-                        LocalNextProcessingPage(
-                          client: library.processingClient(
-                            permitsActivation: () => !inputs.hasCaptureInProgress && library.ownerChange.permitsCapture,
+                      _SettingsGroup(
+                        title: l.deviceSettings,
+                        children: [
+                          ListTile(
+                            leading: cv1DeviceIcon(link),
+                            title: const Text('Omi CV1'),
+                            subtitle: Text(cv1DeviceStatus(context, link)),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: link.importingStorage
+                                ? null
+                                : () {
+                                    unawaited(showNextDevices(context, inputs, library: library));
+                                  },
                           ),
-                          serverLabel: serverLabel,
-                          capture: capture,
-                          isRecording: () => inputs.hasCaptureInProgress,
+                          ListTile(
+                            leading: Icon(Icons.monitor_heart_outlined, color: NextAccent.teal.of(context)),
+                            title: Text(l.deviceDiagnostics),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _openDiagnostics(context, inputs, library: library),
+                          ),
+                          if (inputs.cv1.resumeSettings case final resume?)
+                            SwitchListTile(
+                              secondary: const Icon(Icons.bluetooth_connected),
+                              title: Text(pairedSettingsLabel(context, 'nextAutoListen')),
+                              subtitle: Text(pairedSettingsLabel(context, 'nextAutoListenHint')),
+                              value: resume.enabled,
+                              onChanged: inputs.hasCaptureInProgress
+                                  ? null
+                                  : (value) async {
+                                      final saved = await resume.save(value ? Cv1ResumeMode.armed : Cv1ResumeMode.off);
+                                      if (!context.mounted) return;
+                                      refresh(() {});
+                                      if (!saved) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(SnackBar(content: Text(l.failedToSaveCheckConnection)));
+                                      }
+                                    },
+                            ),
+                          if (onDoubleTap != null)
+                            ListTile(
+                              leading: Icon(Icons.touch_app_outlined, color: NextAccent.teal.of(context)),
+                              title: Text(l.doubleTap),
+                              subtitle: Text(gestureLabel(gesture)),
+                              trailing: PopupMenuButton<Cv1DoubleTapAction>(
+                                tooltip: l.edit,
+                                enabled: !inputs.hasCaptureInProgress,
+                                initialValue: gesture,
+                                onSelected: (action) async {
+                                  final saved = await onDoubleTap!(action);
+                                  if (saved && context.mounted) refresh(() => gesture = action);
+                                },
+                                itemBuilder: (context) => [
+                                  for (final action in Cv1DoubleTapAction.values)
+                                    PopupMenuItem(value: action, child: Text(gestureLabel(action))),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    _SettingsGroup(
+                      title: pairedSettingsLabel(context, 'nextServerSection'),
+                      children: [
+                        ListTile(
+                          leading: Icon(Icons.dns_outlined, color: NextAccent.slate.of(context)),
+                          title: Text(pairedSettingsLabel(context, 'localMacServers')),
+                          subtitle: Text(serverLabel),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: openServers,
+                        ),
+                        ListTile(
+                          leading: Icon(Icons.health_and_safety_outlined, color: NextAccent.teal.of(context)),
+                          title: Text(pairedSettingsLabel(context, 'serverStatus')),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => open(NextServerStatusPage(library: library, serverName: serverLabel)),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.tune),
+                          title: Text(l.processing),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => open(
+                            LocalNextProcessingPage(
+                              client: library.processingClient(
+                                permitsActivation: () =>
+                                    !inputs.hasCaptureInProgress && library.ownerChange.permitsCapture,
+                              ),
+                              serverLabel: serverLabel,
+                              capture: capture,
+                              isRecording: () => inputs.hasCaptureInProgress,
+                            ),
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.groups_outlined),
+                          title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showModalBottomSheet<void>(
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) => NextLiveTuningSheet(
+                              library: library,
+                              preview: inputs.isRecording ? inputs.preview : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (hasCv1)
+                      _SettingsGroup(
+                        title: pairedSettingsLabel(context, 'nextStorageSection'),
+                        children: [
+                          _PendantStorageTile(
+                            diagnostics: link.diagnostics,
+                            onRefresh:
+                                link.phase == Cv1LinkPhase.ready &&
+                                    !inputs.hasCaptureInProgress &&
+                                    !link.clearingStorage
+                                ? link.sampleDiagnostics
+                                : null,
+                          ),
+                          ListTile(
+                            leading: Icon(Icons.download_outlined, color: NextAccent.teal.of(context)),
+                            title: Text(
+                              pairedSettingsLabel(
+                                context,
+                                inputs.hasRetainedArchive ? 'nextImportRetry' : 'nextImportAction',
+                              ),
+                            ),
+                            subtitle: _cv1ImportSubtitle(context, inputs),
+                            trailing: inputs.importWindows > 1
+                                ? TextButton(
+                                    onPressed: inputs.stoppingImport ? null : inputs.stopImport,
+                                    child: Text(
+                                      pairedSettingsLabel(
+                                        context,
+                                        inputs.stoppingImport ? 'nextImportStopping' : 'nextImportStop',
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                            enabled:
+                                inputs.importWindows > 1 ||
+                                (!inputs.hasCaptureInProgress &&
+                                    (inputs.hasRetainedArchive || link.importTarget != null)),
+                            onTap: inputs.importWindows > 0
+                                ? null
+                                : inputs.hasRetainedArchive
+                                ? inputs.retryStagedArchive
+                                : () => _importPendant(context, link),
+                          ),
+                        ],
+                      ),
+                    if (hasCv1)
+                      NextPanel(
+                        child: ListTile(
+                          textColor: NextAccent.red.of(context),
+                          iconColor: NextAccent.red.of(context),
+                          leading: const Icon(Icons.delete_outline),
+                          title: Text(pairedSettingsLabel(context, 'nextPendantClearAction')),
+                          enabled: !inputs.hasCaptureInProgress && link.storageTarget != null && !link.clearingStorage,
+                          trailing: link.clearingStorage
+                              ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : null,
+                          onTap: () => _clearPendant(context, link),
                         ),
                       ),
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.groups_outlined),
-                      title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        builder: (_) =>
-                            NextLiveTuningSheet(library: library, preview: inputs.isRecording ? inputs.preview : null),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1112,24 +1149,26 @@ class LocalNextCaptureControls extends StatelessWidget {
         ? Text(label, textAlign: TextAlign.center)
         : _ActiveRecordingTime(started: started, label: label, clock: capture.journal.clock, inButton: true);
 
-    ButtonStyle sourceStyle(NextAccent accent) => OutlinedButton.styleFrom(
-      foregroundColor: accent.of(context),
-      backgroundColor: accent.tint(context),
-      disabledBackgroundColor: Colors.transparent,
-      side: WidgetStateBorderSide.resolveWith(
-        (states) => BorderSide(
-          color: states.contains(WidgetState.disabled)
-              ? Theme.of(context).disabledColor
-              : accent.of(context).withValues(alpha: .52),
-        ),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      minimumSize: const Size(48, 38),
-    );
+    ButtonStyle sourceStyle({required bool stop, bool secondary = false}) {
+      final theme = Theme.of(context);
+      final accent = (stop ? NextAccent.red : NextAccent.teal).of(context);
+      return OutlinedButton.styleFrom(
+        foregroundColor: secondary ? accent : theme.colorScheme.onPrimary,
+        backgroundColor: secondary ? OmiColors.surface1 : accent,
+        disabledBackgroundColor: OmiColors.surface2,
+        side: BorderSide(color: secondary ? accent : Colors.transparent),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        minimumSize: const Size(48, 48),
+      );
+    }
+
     final buttons = [
       OutlinedButton.icon(
         key: const ValueKey('next-phone-capture'),
-        style: sourceStyle(phoneStopping ? NextAccent.red : NextAccent.blue),
+        style: sourceStyle(
+          stop: phoneStopping,
+          secondary: !phoneStopping && (cv1.linked || cv1.active || inputs.connection.preparingLink),
+        ),
         onPressed: inputs.switching || capture.busy || (!capture.active && !inputs.permitsNewRecording)
             ? null
             : inputs.togglePhone,
@@ -1141,6 +1180,7 @@ class LocalNextCaptureControls extends StatelessWidget {
       ),
       if (inputs.connection.preparingLink && !cv1.linked)
         OutlinedButton.icon(
+          style: sourceStyle(stop: true),
           onPressed: inputs.stopRecording,
           icon: const Icon(Icons.stop),
           label: Text('${l.stop} · CV1'),
@@ -1148,7 +1188,7 @@ class LocalNextCaptureControls extends StatelessWidget {
       if (cv1.linked || cv1.active)
         OutlinedButton.icon(
           key: const ValueKey('next-cv1-capture'),
-          style: sourceStyle(cv1.active ? NextAccent.red : NextAccent.teal),
+          style: sourceStyle(stop: cv1.active, secondary: phoneStopping && !cv1.active),
           onPressed: inputs.switching || (!cv1.active && (!cv1.codecSupported || !inputs.permitsNewRecording))
               ? null
               : cv1.active
@@ -1160,11 +1200,20 @@ class LocalNextCaptureControls extends StatelessWidget {
     ];
     final journal = capture.journal;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         spacing: 8,
         children: [
-          for (final button in buttons) Expanded(child: button),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                if (box.maxWidth < buttons.length * MediaQuery.textScalerOf(context).scale(140)) {
+                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: buttons);
+                }
+                return Row(spacing: 8, children: [for (final button in buttons) Expanded(child: button)]);
+              },
+            ),
+          ),
           if (journal.deliveryFailed)
             IconButton(
               key: const ValueKey('next-delivery-warning'),
@@ -1649,5 +1698,46 @@ Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {Pa
   }
   if (openDiagnostics == true && context.mounted && !inputs._closed) {
     _openDiagnostics(context, inputs, library: library);
+  }
+}
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final narrow = MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(240);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(4, 14, 4, 8),
+          child: Semantics(
+            header: true,
+            child: Text(title, style: text.titleSmall?.copyWith(color: OmiColors.textTertiary)),
+          ),
+        ),
+        NextPanel(
+          child: ListTileTheme(
+            data: ListTileThemeData(
+              contentPadding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 14, vertical: 4),
+              minLeadingWidth: 24,
+              horizontalTitleGap: narrow ? 6 : 12,
+              titleTextStyle: text.bodyMedium,
+              subtitleTextStyle: text.bodySmall,
+              iconColor: NextAccent.teal.of(context),
+            ),
+            child: Column(
+              children: ListTile.divideTiles(context: context, color: OmiColors.border, tiles: children).toList(),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
   }
 }

@@ -11,6 +11,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 import 'about_page.dart';
 import 'accents.dart';
+import 'next_panel.dart';
 import 'app_identity.dart';
 import 'archive.dart';
 import 'category_backfill.dart';
@@ -73,7 +74,27 @@ ThemeData _nextTheme(Brightness brightness) {
   final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
   final accent = NextAccent.teal.ink(brightness);
   final onAccent = brightness == Brightness.dark ? Colors.black : Colors.white;
+  final fieldBorder = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(12),
+    borderSide: BorderSide(color: palette.textPrimary.withValues(alpha: .32)),
+  );
+  final text = theme.textTheme;
   return theme.copyWith(
+    appBarTheme: theme.appBarTheme.copyWith(
+      centerTitle: false,
+      scrolledUnderElevation: 0,
+      titleTextStyle: text.titleLarge?.copyWith(fontSize: 19, fontWeight: FontWeight.w600, letterSpacing: 0),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected) && !states.contains(WidgetState.disabled) ? accent : null,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected) && !states.contains(WidgetState.disabled)
+            ? accent.withValues(alpha: .32)
+            : null,
+      ),
+    ),
     colorScheme: theme.colorScheme.copyWith(
       primary: accent,
       onPrimary: onAccent,
@@ -81,9 +102,14 @@ ThemeData _nextTheme(Brightness brightness) {
       onPrimaryContainer: accent,
     ),
     disabledColor: disabled,
-    textTheme: theme.textTheme.copyWith(
-      bodySmall: theme.textTheme.bodySmall?.copyWith(color: palette.textTertiary),
-      labelMedium: theme.textTheme.labelMedium?.copyWith(color: palette.textTertiary),
+    textTheme: text.copyWith(
+      titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0),
+      titleSmall: text.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0),
+      bodyMedium: text.bodyMedium?.copyWith(fontSize: 15, letterSpacing: 0, height: 1.35),
+      bodySmall: text.bodySmall?.copyWith(fontSize: 13, color: palette.textTertiary, letterSpacing: 0, height: 1.3),
+      labelLarge: text.labelLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0),
+      labelMedium: text.labelMedium?.copyWith(fontSize: 13, color: palette.textTertiary, letterSpacing: 0),
+      labelSmall: text.labelSmall?.copyWith(fontSize: 12, letterSpacing: 0, height: 1.2),
     ),
     iconTheme: IconThemeData(color: palette.textPrimary),
     textButtonTheme: TextButtonThemeData(
@@ -118,11 +144,18 @@ ThemeData _nextTheme(Brightness brightness) {
       ),
     ),
     inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-      labelStyle: TextStyle(color: palette.textTertiary),
+      filled: true,
+      fillColor: palette.surface1,
+      contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
+      border: fieldBorder,
+      enabledBorder: fieldBorder,
+      focusedBorder: fieldBorder.copyWith(borderSide: BorderSide(width: 2, color: accent)),
+      labelStyle: TextStyle(color: palette.textTertiary, letterSpacing: 0),
       hintStyle: TextStyle(color: palette.textTertiary),
     ),
     tabBarTheme: TabBarThemeData(
-      labelColor: palette.textPrimary,
+      labelColor: accent,
+      labelStyle: text.titleSmall?.copyWith(letterSpacing: 0, fontWeight: FontWeight.w600),
       unselectedLabelColor: palette.textTertiary,
       indicatorColor: accent,
     ),
@@ -435,41 +468,67 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
       if (mounted && identical(archive, _archive) && choice != null) await archive.filterFolder(choice.folder);
     }
 
+    final scaler = MediaQuery.textScalerOf(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = _compactNavigation(context);
     final destinations = [
       if (library.tasksAvailable)
         (Icons.checklist, l.tasks, () => open(LocalTasksPage(library: library, reminders: widget.reminders))),
       if (library.dailyRecapsAvailable)
-        (Icons.today_outlined, l.dailyRecaps, () => open(DailyRecapsPage(library: library))),
+        (
+          Icons.today_outlined,
+          width < scaler.scale(500) ? l.recaps : l.dailyRecaps,
+          () => open(DailyRecapsPage(library: library)),
+        ),
       if (library.memoriesAvailable)
-        (Icons.bookmarks_outlined, pairedSettingsLabel(context, 'memoryTitle'), () => open(LocalMemoriesPage(library: library))),
-      if (library.goalsAvailable)
-        (Icons.flag_outlined, l.goals, () => open(LocalGoalsPage(library: library))),
+        (
+          Icons.bookmarks_outlined,
+          pairedSettingsLabel(context, 'memoryTitle'),
+          () => open(LocalMemoriesPage(library: library)),
+        ),
+      if (library.goalsAvailable) (Icons.flag_outlined, l.goals, () => open(LocalGoalsPage(library: library))),
     ];
     return Scaffold(
       bottomNavigationBar: destinations.isEmpty || selection != null
           ? null
-          : SafeArea(
-              top: false,
-              child: Row(
-                children: [
-                  for (final (icon, label, show) in destinations)
-                    Expanded(
-                      child: Tooltip(
-                        message: label,
-                        excludeFromSemantics: true,
-                        child: TextButton(
-                          onPressed: show,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(icon, size: 22),
-                              Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
-                            ],
+          : Material(
+              color: OmiColors.surface1,
+              child: SafeArea(
+                top: false,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final (icon, label, show) in destinations)
+                      Expanded(
+                        child: Tooltip(
+                          message: label,
+                          excludeFromSemantics: !compact,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 52),
+                              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
+                            ),
+                            onPressed: show,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(icon, size: 23),
+                                if (!compact) const SizedBox(height: 4),
+                                if (!compact)
+                                  Text(
+                                    label,
+                                    style: Theme.of(context).textTheme.labelSmall,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
       appBar: AppBar(
@@ -549,7 +608,10 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               if (library.voiceProfilesAvailable)
                 PopupMenuItem(value: _ArchiveAction.voices, child: Text(pairedSettingsLabel(context, 'voiceProfiles'))),
               if (library.voiceProfilesAvailable)
-                PopupMenuItem(value: _ArchiveAction.voiceIndex, child: Text(pairedSettingsLabel(context, 'voiceIndex'))),
+                PopupMenuItem(
+                  value: _ArchiveAction.voiceIndex,
+                  child: Text(pairedSettingsLabel(context, 'voiceIndex')),
+                ),
               if (library.foldersAvailable)
                 PopupMenuItem(
                   value: _ArchiveAction.folders,
@@ -566,8 +628,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
           ),
         ],
       ),
-      body: Column(
-        children: [
+      body: NextPanelLayout(
+        controls: [
           if (library.audioDelivery)
             LocalNextCapturePanel(
               key: _panel,
@@ -656,34 +718,45 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                         ? pairedSettingsLabel(context, 'localSpeakerSelf')
                         : archive.speaker == 'unknown'
                         ? pairedSettingsLabel(context, 'archiveUnknownSpeaker')
-                        : archive.people.where((p) => p.id == archive.speaker).firstOrNull?.name
-                            ?? pairedSettingsLabel(context, 'archivePeople'),
+                        : archive.people.where((p) => p.id == archive.speaker).firstOrNull?.name ??
+                              pairedSettingsLabel(context, 'archivePeople'),
                     selected: archive.speaker != null,
-                    onPressed: archive.busy ? null : () async {
-                      await archive.loadPeople();
-                      if (!context.mounted) return;
-                      final choice = await showModalBottomSheet<String>(
-                        context: context,
-                        builder: (context) => SafeArea(
-                          child: ListView(
-                            shrinkWrap: true,
-                            children: [
-                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveAllPeople')),
-                                  onTap: () => Navigator.pop(context, 'all')),
-                              ListTile(title: Text(pairedSettingsLabel(context, 'localSpeakerSelf')),
-                                  onTap: () => Navigator.pop(context, 'self')),
-                              ListTile(title: Text(pairedSettingsLabel(context, 'archiveUnknownSpeaker')),
-                                  onTap: () => Navigator.pop(context, 'unknown')),
-                              for (final person in archive.people)
-                                ListTile(title: Text(person.name), onTap: () => Navigator.pop(context, person.id)),
-                            ],
-                          ),
-                        ),
-                      );
-                      if (mounted && identical(archive, _archive) && choice != null) {
-                        await archive.filterSpeaker(choice == 'all' ? null : choice);
-                      }
-                    },
+                    onPressed: archive.busy
+                        ? null
+                        : () async {
+                            await archive.loadPeople();
+                            if (!context.mounted) return;
+                            final choice = await showModalBottomSheet<String>(
+                              context: context,
+                              builder: (context) => SafeArea(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: [
+                                    ListTile(
+                                      title: Text(pairedSettingsLabel(context, 'archiveAllPeople')),
+                                      onTap: () => Navigator.pop(context, 'all'),
+                                    ),
+                                    ListTile(
+                                      title: Text(pairedSettingsLabel(context, 'localSpeakerSelf')),
+                                      onTap: () => Navigator.pop(context, 'self'),
+                                    ),
+                                    ListTile(
+                                      title: Text(pairedSettingsLabel(context, 'archiveUnknownSpeaker')),
+                                      onTap: () => Navigator.pop(context, 'unknown'),
+                                    ),
+                                    for (final person in archive.people)
+                                      ListTile(
+                                        title: Text(person.name),
+                                        onTap: () => Navigator.pop(context, person.id),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (mounted && identical(archive, _archive) && choice != null) {
+                              await archive.filterSpeaker(choice == 'all' ? null : choice);
+                            }
+                          },
                   ),
                 _LibraryControl(
                   key: const ValueKey('archive-visibility'),
@@ -708,34 +781,36 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             Text(pairedSettingsLabel(context, 'archiveCategoryLimit')),
           if (_selectionActivity == _ArchiveSelectionActivity.classify && selection != null)
             const LinearProgressIndicator(minHeight: 2),
-          Expanded(
-            child: PairedArchiveFeed(
-              archive: _archive,
-              errorText: pairingFailureText,
-              selection: selection?.keys.toSet(),
-              onOpen: selection != null
-                  ? _select
-                  : (id) => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => RecordingPage(
-                          library: library,
-                          id: id,
-                          fromSavedRecording: switch (archive.rowById(id)) {
-                            final row? => canFollowSavedRecording(row),
-                            null => false,
-                          },
-                          onEdited: archive.applyEdit,
-                          onPublished: archive.replacePending,
-                        ),
-                      ),
-                    ),
-            ),
-          ),
         ],
+        body: PairedArchiveFeed(
+          archive: _archive,
+          errorText: pairingFailureText,
+          selection: selection?.keys.toSet(),
+          onOpen: selection != null
+              ? _select
+              : (id) => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => RecordingPage(
+                      library: library,
+                      id: id,
+                      fromSavedRecording: switch (archive.rowById(id)) {
+                        final row? => canFollowSavedRecording(row),
+                        null => false,
+                      },
+                      onEdited: archive.applyEdit,
+                      onPublished: archive.replacePending,
+                    ),
+                  ),
+                ),
+        ),
       ),
     );
   }
 }
+
+// Retain full names in tooltips and accessibility when labels cannot fit.
+bool _compactNavigation(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(240);
 
 class _LibraryToolbar extends StatelessWidget {
   const _LibraryToolbar({required this.children});
@@ -743,20 +818,18 @@ class _LibraryToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-    child: Material(
-      color: OmiColors.surface1,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    child: NextPanel(
       child: LayoutBuilder(
         builder: (context, box) {
-          final preferred = MediaQuery.textScalerOf(context).scale(74);
-          final columns = box.maxWidth >= preferred * children.length ? children.length : (children.length + 1) ~/ 2;
+          final preferred = MediaQuery.textScalerOf(context).scale(68);
+          final compact = _compactNavigation(context);
+          final columns = compact || box.maxWidth >= preferred * children.length
+              ? children.length
+              : (children.length + 1) ~/ 2;
           return Wrap(
             alignment: WrapAlignment.center,
-            children: [
-              for (final control in children) SizedBox(width: box.maxWidth / columns, child: control),
-            ],
+            children: [for (final control in children) SizedBox(width: box.maxWidth / columns, child: control)],
           );
         },
       ),
@@ -782,17 +855,18 @@ class _LibraryControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = _compactNavigation(context);
     final color = onPressed == null
         ? Theme.of(context).disabledColor
         : selected
         ? accent.of(context)
-        : OmiColors.textSecondary;
+        : OmiColors.textTertiary;
     return Semantics(
       button: true,
       selected: selected,
       child: Tooltip(
         message: label,
-        excludeFromSemantics: true,
+        excludeFromSemantics: !compact,
         child: Material(
           color: selected ? accent.tint(context) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
@@ -802,23 +876,24 @@ class _LibraryControl extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 1),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(selected ? activeIcon : icon, size: 18, color: onPressed == null ? color : accent.of(context)),
-                    const SizedBox(height: 2),
-                    Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: color,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    Icon(selected ? activeIcon : icon, size: 21, color: color),
+                    if (!compact) const SizedBox(height: 4),
+                    if (!compact)
+                      Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: color,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

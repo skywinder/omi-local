@@ -155,11 +155,13 @@ is shown when the connected wearable reports it.
 
 Open the gear in **Conversations** for recording boundaries, the local upload
 queue, saved servers, processing, Live speaker settings and Omi CV1 diagnostics.
+These settings are grouped by purpose. **CV1 storage** is at the bottom, with the
+erase action separated from imports. Erasing still requires confirmation.
 Audio uploads include the phone platform and model when available so the web
 library can show them alongside the microphone used. On iPhone, the upload
 uses the model name or hardware model code when the name is unavailable.
 
-In Conversations, the battery indicator opens the connected CV1. To pair a new device, open the gear and select Omi CV1. Phone and CV1 recording controls share one row.
+In Conversations, the battery indicator opens the connected CV1. To pair a new device, open the gear and select Omi CV1. Phone and CV1 recording controls share a row when space permits and stack at larger text sizes.
 The capture buttons sit above the Live Transcript card, with a dedicated phone
 mic button. CV1 mute is in the Live Transcript card while recording. The active Stop button shows elapsed recording time.
 The top of Live Transcript shows the speaker limit, silence cutoff and translation status. Tap the speaker limit or open Live settings to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
@@ -176,7 +178,7 @@ microphone interruptions and restores a previously running input when the app
 reopens. CV1 waits for the selected pendant to reconnect. Android keeps an
 ongoing recording notification while the input is active. If the operating
 system terminates the app, reopen Next to resume.
-The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories, people and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Controls wrap on narrow screens and at larger text sizes.
+The archive loads older pages as you scroll. Pulling to refresh reloads the pages you have already reached. Archive, favorites, categories, people and filters share one toolbar. A CV1 card shows the receiving phone model alongside CV1 when available. Under **Filters → Recording device**, choose a phone model from the loaded cards or show recordings whose device is unknown. Color and icons distinguish the phone microphone, CV1, active recording, connection states, and selected filters in both themes. Controls wrap on narrow screens. With very large text, the toolbar and bottom shortcuts use icons with accessible names. Press and hold for the labels.
 Clear temporary filters to return to the main list. Saved visibility rules remain in **Filters**.
 When available, Tasks, Daily Recaps, Memories and Goals open from the bottom of Conversations.
 The Bluetooth menu shows short IDs for nearby and connected devices so
@@ -451,8 +453,9 @@ archive it, or restore it from the Archive view. **Recording filters** remembers
 duration in seconds (0 disables it), **Hide recordings without audio**, and **Hide recordings
 marked “No speech”** on this phone for the paired server. Filters only change what is shown.
 
-In a finished recording, use the menu to rename it, add it to favorites or
-correct a transcript line. The archive's **Starred** filter uses the server's
+The recording title, source, category and available playback controls sit above
+the Summary and Transcript tabs. Tap the star beside the title to change favorites.
+Use the menu to rename the recording or correct a transcript line. The archive's **Starred** filter uses the server's
 paged starred query. Transcript edits preserve segment IDs and timestamps
 so archive search and playback can continue to reference the same line.
 

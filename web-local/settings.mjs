@@ -1,3 +1,4 @@
+import {setLabel, setAttributeLabel, t} from './i18n.mjs';
 export const stages = {
   live: {title: 'Live STT', description: 'Show text while recording.', off: 'Turn off live text',
     effect: 'New sessions will still capture audio and get a transcript after recording.'},
@@ -101,7 +102,7 @@ export async function settingsRequest(path, body, method = 'POST', fetcher = fet
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
+  if (text !== undefined) setLabel(node, text);
   return node;
 }
 function button(text, action, className = 'settings-button') {
@@ -111,7 +112,7 @@ function button(text, action, className = 'settings-button') {
   return node;
 }
 function fingerprint(profile) { return JSON.stringify(canonical(draftPayload(profile))); }
-function profileLabel(profile) { return profile ? `${profile.name || kinds[profile.stage]?.[profile.kind] || profile.kind}${profile.settings?.model || profile.settings?.speaker_model ? ` · ${profile.settings.model || profile.settings.speaker_model}` : ''}` : 'Off'; }
+function profileLabel(profile) { return profile ? `${profile.name || t(kinds[profile.stage]?.[profile.kind]) || profile.kind}${profile.settings?.model || profile.settings?.speaker_model ? ` · ${profile.settings.model || profile.settings.speaker_model}` : ''}` : 'Off'; }
 
 export function mountSettings(root, {request = settingsRequest, openTemplates} = {}) {
   const state = {data: null, draft: null, busy: false, models: [], checks: new Map(), loaded: false, generation: 0};
@@ -121,7 +122,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
   let feedback, editor, draftKey, clearKey, fieldInputs = new Map(), disabledControls = new WeakMap();
   function message(text = '', tone = '') {
     if (!feedback) return;
-    feedback.textContent = text;
+    setLabel(feedback, text);
     feedback.hidden = !text;
     feedback.dataset.tone = tone;
   }
@@ -134,15 +135,19 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     }
   }
   function fail(error) {
+    const describe = () => {
+      const field = /^(Invalid value|Required field): (.+)$/.exec(error.message);
+      return field ? t(field[1] + ': {field}', {field: field[2]}) : t(error.message);
+    };
     const text = error.name === 'TimeoutError' ? 'The server has not responded. Refresh settings before retrying.'
       : error instanceof TypeError || error instanceof SyntaxError ? 'Cannot reach the audio library. Try again when the connection returns.'
-      : error.status === 409 ? `${error.message} Refresh settings to try again. Your draft stays open.` : error.message;
-    message(text, 'error');
+      : error.status === 409 ? () => `${describe()} ${t('Refresh settings to try again. Your draft stays open.')}` : describe;
+    message(error.description || text, 'error');
     const input = fieldInputs.get(error.field?.replace(/^settings\./, ''));
     if (input) {
       input.setAttribute('aria-invalid', 'true');
       input.parentElement.querySelector('.settings-field-error')?.remove();
-      const hint = el('span', 'settings-field-error', error.message);
+      const hint = el('span', 'settings-field-error', describe);
       hint.id = `${input.id}-error`;
       input.setAttribute('aria-describedby', hint.id);
       input.parentElement.append(hint);
@@ -190,7 +195,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     input.value = spec.key === 'name' ? state.draft.name : state.draft.settings[spec.key] ?? '';
     input.required = !!spec.required;
     input.readOnly = !!spec.readonly;
-    if (spec.placeholder) input.placeholder = spec.placeholder;
+    if (spec.placeholder) setAttributeLabel(input, 'placeholder', spec.placeholder);
     if (spec.min !== undefined) input.min = spec.min;
     if (spec.max !== undefined) input.max = spec.max;
     if (spec.type === 'number') input.step = spec.step || 1;
@@ -217,13 +222,13 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     if (!state.draft) return null;
     const stage = state.draft.stage;
     editor = el('form', 'provider-editor');
-    editor.setAttribute('aria-label', 'Provider editor');
+    setAttributeLabel(editor, 'aria-label', 'Provider editor');
     editor.append(el('h3', '', state.draft.id ? 'Edit provider' : 'New provider'));
     const grid = el('div', 'settings-fields');
     grid.append(formField(field('name', 'Name', {required: true})));
     const type = el('label', 'settings-field');
     type.append(el('span', 'settings-field-label', 'Connection type'));
-    const select = el('select'); select.name = 'kind'; select.setAttribute('aria-label', 'Connection type');
+    const select = el('select'); select.name = 'kind'; setAttributeLabel(select, 'aria-label', 'Connection type');
     for (const [value, text] of Object.entries(kinds[stage])) { const option = el('option', '', text); option.value = value; select.append(option); }
     select.value = state.draft.kind;
     select.disabled = !!state.draft.id;
@@ -250,7 +255,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       const key = el('label', 'settings-field');
       key.append(el('span', 'settings-field-label', 'API key (optional)'));
       draftKey = el('input'); draftKey.type = 'password'; draftKey.autocomplete = 'new-password'; draftKey.name = 'api-key';
-      draftKey.placeholder = state.draft.has_key ? 'Key saved. Enter a new value to replace it.' : 'No key';
+      setAttributeLabel(draftKey, 'placeholder', state.draft.has_key ? 'Key saved. Enter a new value to replace it.' : 'No key');
       key.append(draftKey); editor.append(key);
       if (state.draft.has_key) {
         const clear = el('label', 'settings-checkbox'); clearKey = el('input'); clearKey.type = 'checkbox';
@@ -301,8 +306,10 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         list?.replaceChildren(...state.models.map(model => { const option = el('option'); option.value = model; return option; }));
       }
       const label = resultLabels[result.state] || 'Test complete';
-      const suffix = path === '/models' ? ` Models found: ${state.models.length}. You can also enter a model name.` : ' This check uses no recordings.';
-      message(`${label}. ${result.message || ''}${suffix}`, ['ready', 'available'].includes(result.state) ? 'success' : 'error');
+      const suffix = () => path === '/models'
+        ? t('Models found: {count}. You can also enter a model name.', {count: state.models.length})
+        : t('This check uses no recordings.');
+      message(() => `${t(label)}. ${t(result.message || '')} ${suffix()}`, ['ready', 'available'].includes(result.state) ? 'success' : 'error');
     }, '', path === '/models' ? 'Loading models…' : 'Testing connection…');
   }
   function activate(stage, id) {
@@ -316,7 +323,13 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         let refreshed = false;
         try { state.data = await request('', undefined, 'GET'); refreshed = true; render(); }
         catch { /* The activation outcome remains unknown until the server can be read. */ }
-        throw new Error(`${error.name === 'TimeoutError' ? 'Request timed out.' : error.message} Change not confirmed. ${refreshed ? 'Reloaded current settings.' : 'Select Refresh after the connection returns.'} The request was not repeated.`);
+        const failure = new Error(error.message);
+        failure.description = () => [
+          t(error.name === 'TimeoutError' ? 'Request timed out.' : error.message), t('Change not confirmed.'),
+          t(refreshed ? 'Reloaded current settings.' : 'Select Refresh after the connection returns.'),
+          t('The request was not repeated.'),
+        ].join(' ');
+        throw failure;
       }
       render();
       if (summary) {
@@ -348,7 +361,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       ? 'New processing jobs generate a summary after transcription.'
       : 'New processing jobs keep audio and a transcript. Automatic summary generation is paused. Existing summaries stay available.'));
     if (!enabled) {
-      copy.append(el('p', 'settings-description', only ? `Resume with ${only.name}.`
+      copy.append(el('p', 'settings-description', only ? () => t('Resume with {name}.', {name: only.name})
         : profiles.length ? 'Select Enable on the provider you want to use.' : 'Add a summary provider to enable automatic summaries.'));
     }
     panel.append(copy);
@@ -379,9 +392,9 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         waiting_for_retry: 'Waiting to retry a summary.',
         unavailable: 'Backfill status is temporarily unavailable. The server will try again.',
       }[backfill.state];
-      status.textContent = [phase, backfill.failed ? `${backfill.failed} recordings could not be summarized.` : '']
-        .filter(Boolean).join(' ');
-      automatic.textContent = backfill.automatic ? 'Turn off automatic backfill' : 'Turn on automatic backfill';
+      setLabel(status, () => [t(phase), backfill.failed
+        ? t('{count} recordings could not be summarized.', {count: backfill.failed}) : ''].filter(Boolean).join(' '));
+      setLabel(automatic, backfill.automatic ? 'Turn off automatic backfill' : 'Turn on automatic backfill');
       automatic.setAttribute('aria-pressed', String(backfill.automatic));
       run.disabled = backfill.requested;
     };
@@ -415,7 +428,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     if (summary && backfill) section.append(backfillControls());
     const current = el('div', 'provider-category-current');
     if ((!summary || effective) && !profiles.some(profile => profileMatches(profile, effective))) {
-      const nameLabel = effective ? 'Active provider · ' + profileLabel(effective) : 'Stage off';
+      const nameLabel = effective ? () => t('Active provider · {name}', {name: profileLabel(effective)}) : 'Stage off';
       current.append(el('p', 'active-provider', nameLabel));
     }
     if (selected && !profileMatches(selected, effective)) {
@@ -426,19 +439,19 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
 
     const list = el('ul', 'provider-list');
     list.setAttribute('role', 'list');
-    list.setAttribute('aria-label', stage.title + ' providers');
+    setAttributeLabel(list, 'aria-label', () => t('{stage} providers', {stage: t(stage.title)}));
     for (const profile of profiles) {
       const active = profileMatches(profile, effective);
       const row = el('li', `provider-row${active ? ' active' : ''}`);
       const details = el('div', 'provider-identity');
       const name = el('div', 'provider-name');
-      name.append(el('h5', '', profile.name));
+      name.append(el('h5', '', () => profile.name));
       if (active || profile.id === selected?.id) name.append(el('span', 'provider-badge', active ? 'Active' : 'Selected'));
       const model = profile.settings.model || profile.settings.speaker_model;
       const kind = kinds[profile.stage]?.[profile.kind] || profile.kind;
-      details.append(name, el('p', 'provider-kind', [kind, model].filter(Boolean).join(' · ')));
+      details.append(name, el('p', 'provider-kind', () => [t(kind), model].filter(Boolean).join(' · ')));
       const endpoint = profile.settings.base_url || profile.settings.provider_url || profile.settings.url;
-      if (endpoint) details.append(el('p', 'provider-endpoint', endpoint));
+      if (endpoint) details.append(el('p', 'provider-endpoint', () => endpoint));
 
       const key = fingerprint(profile);
       const health = el('div', 'provider-health');
@@ -448,10 +461,10 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         const checked = state.checks.get(key);
         const observed = active ? observedStatus(profile) : '';
         const status = checked?.state || observed;
-        label.textContent = checked ? resultLabels[status] || 'Test complete'
-          : ({ready: 'Available', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested');
+        setLabel(label, checked ? resultLabels[status] || 'Test complete'
+          : ({ready: 'Available', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested'));
         health.dataset.tone = !status ? 'muted' : ['ready', 'available'].includes(status) ? 'ready' : 'attention';
-        hint.textContent = health.dataset.tone === 'attention' ? checked?.message || '' : '';
+        setLabel(hint, health.dataset.tone === 'attention' ? checked?.message || '' : '');
         hint.hidden = !hint.textContent;
       }
       updateHealth();
@@ -469,7 +482,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       if (!active && (!summary || effective || profiles.length > 1)) {
         const use = button(summary && !effective ? 'Enable' : 'Use provider', () => activate(stageId, profile.id),
           'settings-button primary provider-use');
-        if (summary && !effective) use.setAttribute('aria-label', `Enable automatic summaries with ${profile.name}`);
+        if (summary && !effective) setAttributeLabel(use, 'aria-label', () => t('Enable automatic summaries with {name}', {name: profile.name}));
         actions.append(use);
       }
       const remove = button('Delete', () => operation(async () => {
@@ -478,7 +491,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         render();
       }, 'Profile deleted.'), 'settings-button provider-delete');
       remove.disabled = profile.id === selected?.id || profile.id === effective?.id;
-      if (remove.disabled) remove.title = 'Choose another provider before deleting this profile.';
+      if (remove.disabled) setAttributeLabel(remove, 'title', 'Choose another provider before deleting this profile.');
       actions.append(remove);
       row.append(details, health, actions);
       if (form && state.draft.id === profile.id) row.append(form);
@@ -599,7 +612,7 @@ export function mountSummaryTemplates(root, {request = settingsRequest, onSave =
 
     const list = el('ul', 'template-list');
     list.setAttribute('role', 'list');
-    list.setAttribute('aria-label', 'Saved summary templates');
+    setAttributeLabel(list, 'aria-label', 'Saved summary templates');
     const row = drafts.find(template => template.id === selected);
     const saved = catalog.templates.find(template => template.id === catalog.default_template_id);
     const ordered = [drafts.find(template => template.id === saved.id), ...drafts.filter(template => template.id !== saved.id)];
@@ -615,7 +628,7 @@ export function mountSummaryTemplates(root, {request = settingsRequest, onSave =
       }, 'template-option');
       option.setAttribute('aria-expanded', String(expanded));
       if (expanded) option.setAttribute('aria-controls', 'summary-template-editor');
-      const label = el('span', 'template-name', template.name || 'Untitled');
+      const label = el('span', 'template-name', () => template.name || t('Untitled'));
       option.append(label);
       if (expanded) { selectedLabel = label; editorParent = item; }
       if (id === saved.id) option.append(el('small', 'template-badge', 'Default'));
@@ -630,9 +643,10 @@ export function mountSummaryTemplates(root, {request = settingsRequest, onSave =
     function updateControls() {
       const next = drafts.find(template => template.id === defaultId);
       const pending = next.id !== saved.id || next.name !== saved.name;
-      defaultLabel.textContent = (pending ? 'Pending default · ' : 'Default for new recordings · ') + (next.name || 'Untitled');
+      setLabel(defaultLabel, () => t(pending ? 'Pending default · {name}' : 'Default for new recordings · {name}',
+        {name: next.name || t('Untitled')}));
       root.dataset.dirty = String(Boolean(dirty()));
-      reload.textContent = dirty() ? 'Discard edits and reload' : 'Reload templates';
+      setLabel(reload, dirty() ? 'Discard edits and reload' : 'Reload templates');
       if (use) use.disabled = Boolean(operation) || selected === defaultId || !row.name.trim() || !row.prompt.trim();
       apply.disabled = Boolean(operation) || !dirty() || drafts.some(template => !template.name.trim() || !template.prompt.trim());
     }
@@ -654,7 +668,7 @@ export function mountSummaryTemplates(root, {request = settingsRequest, onSave =
         }
         updateControls();
       }
-      name.addEventListener('input', () => { row.name = name.value; selectedLabel.textContent = row.name || 'Untitled'; edit(); });
+      name.addEventListener('input', () => { row.name = name.value; setLabel(selectedLabel, () => row.name || t('Untitled')); edit(); });
       prompt.addEventListener('input', () => { row.prompt = prompt.value; edit(); });
       for (const [label, input] of [['Template name', name], ['Summary prompt', prompt]]) {
         const field = el('label', 'settings-field');

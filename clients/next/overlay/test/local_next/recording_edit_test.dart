@@ -277,6 +277,50 @@ void main() {
     }
   });
 
+  testWidgets('a long title and favorite action stay reachable on a small screen with large text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final library = _EditableLibrary()
+      ..recordingArchive = true
+      ..voiceProfilesAvailable = true
+      ..goalsAvailable = true
+      ..dailyRecapsAvailable = true
+      ..memoriesAvailable = true
+      ..title = 'Planning the opening of the new exhibition on Saturday morning';
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: LocalNextLibraryPage(library: library),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Starred').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Recaps').hitTestable(), findsOneWidget);
+    await tester.tap(find.text(library.title));
+    await tester.pumpAndSettle();
+    final heading = find.byKey(const ValueKey('recording-heading'));
+    expect(tester.widget<Text>(heading).data, library.title);
+    expect(tester.widget<Text>(heading).maxLines, isNull);
+    expect(tester.getSize(heading).height, greaterThan(48));
+    final favorite = find.byKey(const ValueKey('recording-star'));
+    await tester.ensureVisible(favorite);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(favorite).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(favorite);
+    await tester.pumpAndSettle();
+    expect(library.requests.single, {'field': 'starred', 'expected': false, 'value': true});
+    expect(find.byTooltip('Remove from favorites'), findsOneWidget);
+    expect(find.byIcon(Icons.more_horiz), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('long press edits favorites, handles stale edits, archives and restores from the list', (tester) async {
     final library = _EditableLibrary()..recordingArchive = true;
     addTearDown(library.close);

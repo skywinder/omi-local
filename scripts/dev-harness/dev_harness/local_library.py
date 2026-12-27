@@ -33,6 +33,11 @@ from .local_library_notes import NoteConflict, NoteStates, valid_change
 ASSETS = {'/': ('index.html', 'text/html; charset=utf-8'),
           '/style.css': ('style.css', 'text/css; charset=utf-8'),
           '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          '/icons.mjs': ('icons.mjs', 'text/javascript; charset=utf-8'),
+          '/assets/chevron.svg': ('assets/chevron.svg', 'image/svg+xml'),
+          '/assets/inter-latin-wght-normal.woff2': ('assets/inter-latin-wght-normal.woff2', 'font/woff2'),
+          '/assets/inter-cyrillic-wght-normal.woff2': ('assets/inter-cyrillic-wght-normal.woff2', 'font/woff2'),
+          '/i18n.mjs': ('i18n.mjs', 'text/javascript; charset=utf-8'),
           '/live-tuning.mjs': ('live-tuning.mjs', 'text/javascript; charset=utf-8'),
           '/live.mjs': ('live.mjs', 'text/javascript; charset=utf-8'),
           '/settings.mjs': ('settings.mjs', 'text/javascript; charset=utf-8'),
@@ -710,7 +715,7 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
                     versions = asset_versions(assets, index_content=body, build_number=build_number)
                     versions = html.escape(json.dumps(versions), quote=True).encode()
                     body = body.replace(b'__OMILOC_ASSETS__', versions)
-                    label = f' · Build {build_number}'.encode() if build_number else b''
+                    label = f'Build {build_number}'.encode() if build_number else b''
                     body = body.replace(b'__OMILOC_BUILD_LABEL__', label)
                 self.headers_for(200, mime, len(body))
                 if self.command != 'HEAD':

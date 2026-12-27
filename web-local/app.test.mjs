@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {locale, setLabel, setAttributeLabel, t} from './i18n.mjs';
 import {processingFailure} from './recording-processing.mjs';
+import {summaryStatus} from './recording-summary.mjs';
 import {categories, categoryLabel} from './recording-categories.mjs';
 import {findTurns, formatTime, segmentAt} from './player.mjs';
 
@@ -12,7 +14,7 @@ const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 function browser(narrow = false) {
   class Element {
     children = []; listeners = {}; attrs = {}; dataset = {}; value = ''; content = ''; hidden = false;
-    currentTime = 0; paused = true; classList = {toggle() {}};
+    style = {setProperty(name, value) { this[name] = value; }}; currentTime = 0; paused = true; classList = {toggle() {}};
     get childElementCount() { return this.children.length; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
@@ -23,9 +25,12 @@ function browser(narrow = false) {
     removeAttribute(key) { delete this.attrs[key]; if (key === 'src') delete this.src; }
     addEventListener(event, listener) { this.listeners[event] = listener; }
     click() { return this.listeners.click?.(); }
-    querySelectorAll() { return []; }
+    querySelectorAll(selector) {
+      return selector === '.recording' ? this.children[0].children.filter(card => card.dataset.recordingId) : [];
+    }
     querySelector() { return null; }
     focus() { dom.activeElement = this; }
+    getBoundingClientRect() { return {top: dom.cardPosition - (nodes.library.scrollTop || 0)}; }
     scrollIntoView() { dom.scrolled = this; }
     closest() { return this; }
     showModal() { this.open = true; }
@@ -35,24 +40,119 @@ function browser(narrow = false) {
   }
   const nodes = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const requests = [];
-  const dom = {getElementById(id) { assert.ok(nodes[id], `HTML contains ${id}`); return nodes[id]; },
+  const events = {};
+  const entries = [null];
+  let index = 0;
+  const history = {
+    get state() { return entries[index]; },
+    pushState(state) { entries.splice(++index, entries.length, state); },
+    back() { if (index > 0) events.popstate({state: entries[--index]}); },
+    forward() { if (index + 1 < entries.length) events.popstate({state: entries[++index]}); },
+  };
+  const media = {matches: narrow, addEventListener(event, handler) { this[event] = handler; }};
+  function resize(matches) {
+    media.matches = matches;
+    media.change();
+  }
+  const dom = {body: new Element(), cardPosition: 500,
+      getElementById(id) { assert.ok(nodes[id], `HTML contains ${id}`); return nodes[id]; },
       createElement: () => new Element(), createDocumentFragment: () => new Element(),
       createTextNode: textContent => ({textContent}),
       querySelectorAll: () => [], addEventListener() {}};
   runInNewContext(source, {
-    document: dom,
+    document: dom, history, performance, locale, setAttributeLabel, setLabel, t, icon: () => new Element(), mountLanguage() {},
+    addEventListener: (event, listener) => { events[event] = listener; },
     formatTime, segmentAt, findTurns, categories, categoryLabel, processingFailure,
-    mountRecordingSummary: () => ({open() {}, refresh() {}}), mountSettings: () => ({}),
+    summaryStatus, mountRecordingSummary(root, {onOptions}) {
+      dom.summaryUpdate = onOptions;
+      return {open() {}, refresh() {}};
+    },
+    mountSettings: () => ({show() {}}),
     mountSummaryTemplates() {}, mountLiveTuning() {}, mountLiveMonitor() {}, renderProcessing() {},
-    matchMedia: () => ({matches: narrow}), location: {hash: ''}, setInterval() {}, AbortSignal,
+    ResizeObserver: class { observe() {} },
+    matchMedia: () => media, location: {hash: ''}, setInterval() {}, AbortSignal,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, reply: (body, ok = true) => resolve({ok, json: async () => body})})),
   });
-  return {nodes, requests, dom};
+  return {nodes, requests, dom, history, resize};
 }
 const record = {id: 'synthetic', started_at: '2026-10-29T10:00:00Z', source: 'CV1', duration: 20,
   preview: 'Сохранённая фраза', status: 'ready', segments: []};
 async function settle() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
 function archiveButton(ui) { return ui.nodes.recordings.children[0].children.find(e => e.listeners.click); }
+
+test('category changes apply only on submit and the chip clears just that filter', async () => {
+  const {nodes, requests, dom} = browser(true);
+  requests[0].reply({recordings: [
+    {...record, note: {category: 'work'}}, {...record, id: 'second'}, {...record, id: 'silent', status: 'no_speech'},
+  ]});
+  await settle();
+  const filters = nodes['filter-visibility'];
+  filters.click();
+  nodes['filter-category'].value = 'work';
+  nodes['filter-cancel'].click();
+  assert.equal(nodes.count.textContent, '3');
+  filters.click();
+  assert.equal(nodes['filter-category'].value, '');
+  nodes['filter-category'].value = 'work';
+  nodes['filter-minimum-duration'].valueAsNumber = 0;
+  nodes['filter-no-speech'].checked = true;
+  nodes['visibility-form'].listeners.submit({preventDefault() {}});
+  assert.equal(filters.attrs['aria-label'], 'Filters (2)');
+  assert.equal(nodes['selected-category'].textContent, 'Work');
+  assert.equal(nodes.count.textContent, '1');
+  nodes['clear-category'].click();
+  assert.equal(dom.activeElement, filters);
+  assert.equal(nodes.count.textContent, '2');
+  assert.equal(nodes['clear-category'].hidden, true);
+  assert.equal(nodes['filter-count'].textContent, '1');
+  nodes.folders.click();
+  assert.ok(nodes['folders-dialog'].open);
+});
+
+test('recording toolbar reflects saved actions and follows playback with a focused slider', async () => {
+  const {nodes, requests} = browser();
+  requests[0].reply({recordings: [record]});
+  await settle();
+  const open = archiveButton({nodes}).click();
+  requests[1].reply({...record, note: {starred: true, archived: false}});
+  await open;
+  assert.equal(nodes['note-star'].attrs['aria-label'], 'Remove from favorites');
+  assert.equal(nodes['note-archive'].attrs.title, 'Archive');
+  const save = nodes['note-archive'].click();
+  const archived = {...record, note: {starred: true, archived: true}};
+  requests[2].reply({note: archived.note});
+  await settle();
+  requests[3].reply({recordings: [archived]});
+  await settle();
+  requests[4].reply(archived);
+  await save;
+  assert.equal(nodes['note-archive'].attrs['aria-label'], 'Restore from archive');
+  assert.equal(nodes['note-archive'].dataset.archived, 'true');
+  nodes.seek.focus();
+  nodes.audio.currentTime = 5;
+  nodes.audio.listeners.timeupdate();
+  assert.equal(nodes.seek.value, 5);
+  assert.equal(nodes.seek.style['--played'], '25%');
+});
+
+test('collapsed summary options surface generation and failure for the open recording only', async () => {
+  const {nodes, requests, dom} = browser();
+  requests[0].reply({recordings: [record]});
+  await settle();
+  const open = archiveButton({nodes}).click();
+  requests[1].reply({...record, summary_editable: true});
+  await open;
+  const status = nodes['summary-progress'];
+  dom.summaryUpdate(record.id, {job: {state: 'queued', progress: {phase: 'waiting'}}});
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /Summary queued/);
+  dom.summaryUpdate('previous', {job: {state: 'ready'}});
+  assert.equal(status.hidden, false);
+  dom.summaryUpdate(record.id, {job: {state: 'failed', error: 'timeout'}});
+  assert.match(status.textContent, /timed out/);
+  dom.summaryUpdate(record.id, {job: {state: 'ready'}});
+  assert.equal(status.hidden, true);
+});
 
 test('waiting card opens its status without requesting detail or audio and respects visibility', async () => {
   const ui = browser();
@@ -94,13 +194,17 @@ test('mobile detail reveals a waiting upload but respects focus changes during a
   await settle();
   await archiveButton(ui).click();
   assert.equal(ui.dom.activeElement, ui.nodes['welcome-title']);
-  assert.equal(ui.dom.scrolled, ui.nodes.welcome);
+  assert.equal(ui.dom.body.dataset.view, 'recording');
+  ui.nodes['back-to-recordings'].click();
+  assert.equal(ui.dom.activeElement, archiveButton(ui));
   const selection = ui.nodes.recordings.children[0].children.find(card => card.dataset.recordingId === record.id).click();
+  ui.history.back();
   ui.nodes.search.focus();
   ui.requests[1].reply(record);
   await selection;
   assert.equal(ui.dom.activeElement, ui.nodes.search);
-  assert.equal(ui.dom.scrolled, ui.nodes.welcome);
+  assert.equal(ui.dom.body.dataset.view, 'library');
+  assert.equal(ui.nodes.player.hidden, true);
 });
 
 test('retry opens the selected recording after a transient detail error', async () => {
@@ -116,4 +220,98 @@ test('retry opens the selected recording after a transient detail error', async 
   assert.equal(ui.nodes['recording-detail'].hidden, false);
   assert.equal(ui.nodes.player.hidden, false);
   assert.equal(ui.nodes.audio.src, '/api/recordings/synthetic/audio');
+});
+
+test('mobile history restores the list, selection and filters without exposing a recording ID', async () => {
+  const ui = browser(true);
+  const {nodes, dom, history, requests} = ui;
+  assert.equal(dom.body.dataset.view, 'library');
+  requests[0].reply({recordings: [{...record, note: {starred: true}}]});
+  await settle();
+  nodes.search.value = 'фраза';
+  nodes['filter-favorites'].click();
+  nodes.library.scrollTop = 370;
+  const open = archiveButton(ui).click();
+  assert.ok(!JSON.stringify(history.state).includes(record.id));
+  assert.equal(dom.body.dataset.view, 'recording');
+  requests[1].reply(record);
+  await open;
+  assert.equal(dom.activeElement, nodes['recording-title']);
+  nodes.delete.click();
+  history.back();
+  assert.equal(nodes['delete-dialog'].open, false);
+  assert.equal(dom.body.dataset.view, 'recording');
+  nodes.audio.paused = false;
+  nodes.library.scrollTop = 0;
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(nodes.audio.paused, true);
+  assert.equal(nodes.search.value, 'фраза');
+  assert.equal(nodes['filter-favorites'].attrs['aria-pressed'], 'true');
+  assert.equal(nodes.library.scrollTop, 370);
+  assert.equal(dom.activeElement, archiveButton(ui));
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+  assert.equal(nodes.player.hidden, false);
+  dom.cardPosition += 120;
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(nodes.library.scrollTop, 490);
+  assert.equal(requests.length, 2);
+});
+
+test('rotating between desktop and mobile keeps just one history entry for detail', async () => {
+  const ui = browser(false);
+  const {nodes, requests, history, dom, resize} = ui;
+  const next = {...record, id: 'other'};
+  requests[0].reply({recordings: [record, next]});
+  await settle();
+  const open = archiveButton(ui).click();
+  requests[1].reply(record);
+  await open;
+  resize(true);
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+
+  resize(false);
+  nodes['view-live'].click();
+  resize(true);
+  nodes['view-library'].click();
+  const reopen = nodes.recordings.querySelectorAll('.recording')[1].click();
+  requests[2].reply(next);
+  await reopen;
+  assert.deepEqual(Object.keys(history.state), ['omilocDetail']);
+  history.back();
+  assert.equal(dom.body.dataset.view, 'library');
+  history.forward();
+  assert.equal(dom.body.dataset.view, 'recording');
+  resize(false);
+  history.back();
+  resize(true);
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
+});
+
+test('mobile Back works after a failed read and a removed recording never opens its neighbor', async () => {
+  const {nodes, dom, requests} = browser(true);
+  const next = {...record, id: 'other'};
+  requests[0].reply({recordings: [record, next]});
+  await settle();
+  const attempt = archiveButton({nodes}).click();
+  requests[1].reply({}, false);
+  await attempt;
+  assert.equal(nodes['retry-recording'].hidden, false);
+  nodes['back-to-recordings'].click();
+  assert.equal(dom.body.dataset.view, 'library');
+  const open = archiveButton({nodes}).click();
+  requests[2].reply(record);
+  await open;
+  const refresh = nodes.refresh.click();
+  requests[3].reply({recordings: [next]});
+  await refresh;
+  assert.equal(dom.body.dataset.view, 'library');
+  assert.equal(requests.length, 4);
+  assert.equal(dom.activeElement, nodes.search);
 });

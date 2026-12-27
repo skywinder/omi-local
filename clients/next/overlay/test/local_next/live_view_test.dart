@@ -285,6 +285,7 @@ void main() {
     expect(tester.getRect(elapsed).bottom, lessThanOrEqualTo(tester.getRect(find.text(warning)).top));
     final stop = find.byKey(const ValueKey('next-live-stop'));
     expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.getSize(stop).height, greaterThanOrEqualTo(48));
   });
 
   testWidgets('live speaker colors remain distinct and stable across revisions', (tester) async {

@@ -1,17 +1,18 @@
+import {setLabel, setAttributeLabel, t} from './i18n.mjs';
 import {settingsRequest} from './settings.mjs';
 
 export function tuningStatus(state) {
-  if (!state.available) return state.message || 'Live controls are unavailable.';
-  if (state.failed_sessions) return 'The server did not confirm the change. Check your connection and retry.';
-  if (!state.active_sessions) return 'Saved for new Live streams.';
-  if (state.pending_sessions) return 'Some saved settings will take effect in new Live streams.';
-  if (state.applied_sessions < state.active_sessions) return 'Applying to the current stream…';
-  return 'Applied to active streams.';
+  if (!state.available) return t(state.message || 'Live controls are unavailable.');
+  if (state.failed_sessions) return t('The server did not confirm the change. Check your connection and retry.');
+  if (!state.active_sessions) return t('Saved for new Live streams.');
+  if (state.pending_sessions) return t('Some saved settings will take effect in new Live streams.');
+  if (state.applied_sessions < state.active_sessions) return t('Applying to the current stream…');
+  return t('Applied to active streams.');
 }
 
 function element(tag, text) {
   const node = document.createElement(tag);
-  if (text) node.textContent = text;
+  if (text) setLabel(node, text);
   return node;
 }
 
@@ -31,7 +32,7 @@ export function mountLiveTuning(details, request = settingsRequest) {
     const number = element('input'), range = element('input');
     number.type = 'number'; range.type = 'range'; number.required = true;
     number.id = 'live-' + key; title.htmlFor = number.id;
-    range.setAttribute('aria-label', label);
+    setAttributeLabel(range, 'aria-label', label);
     for (const input of [number, range]) {
       input.min = min; input.max = max; input.step = step;
       input.addEventListener('input', () => {
@@ -84,16 +85,16 @@ export function mountLiveTuning(details, request = settingsRequest) {
         uncertain = null;
       }
     }
-    status.textContent = data.available && notice ? notice : tuningStatus(data);
+    setLabel(status, () => data.available && notice ? t(notice) : tuningStatus(data));
   }
 
   function cannotRead() {
     base = null;
     fields.disabled = true;
     retry.hidden = false;
-    status.textContent = uncertain
+    setLabel(status, uncertain
       ? 'Could not confirm the save or load the current settings.'
-      : 'Could not load Live transcription settings.';
+      : 'Could not load Live transcription settings.');
   }
 
   const read = () => request('/live-tuning', undefined, 'GET');
@@ -126,14 +127,14 @@ export function mountLiveTuning(details, request = settingsRequest) {
     saving = fields.disabled = true;
     notice = '';
     retry.hidden = true;
-    status.textContent = 'Saving settings…';
+    setLabel(status, 'Saving settings…');
     try {
       show(await request('/live-tuning', {revision, settings, changed_fields: keys}));
     } catch (error) {
       // The server may have committed a write whose response was lost.
       // Read the current revision before allowing a new edit; never replay a write here.
       uncertain = {settings, keys, conflict: error.status === 409};
-      status.textContent = 'Checking saved settings…';
+      setLabel(status, 'Checking saved settings…');
       try { show(await read()); }
       catch { cannotRead(); }
     } finally {

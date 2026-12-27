@@ -12,37 +12,91 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="/" aria-label="omiloc recordings">omiloc<span class="brand-dot"></span></a><span class="top-label">Personal audio library</span><span class="local-badge"><span></span>Omi server__OMILOC_BUILD_LABEL__</span></header>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4"/></symbol>
+    <symbol id="icon-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></symbol>
+    <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
+    <symbol id="icon-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.2M7 16.5h.2"/></symbol>
+    <symbol id="icon-back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h17"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l2 3M20 15a8.5 8.5 0 0 1-14 3l-2-3"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M3 5h18M6 12h12M10 19h4"/></symbol>
+    <symbol id="icon-archive" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="5" rx="1.5"/><path d="M4.5 9v9.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V9M10 13h4"/></symbol>
+    <symbol id="icon-restore" viewBox="0 0 24 24"><path d="m3 9 5-5M3 9l5 5M3 9h11a6 6 0 1 1 0 12h-3"/></symbol>
+    <symbol id="icon-star" viewBox="0 0 24 24"><path d="m12 2.7 3 6.1 6.8 1-4.9 4.8 1.2 6.7-6.1-3.2-6.1 3.2 1.2-6.7-4.9-4.8 6.8-1z"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M4 5h5l2 2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM2 10h20"/></symbol>
+    <symbol id="icon-text" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></symbol>
+    <symbol id="icon-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 5a3.5 3.5 0 0 1 0 6.5m2 3A5 5 0 0 1 22 20"/></symbol>
+    <symbol id="icon-tag" viewBox="0 0 24 24"><path d="M3 4v8l9 9 9-9-9-9H4a1 1 0 0 0-1 1Z"/><circle cx="8" cy="8" r="1"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+    <symbol id="icon-delete" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></symbol>
+    <symbol id="icon-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="icon-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5q0-1.5 1.5-.7l12 7q1.1.7 0 1.4l-12 7Q7 20.5 7 19Z"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+    <symbol id="icon-replay" viewBox="0 0 24 24"><path d="M4 3v6h6M4.5 8a9 9 0 1 1-1 7"/><path d="M8 12.5l1.5-1v5m3-3q0-2 1.8-2t1.8 2v1q0 2-1.8 2t-1.8-2Z" stroke-width="1.4"/></symbol>
+    <symbol id="icon-skip" viewBox="0 0 24 24"><path d="M20 3v6h-6m5.5-1a9 9 0 1 0 1 7"/><path d="M8 12.5l1.5-1v5m3-3q0-2 1.8-2t1.8 2v1q0 2-1.8 2t-1.8-2Z" stroke-width="1.4"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="icon-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  </svg>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="omiloc recordings">
+      <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg></span>omiloc
+    </a>
+    <button id="back-to-recordings" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg> Back to recordings</button>
+    <nav class="detail-tabs" aria-label="Workspace navigation">
+      <button id="view-library" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg> Recordings</button>
+      <button id="view-recording" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg> Recording</button>
+      <button id="view-live" aria-pressed="true" class="selected"><svg class="icon" aria-hidden="true"><use href="#icon-radio"/></svg> Live</button>
+      <button id="view-settings" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg> Settings</button>
+    </nav>
+    <div class="top-tools">
+      <span class="local-badge"><svg class="icon" aria-hidden="true"><use href="#icon-server"/></svg><span>Omi server</span><span class="build">__OMILOC_BUILD_LABEL__</span></span>
+      <label class="language"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg>
+        <select id="language" aria-label="Interface language">
+          <option value="en" lang="en">EN</option>
+          <option value="ru" lang="ru">RU</option>
+        </select>
+      </label>
+    </div>
+  </header>
   <main class="workspace">
-    <aside class="library" aria-label="Recordings">
-      <div id="library-heading" class="library-heading"><div><h1>Recordings <span id="count"></span></h1></div><button id="refresh" class="icon-button" title="Refresh recordings" aria-label="Refresh recordings">↻</button></div>
-      <button type="button" id="active-recordings" class="active-recordings" hidden>
-        <strong>Live recording</strong><span id="active-inputs"></span>
-      </button>
-      <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search recordings…" aria-label="Search by date, source or transcript excerpt"></label>
-      <div class="filters" aria-label="Recording filters">
-        <button id="filter-archive" class="filter" aria-pressed="false" type="button">Archive</button>
-        <button id="filter-favorites" class="filter" aria-pressed="false" type="button">Favorites</button>
-        <select id="filter-category" aria-label="Recording category"><option value="">All categories</option></select>
-        <button id="filter-visibility" class="filter" aria-haspopup="dialog" type="button">Filters</button>
-        <button id="filter-ready" class="filter" aria-pressed="false" type="button">With transcript</button>
+    <aside id="library" class="library" aria-label="Recordings">
+      <div class="library-controls">
+        <div id="library-heading" class="library-heading">
+          <h1>Recordings <span id="count"></span></h1>
+          <button id="folders" class="icon-button" title="Folders" aria-label="Folders" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg></button>
+          <button id="refresh" class="icon-button" title="Refresh recordings" aria-label="Refresh recordings"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+        </div>
+        <button type="button" id="active-recordings" class="active-recordings" hidden>
+          <strong><svg class="icon" aria-hidden="true"><use href="#icon-radio"/></svg> Live recording</strong><span id="active-inputs"></span>
+        </button>
+        <div class="search-row">
+          <label class="search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+            <input id="search" type="search" placeholder="Search recordings…" aria-label="Search by date, source or transcript excerpt">
+          </label>
+          <button id="filter-visibility" class="icon-button" aria-label="Filters" title="Filters" aria-haspopup="dialog" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-filter"/></svg><span id="filter-count" hidden></span>
+          </button>
+        </div>
+        <div class="filters" role="group" aria-label="Recording filters">
+          <button id="filter-favorites" aria-pressed="false" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-star"/></svg> Favorites</button>
+          <button id="filter-archive" aria-pressed="false" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-archive"/></svg> Archive</button>
+          <button id="filter-ready" aria-pressed="false" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-text"/></svg> With transcript</button>
+        </div>
+        <button id="clear-category" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg><span id="selected-category"></span><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        <p id="connection" class="connection" role="status" hidden></p>
       </div>
-      <p id="connection" class="connection" role="status" hidden></p>
       <div id="recordings" class="recordings"><p class="empty-list">Loading recordings…</p></div>
-      <footer class="library-footer">
-        <details class="library-folders">
-          <summary>Folders</summary>
-          <div class="folder-actions">
-            <button type="button" data-folder="audio">Open audio folder</button>
-            <button type="button" data-folder="transcripts">Open transcripts folder</button>
-          </div>
-          <p id="folder-message" class="folder-message" role="status" hidden></p>
-        </details>
-      </footer>
     </aside>
     <section class="detail" aria-label="Recording workspace">
-      <nav class="detail-tabs" aria-label="Workspace navigation"><button id="view-live" class="selected" aria-pressed="true">Live</button><button id="view-recording" aria-pressed="false">Recording</button><button id="view-settings" aria-pressed="false">Settings</button></nav>
-      <section id="live-monitor" class="live-monitor" aria-label="Live transcription"><details id="live-tuning" class="live-tuning" open><summary>Live transcription settings</summary></details></section>
+      <section id="live-monitor" class="live-monitor" aria-label="Live transcription">
+        <details id="live-tuning" class="live-tuning" open><summary><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg> Live transcription settings</summary></details>
+      </section>
       <section id="settings-workspace" class="provider-settings" aria-labelledby="settings-title" hidden>
         <h2 id="settings-title">Settings</h2>
         <nav class="settings-sections" aria-label="Settings sections">
@@ -52,47 +106,89 @@
         <section id="provider-settings" aria-label="Provider settings"></section>
         <section id="summary-templates" aria-label="Summary templates" hidden></section>
       </section>
-      <div id="welcome" class="welcome"><h2 id="welcome-title" tabindex="-1">Select a recording</h2><p id="welcome-description">Open a recording to play its audio and read the transcript.</p><button type="button" class="filter" id="retry-recording" hidden>Retry</button></div>
+      <div id="welcome" class="welcome" role="status" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg>
+        <h2 id="welcome-title" tabindex="-1">Select a recording</h2>
+        <p id="welcome-description">Open a recording to play its audio and read the transcript.</p>
+        <button type="button" class="primary" id="retry-recording" hidden>Retry</button>
+      </div>
       <div id="recording-detail" class="recording-detail" hidden>
-        <button id="back-to-recordings" type="button" class="filter back-to-recordings">← Back to recordings</button>
         <header class="detail-heading">
+          <div class="recording-stamp"><svg class="icon" aria-hidden="true"><use href="#icon-calendar"/></svg> <time id="recording-date"></time></div>
           <div class="detail-actions">
-            <time id="recording-date" class="recording-date"></time>
-            <button id="delete" type="button" class="delete-button" aria-label="Delete recording">Delete</button>
+            <span id="note-actions" hidden>
+              <button id="note-star" class="icon-button" type="button" aria-pressed="false" aria-label="Add to favorites" title="Add to favorites"><svg class="icon" aria-hidden="true"><use href="#icon-star"/></svg></button>
+              <button id="note-archive" class="icon-button" type="button" aria-label="Archive" title="Archive"><svg class="icon" aria-hidden="true"><use href="#icon-archive"/></svg><svg class="icon" aria-hidden="true"><use href="#icon-restore"/></svg></button>
+            </span>
+            <button id="delete" type="button" class="icon-button" aria-label="Delete recording" title="Delete recording"><svg class="icon" aria-hidden="true"><use href="#icon-delete"/></svg></button>
           </div>
           <h2 id="recording-title" tabindex="-1"></h2>
-          <div id="recording-meta" class="recording-meta"></div>
+          <div class="detail-info">
+            <div id="recording-meta"></div>
+            <label class="category-select" id="category-control" hidden><svg class="icon" aria-hidden="true"><use href="#icon-tag"/></svg>
+              <select id="note-category" aria-label="Recording category"></select>
+            </label>
+          </div>
+          <p id="note-feedback" class="folder-message" role="status" hidden></p>
         </header>
-        <div id="note-actions" class="note-actions" hidden>
-          <button id="note-star" type="button" class="filter" aria-pressed="false">Add to favorites</button>
-          <button id="note-archive" type="button" class="filter">Archive</button>
-          <select id="note-category" aria-label="Recording category"></select>
+        <div id="player" class="player" hidden>
+          <audio id="audio" preload="metadata"></audio>
+          <div class="transport">
+            <button id="back" class="icon-button" aria-label="Back 10 seconds" title="Back 10 seconds"><svg class="icon" aria-hidden="true"><use href="#icon-replay"/></svg></button>
+            <button id="play" aria-label="Play"><svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg><svg class="icon" aria-hidden="true"><use href="#icon-pause"/></svg></button>
+            <button id="forward" class="icon-button" aria-label="Forward 10 seconds" title="Forward 10 seconds"><svg class="icon" aria-hidden="true"><use href="#icon-skip"/></svg></button>
+          </div>
+          <div class="timeline">
+            <span id="elapsed">0:00</span>
+            <input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="Playback position">
+            <span id="duration">0:00</span>
+          </div>
+          <label class="speed"><span>Speed</span>
+            <select id="speed" aria-label="Playback speed" title="Playback speed">
+              <option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <p id="player-message" class="player-message" role="status" hidden></p>
         </div>
-        <p id="note-feedback" class="folder-message" role="status" hidden></p>
         <section id="recording-processing" class="recording-processing" aria-label="Processing stages" hidden></section>
         <section id="recording-summary" class="recording-summary" aria-label="Summary" hidden></section>
-        <section id="summary-controls" aria-label="Summary model and template" hidden></section>
-        <div class="transcript-heading"><h3>Transcript</h3><span>Select a phrase to play it</span></div>
-        <div id="transcript-find" class="transcript-find" role="search" aria-label="Search this transcript" hidden>
-          <input id="turn-query" type="search" placeholder="Find a phrase" aria-label="Find a phrase" maxlength="300" aria-controls="transcript">
-          <span id="turn-count" role="status"></span>
-          <button id="turn-prev" type="button" aria-label="Previous match" title="Previous match">↑</button>
-          <button id="turn-next" type="button" aria-label="Next match" title="Next match">↓</button>
-        </div>
-        <div id="transcript" class="transcript"></div>
+        <details id="summary-options" hidden>
+          <summary><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg> Summary model and template</summary>
+          <section id="summary-controls" hidden></section>
+        </details>
+        <p id="summary-progress" role="status" hidden></p>
+        <section class="transcript-panel" aria-labelledby="transcript-title">
+          <div class="transcript-tools">
+            <h3 id="transcript-title"><svg class="icon" aria-hidden="true"><use href="#icon-text"/></svg> Transcript</h3>
+            <div id="transcript-find" class="transcript-find" role="search" aria-label="Search this transcript" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg>
+              <input id="turn-query" type="search" placeholder="Find a phrase" aria-label="Find a phrase" maxlength="300" aria-controls="transcript">
+              <span id="turn-count" role="status"></span>
+              <button id="turn-prev" class="icon-button" type="button" aria-label="Previous match" title="Previous match"><svg class="icon" aria-hidden="true"><use href="#icon-up"/></svg></button>
+              <button id="turn-next" class="icon-button" type="button" aria-label="Next match" title="Next match"><svg class="icon" aria-hidden="true"><use href="#icon-down"/></svg></button>
+            </div>
+          </div>
+          <div id="transcript" class="transcript"></div>
+        </section>
       </div>
-      <footer id="player" class="player" hidden>
-        <audio id="audio" preload="metadata"></audio>
-        <div class="player-top"><span id="player-title"></span><label class="speed-label">Speed <select id="speed" aria-label="Playback speed"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label></div>
-        <div class="player-controls"><button id="back" class="skip" aria-label="Back 10 seconds">−10</button><button id="play" class="play" aria-label="Play">▶</button><button id="forward" class="skip" aria-label="Forward 10 seconds">+10</button><span id="elapsed" class="time">0:00</span><input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="Playback position"><span id="duration" class="time">0:00</span></div>
-        <p id="player-message" class="player-message" role="status" hidden></p>
-      </footer>
     </section>
   </main>
+  <dialog id="folders-dialog" aria-labelledby="folders-title">
+    <h2 id="folders-title">Folders</h2>
+    <div class="folder-actions">
+      <button type="button" data-folder="audio"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg> Open audio folder</button>
+      <button type="button" data-folder="transcripts"><svg class="icon" aria-hidden="true"><use href="#icon-text"/></svg> Open transcripts folder</button>
+    </div>
+    <p id="folder-message" class="folder-message" role="status" hidden></p>
+    <form method="dialog" class="dialog-actions"><button>Close</button></form>
+  </dialog>
   <dialog id="visibility-dialog" aria-labelledby="visibility-title">
     <h2 id="visibility-title">Recording filters</h2>
     <form id="visibility-form">
       <div class="visibility-fields">
+        <label>Recording category
+          <select id="filter-category"><option value="">All categories</option></select>
+        </label>
         <label>Minimum duration (seconds)
           <input id="filter-minimum-duration" type="number" min="0" max="999999999" step="1" required>
         </label>
@@ -102,7 +198,7 @@
       <div class="dialog-actions">
         <button id="filter-reset" type="button">Reset</button>
         <button id="filter-cancel" type="button">Cancel</button>
-        <button type="submit">Apply filters</button>
+        <button class="primary" type="submit">Apply filters</button>
       </div>
     </form>
   </dialog>
