@@ -328,7 +328,7 @@ def test_asset_revision_matches_served_page_and_updates_without_server_restart(l
     styled = json.loads(get('/api/assets')[2])
     assert styled['styles'] != initial['styles'] and styled['page'] == initial['page']
     assert get('/style.css?revision=' + styled['styles'])[2] == style.read_bytes()
-    for name in ('index.html', 'app.js', 'player.mjs', 'live.mjs', 'reload.mjs'):
+    for name in ('index.html', 'app.js', 'i18n.mjs', 'player.mjs', 'live.mjs', 'reload.mjs'):
         previous = json.loads(get('/api/assets')[2])
         asset = web_assets / name
         comment = b'\n<!-- Synthetic content edit. -->\n' if name == 'index.html' else b'\n/* Synthetic content edit. */\n'
@@ -337,10 +337,11 @@ def test_asset_revision_matches_served_page_and_updates_without_server_restart(l
         assert changed['page'] != previous['page'], name
         assert changed['styles'] == styled['styles'], name
 
-    status, headers, body = get('/reload.mjs')
-    assert status == 200 and headers['Cache-Control'] == 'no-store'
-    assert headers['Content-Type'].startswith('text/javascript')
-    assert body == (web_assets / 'reload.mjs').read_bytes()
+    for name in ('reload.mjs', 'i18n.mjs'):
+        status, headers, body = get('/' + name)
+        assert status == 200 and headers['Cache-Control'] == 'no-store'
+        assert headers['Content-Type'].startswith('text/javascript')
+        assert body == (web_assets / name).read_bytes()
 
 
 def test_numbered_web_build_is_visible_and_changes_page_revision(library, web_assets, monkeypatch):

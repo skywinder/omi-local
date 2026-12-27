@@ -1,3 +1,4 @@
+import {setLabel, t} from './i18n.mjs';
 export async function summaryRequest(id, body) {
   const response = await fetch(`/api/recordings/${encodeURIComponent(id)}/summary`, {
     method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(12000),
@@ -8,13 +9,13 @@ export async function summaryRequest(id, body) {
 }
 
 export function summaryStatus(job) {
-  if (job?.state === 'ready') return 'Summary ready.';
+  if (job?.state === 'ready') return t('Summary ready.');
   if (job?.state === 'failed') {
     const errors = {recording_changed: 'The recording changed. Reload before generating again.',
       connection: 'The model could not be reached. Check the provider and retry.',
       timeout: 'The model timed out. Check the provider and retry.', http_429: 'The model is busy. Retry later.',
       credential_missing: 'The model key is unavailable. Check provider settings.'};
-    return errors[job.error] || 'Summary generation failed. Check the recording and provider settings.';
+    return t(errors[job.error] || 'Summary generation failed. Check the recording and provider settings.');
   }
   if (job?.state !== 'queued') return '';
   const phases = {waiting: 'Summary queued.', reading: 'Reading the saved transcript.',
@@ -22,12 +23,12 @@ export function summaryStatus(job) {
   const progress = job.progress;
   const count = progress?.phase === 'sections' && Number.isInteger(progress.completed) && Number.isInteger(progress.total)
     ? ` ${progress.completed}/${progress.total}.` : '';
-  return `${phases[progress?.phase] || 'Generating summary.'}${count} You can leave this recording.`;
+  return `${t(phases[progress?.phase] || 'Generating summary.')}${count} ${t('You can leave this recording.')}`;
 }
 
 function element(tag, text) {
   const value = document.createElement(tag);
-  if (text !== undefined) value.textContent = text;
+  if (text !== undefined) setLabel(value, text);
   return value;
 }
 
@@ -58,7 +59,7 @@ export function mountRecordingSummary(root, {request = summaryRequest, onOptions
   }
   function fill(control, rows, value, label) {
     control.replaceChildren(...rows.map(row => {
-      const option = element('option', label(row)); option.value = row.value; return option;
+      const option = element('option'); option.textContent = label(row); option.value = row.value; return option;
     }));
     control.value = rows.some(row => row.value === value) ? value : rows[0]?.value || '';
   }
@@ -66,9 +67,9 @@ export function mountRecordingSummary(root, {request = summaryRequest, onOptions
     if (active !== run) return;
     run.options = options;
     const saved = options.published;
-    provenance.textContent = 'Published summary · ' + [
-      `Template: ${saved?.template_name || 'not recorded'}`, `Model: ${saved?.model || 'not recorded'}`,
-    ].join(' · ');
+    setLabel(provenance, () => t('Published summary · Template: {template} · Model: {model}', {
+      template: saved?.template_name || t('not recorded'), model: saved?.model || t('not recorded'),
+    }));
     if (!preserve) {
       fill(provider, options.providers.map(row => ({...row, value: row.binding})), options.default_provider_binding,
         row => `${row.name} · ${row.model} · ${row.host}`);
@@ -76,7 +77,7 @@ export function mountRecordingSummary(root, {request = summaryRequest, onOptions
       prompt.value = options.templates.find(row => row.id === template.value)?.prompt || '';
     }
     if (options.job?.state === 'failed') run.signature = null;
-    status.textContent = summaryStatus(options.job) || (!options.providers.length ? 'Configure a summary provider in Settings.' : '');
+    setLabel(status, () => summaryStatus(options.job) || (!options.providers.length ? t('Configure a summary provider in Settings.') : ''));
     enabled(run);
     onOptions(run.id, options);
     cancel(timer);
@@ -84,7 +85,7 @@ export function mountRecordingSummary(root, {request = summaryRequest, onOptions
   }
   function failed(run) {
     if (active !== run) return;
-    status.textContent = 'Connection interrupted. Reload to check the saved result or retry the same request.';
+    setLabel(status, 'Connection interrupted. Reload to check the saved result or retry the same request.');
     enabled(run);
   }
   async function load(run, preserve = false) {
@@ -126,7 +127,7 @@ export function mountRecordingSummary(root, {request = summaryRequest, onOptions
       root.hidden = !id;
       provenance.textContent = '';
       provider.replaceChildren(); template.replaceChildren(); prompt.value = '';
-      advanced.open = false; status.textContent = 'Loading summary options…';
+      advanced.open = false; setLabel(status, 'Loading summary options…');
       if (!active) return;
       enabled(active);
       return load(active);

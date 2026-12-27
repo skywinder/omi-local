@@ -1,3 +1,5 @@
+import {t} from './i18n.mjs';
+
 export function formatTime(value) {
   const seconds = Math.max(0, Math.floor(Number(value) || 0));
   return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -20,7 +22,7 @@ export function findTurns(segments, query) {
 }
 export function speakerBadge(segment) {
   const number = /^SPEAKER_\d{1,4}$/.test(segment.speaker) ? Number(segment.speaker.slice(8)) : null;
-  const label = segment.is_user ? 'You' : segment.speaker_name || (number === null ? '' : `Speaker ${number + 1}`);
+  const label = segment.is_user ? t('You') : segment.speaker_name || (number === null ? '' : t('Speaker {number}', {number: number + 1}));
   return {label, tone: number === null ? 'neutral' : String(number % 4)};
 }
 export function seekTo(audio, time, duration) {

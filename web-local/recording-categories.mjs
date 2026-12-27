@@ -1,4 +1,6 @@
-// Shared Omi Structured category keys with the English library labels.
+import {t} from './i18n.mjs';
+
+// Shared Omi Structured category keys.
 export const categories = new Map([
   ["personal", ["👤", "Personal"]],
   ["education", ["🎓", "Education"]],
@@ -35,4 +37,7 @@ export const categories = new Map([
   ["other", ["💬", "Other"]],
 ]);
 
-export function categoryLabel(key) { return categories.get(key)?.join(' ') ?? ''; }
+export function categoryLabel(key) {
+  const pair = categories.get(key);
+  return pair ? `${pair[0]} ${t(pair[1])}` : '';
+}
