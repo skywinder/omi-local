@@ -899,6 +899,10 @@ async def test_diarization_requires_explicit_capability_and_real_labels(monkeypa
 @pytest.mark.anyio
 @pytest.mark.parametrize('extra,expected', [
     ({}, 'unknown'), ({'diarization': False}, 'disabled'), ({'diarization': True}, 'ready'),
+    ({'diarization': True, 'active': True}, 'busy'),
+    ({'diarization': True, 'active': True, 'busy': False, 'session_capacity': 2}, 'ready'),
+    ({'diarization': True, 'active': True, 'busy': True, 'session_capacity': 2}, 'busy'),
+    ({'diarization': True, 'active': True, 'session_capacity': 2}, 'busy'),
     ({'diarization': True, 'busy': True}, 'busy'),
     ({'diarization': False, 'busy': True}, 'disabled'),
     ({'diarization': {'state': 'ready'}, 'relay': True}, 'ready'),

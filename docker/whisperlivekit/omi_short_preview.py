@@ -16,6 +16,7 @@ def live_health(engine, config, gate, capabilities):
         'diarization': diarization,
         'active': gate.active_sessions > 0,
         'busy': gate.active_sessions >= gate.capacity,
+        'session_capacity': gate.capacity,
         'live_tuning': capabilities(config) if loaded else None,
     }
 

@@ -23,7 +23,7 @@ def test_shared_worker_health_reports_loaded_diarization_and_draining_slots():
     engine.diarization_model = object()
     assert health() == {
         'status': 'ok', 'backend': 'openai-api', 'ready': True, 'diarization': True,
-        'active': False, 'busy': False, 'live_tuning': {'version': 1},
+        'active': False, 'busy': False, 'session_capacity': 2, 'live_tuning': {'version': 1},
     }
     gate.active_sessions = 1
     assert health()['active'] and not health()['busy']

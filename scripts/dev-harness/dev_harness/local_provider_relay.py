@@ -295,7 +295,10 @@ async def diarization_health(snapshot, cfg, *, key=''):
         if (data.get('diarization') is not True or type(data.get('active')) is not bool
                 or type(data.get('busy', False)) is not bool):
             return {'state': 'unknown'}
-        return {'state': 'busy' if data['active'] or data.get('busy', False) else 'ready'}
+        capacity = data.get('session_capacity')
+        concurrent = type(capacity) is int and capacity > 1 and 'busy' in data
+        busy = data.get('busy', False) or (data['active'] and not concurrent)
+        return {'state': 'busy' if busy else 'ready'}
     except (TimeoutError, httpx.HTTPError, OSError, ValueError):
         return {'state': 'unavailable'}
 
