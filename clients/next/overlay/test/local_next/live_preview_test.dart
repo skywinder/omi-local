@@ -234,8 +234,49 @@ void main() {
     expect(preview.phase, NextPreviewPhase.idle);
   });
 
+  test('Stop drains two speakers over the paired wire and never turns a stale draft into text', () async {
+    final server = _Server();
+    await server.open();
+    final preview = NextLivePreview('paired', server.dial);
+    addTearDown(preview.dispose);
+    final first = server.connected.stream.first;
+    preview.begin('rec', 'phone', 'pcm16');
+    final peer = await first;
+    peer.add(
+      jsonEncode({
+        'type': 'service_status',
+        'provider': 'local_live_preview',
+        'status': 'ready',
+        'supports_finish': true,
+      }),
+    );
+    final firstTurn = {..._row('line', 'First'), 'is_draft': false, 'speaker': 'SPEAKER_01'};
+    peer.add(_snapshot('stream', 1, [firstTurn, _row('pending', 'Second draft')]));
+    await _until(preview, () => preview.lines.length == 2);
+    expect(preview.labeledSegments, 1);
+    final wire = server.received.stream.take(2).toList();
+    preview.addPersisted('rec', 'phone', 'pcm16', Uint8List.fromList([1, 2, 3, 4]), startSeconds: 0);
+    preview.end('rec');
+    expect(preview.phase, NextPreviewPhase.idle);
+    final messages = await wire.timeout(const Duration(seconds: 4));
+    expect(messages.first, [1, 2, 3, 4]);
+    expect(jsonDecode(messages.last as String), {'type': 'local_preview_finish'});
+    peer.add(
+      _snapshot('stream', 2, [
+        firstTurn,
+        {..._row('second', 'Second confirmed'), 'is_draft': false, 'start': 1, 'end': 2},
+      ]),
+    );
+    peer.add(jsonEncode({'type': 'service_status', 'provider': 'local_live_preview', 'status': 'finished'}));
+    await peer.done.timeout(const Duration(seconds: 4));
+    expect(preview.phase, NextPreviewPhase.idle);
+    expect(preview.lines.map((line) => line.text), ['First', 'Second confirmed']);
+    expect(preview.labeledSegments, 2);
+    expect(server.sockets, hasLength(1));
+  });
+
   test(
-    'reconnect preserves earlier drafts, uses fresh audio offsets and stops retrying terminal provider failure',
+    'reconnect retains confirmed turns only, uses fresh offsets and stops retrying terminal provider failure',
     () async {
       final server = _Server();
       await server.open();
@@ -249,8 +290,13 @@ void main() {
       final firstAudio = server.received.stream.first;
       preview.addPersisted('first', 'omi', 'opus_fs320', Uint8List.fromList([0x78, 1]), startSeconds: 0);
       await firstAudio;
-      initial.add(_snapshot('prefix', 1, [_row('x', 'before')]));
-      await _until(preview, () => preview.lines.length == 1);
+      initial.add(
+        _snapshot('prefix', 1, [
+          {..._row('x', 'before'), 'is_draft': false},
+          _row('draft', 'unconfirmed'),
+        ]),
+      );
+      await _until(preview, () => preview.lines.length == 2);
       final next = server.connected.stream.first;
       await initial.close(WebSocketStatus.goingAway);
       final replacement = await next;

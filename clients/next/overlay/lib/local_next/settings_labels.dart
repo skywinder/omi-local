@@ -11,6 +11,9 @@ String pairedSettingsLabel(BuildContext context, String key) {
       pairedSettingsLabels['en']![key]!;
 }
 
+String liveLabeledSegments(BuildContext context, int count) =>
+    pairedSettingsLabel(context, 'liveLabeledSegments').replaceFirst('{count}', count.toString());
+
 String processingFailureLabel(BuildContext context, NextProcessingFailure failure) => switch (failure) {
   NextProcessingFailure.unsupported => pairedSettingsLabel(context, 'localProcessingUnsupported'),
   NextProcessingFailure.unauthorized => context.l10n.invalidKey,

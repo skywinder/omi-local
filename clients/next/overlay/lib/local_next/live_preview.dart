@@ -195,7 +195,7 @@ class NextLivePreview extends ChangeNotifier {
   // admitting its lines into the next snapshot or reviving retracted text.
   List<NextPreviewLine> _lastSaved = const [];
   List<NextPreviewLine> get visibleLines => _lines.isEmpty && _withdrawn == null ? _lastSaved : _lines;
-  int get previousLineCount => _lines.isEmpty ? 0 : _priorCount;
+  int get labeledSegments => _lines.where((line) => !line.isDraft && (line.speaker?.isNotEmpty ?? false)).length;
   int _contentVersion = 0;
   int get contentVersion => _contentVersion;
   ({String text, double end})? _withdrawn;
@@ -230,7 +230,9 @@ class NextLivePreview extends ChangeNotifier {
   int _sentMicros = 0;
   final _filteredGaps = <({int at, int skipped})>[];
   final _retiredIds = <String>{};
-  Timer? _retry, _admission, _quiet;
+  Timer? _retry, _admission, _quiet, _keepAlive, _drain;
+  bool? _supportsFinish;
+  final _resuming = <SpeechPreviewFrame>[];
   WebSocket? _socket;
   StreamController<Object>? _outgoing;
   int _queuedBytes = 0;
@@ -258,31 +260,21 @@ class NextLivePreview extends ChangeNotifier {
         ? SpeechPreviewGate(
             codec,
             silenceSeconds ?? 2,
-            (frame) {
-              // Keep speaker context and let the next snapshot revise the draft.
+            _forward,
+            () {
+              if (_recording == null || _drain != null) return;
+              // WS ping/pong does not reset /listen's application inactivity
+              // timer. Keep the speaker session alive without sending silence.
+              _keepAlive ??= Timer.periodic(const Duration(seconds: 30), (_) {
+                _send('{"type":"local_preview_keepalive"}');
+              });
               _quiet?.cancel();
-              _quiet = null;
-              if (_outgoing == null) {
-                if (_openingSpeech.isEmpty && _retry?.isActive != true) unawaited(_open());
-                _openingSpeech.add(frame);
-                if (_openingSpeech.length > 100) _openingSpeech.removeAt(0);
-              } else {
-                _sendFrame(frame);
+              if (silenceSeconds != null && silenceSeconds > 0) {
+                _quiet = Timer(Duration(seconds: silenceSeconds), _finishInput);
               }
             },
             () {
-              // Ending a local speech clip need not end the live conversation.
-              // Release the server slot after inactivity even with splitting off.
-              final idleSeconds = silenceSeconds != null && silenceSeconds > 0 ? silenceSeconds : 15;
-              _quiet?.cancel();
-              _quiet = Timer(Duration(seconds: idleSeconds), () {
-                _detach();
-                _phase = NextPreviewPhase.idle;
-                _reason = null;
-                notifyListeners();
-              });
-            },
-            () {
+              if (_recording == null) return;
               if (onSilence != null) {
                 onSilence();
               } else {
@@ -313,7 +305,9 @@ class NextLivePreview extends ChangeNotifier {
     if (_disposed || recordingId != _shownRecording || sample <= _boundarySample) return;
     _boundarySample = sample;
     if ((_withdrawn?.end ?? 0) <= boundarySeconds) _withdrawn = null;
-    final saved = _lines.where((line) => !_withinConversation(line.audioStart, line.audioEnd)).toList();
+    final saved = _lines
+        .where((line) => !line.isDraft && !_withinConversation(line.audioStart, line.audioEnd))
+        .toList();
     _lastSaved = List.unmodifiable(saved.skip(max(0, saved.length - 80)));
     _priorCount = _lines.take(_priorCount).where((line) => _withinConversation(line.audioStart, line.audioEnd)).length;
     _replaceLines(_lines.where((line) => _withinConversation(line.audioStart, line.audioEnd)));
@@ -322,14 +316,88 @@ class NextLivePreview extends ChangeNotifier {
 
   void end(String recordingId) {
     if (_recording != recordingId) return;
-    _gate?.close();
-    _gate = null;
-    _openingSpeech.clear();
     _recording = null;
+    _speakerStatus = null;
+    _quiet?.cancel();
+    _keepAlive?.cancel();
+    _retry?.cancel();
+    _phase = NextPreviewPhase.idle;
+    _reason = null;
+    final gate = _gate;
+    if (gate == null) {
+      _finishInput();
+    } else {
+      // Keep Stop independent of the archive and let the last scored frames
+      // enter the same ordered stream before the finish control.
+      final epoch = _epoch;
+      unawaited(
+        gate.settled.timeout(const Duration(seconds: 2), onTimeout: () {}).then((_) {
+          if (epoch != _epoch) return;
+          gate.close();
+          _finishInput();
+        }),
+      );
+    }
+    notifyListeners();
+  }
+
+  void _finishInput() {
+    if (_drain != null) return;
+    _keepAlive?.cancel();
+    _keepAlive = null;
+    _quiet?.cancel();
+    _quiet = null;
+    _retry?.cancel();
+    if ((_socket == null && _openingEpoch != _epoch) || _supportsFinish == false) {
+      _finishComplete();
+    } else if (_supportsFinish == null) {
+      // A short recording may stop before the first ready event. Older
+      // servers without a preview handshake must still release their slot.
+      _drain = Timer(const Duration(seconds: 3), _finishComplete);
+    } else {
+      _requestFinalSnapshot();
+    }
+  }
+
+  void _requestFinalSnapshot() {
+    _drain?.cancel();
+    _drain = Timer(const Duration(seconds: 15), _finishComplete);
+    _send('{"type":"local_preview_finish"}');
+  }
+
+  void _finishComplete() {
+    final resume = _resuming.toList();
     _detach();
     _phase = NextPreviewPhase.idle;
     _reason = null;
+    if (resume.isNotEmpty) {
+      for (final frame in resume) {
+        _forward(frame);
+      }
+      // Stop can race the previous silence cut. The new speech still has
+      // its own final snapshot, even if capture has already sealed.
+      if (_recording == null) _finishInput();
+    }
     notifyListeners();
+  }
+
+  void _forward(SpeechPreviewFrame frame) {
+    _quiet?.cancel();
+    _quiet = null;
+    _keepAlive?.cancel();
+    _keepAlive = null;
+    if (_drain != null) {
+      // Speech resumed just after an explicit silence cut. Never send a
+      // packet after EOF or apply the old stream's tail to the new clock.
+      _resuming.add(frame);
+      if (_resuming.length > 100) _resuming.removeAt(0);
+    } else if (_outgoing == null) {
+      if (_openingSpeech.isEmpty && _retry?.isActive != true) unawaited(_open());
+      _openingSpeech.add(frame);
+      if (_openingSpeech.length > 100) _openingSpeech.removeAt(0);
+    } else {
+      _sendFrame(frame);
+    }
   }
 
   int? _openingEpoch;
@@ -338,7 +406,7 @@ class NextLivePreview extends ChangeNotifier {
     final epoch = _epoch;
     if (_openingEpoch == epoch || _socket != null) return;
     _openingEpoch = epoch;
-    _phase = NextPreviewPhase.connecting;
+    if (_recording != null) _phase = NextPreviewPhase.connecting;
     _translationStatus = null;
     notifyListeners();
     if (epoch != _epoch) return;
@@ -372,7 +440,8 @@ class NextLivePreview extends ChangeNotifier {
         cancelOnError: true,
       );
       if (_target.isNotEmpty) _sendTranslation();
-      for (final frame in _openingSpeech) {
+      for (final frame in _openingSpeech.toList()) {
+        if (epoch != _epoch) return;
         _sendFrame(frame);
       }
       _openingSpeech.clear();
@@ -385,7 +454,11 @@ class NextLivePreview extends ChangeNotifier {
 
   void _lost(int epoch, {bool terminal = false, String reason = 'unavailable'}) {
     if (epoch != _epoch) return;
-    final quiet = _quiet != null;
+    if (_drain != null || _recording == null) {
+      _finishComplete();
+      return;
+    }
+    final quiet = _keepAlive != null;
     _detach();
     if (quiet && !terminal) {
       _phase = NextPreviewPhase.idle;
@@ -406,6 +479,16 @@ class NextLivePreview extends ChangeNotifier {
   }
 
   void _detach() {
+    _drain?.cancel();
+    _drain = null;
+    _supportsFinish = null;
+    _keepAlive?.cancel();
+    _keepAlive = null;
+    if (_recording == null && _resuming.isEmpty) {
+      _gate?.close();
+      _gate = null;
+    }
+    _resuming.clear();
     _quiet?.cancel();
     _quiet = null;
     _openingSpeech.clear();
@@ -416,6 +499,8 @@ class NextLivePreview extends ChangeNotifier {
     final priorId = _previewId;
     if (priorId != null) _retiredIds.add(priorId);
     _previewId = null;
+    _withdrawn = null;
+    if (_lines.any((line) => line.isDraft)) _replaceLines(_lines.where((line) => !line.isDraft));
     _priorCount = _lines.length;
     _revision = 0;
     _offset = null;
@@ -461,7 +546,7 @@ class NextLivePreview extends ChangeNotifier {
       gate.add(frame);
       return;
     }
-    _sendFrame(frame);
+    if (_outgoing != null || _openingEpoch == _epoch) _forward(frame);
   }
 
   void _sendFrame(SpeechPreviewFrame frame) {
@@ -535,7 +620,7 @@ class NextLivePreview extends ChangeNotifier {
     _translationStatus = null;
     _lastSaved = List.unmodifiable(_lastSaved.map((line) => line.withoutTranslation()));
     _replaceLines(_lines.map((line) => line.withoutTranslation()));
-    _sendTranslation();
+    if (_drain == null) _sendTranslation();
     notifyListeners();
   }
 
@@ -595,7 +680,9 @@ class NextLivePreview extends ChangeNotifier {
         notifyListeners();
       }
       if (event['provider'] == 'local_live_preview') {
-        if (status == 'stt_failed') {
+        if (_drain != null && (status == 'finished' || status == 'stt_failed')) {
+          _finishComplete();
+        } else if (status == 'stt_failed') {
           final why = event['reason'];
           if (_silence != null && event['retryable'] != true) {
             // The paired socket can still detect silence without Live STT.
@@ -611,6 +698,17 @@ class NextLivePreview extends ChangeNotifier {
             reason: const {'busy', 'disabled', 'session_limit'}.contains(why) ? why as String : 'unavailable',
           );
         } else if (status == 'ready') {
+          if (_supportsFinish == null) {
+            _supportsFinish = event['supports_finish'] == true;
+            if (_drain != null) {
+              if (_supportsFinish!) {
+                _requestFinalSnapshot();
+              } else {
+                _finishComplete();
+              }
+              return;
+            }
+          }
           _ready();
           notifyListeners();
         }
@@ -720,6 +818,8 @@ class NextLivePreview extends ChangeNotifier {
     }
     _previewId = id;
     _revision = revision;
+    // An upgraded server always advertises finish before its first snapshot.
+    _supportsFinish ??= false;
     if (next.isNotEmpty || _withdrawn != null) _lastSaved = const [];
     _replaceLines([..._lines.take(_priorCount), ...next]);
     _ready();
@@ -728,6 +828,7 @@ class NextLivePreview extends ChangeNotifier {
 
   void _ready() {
     _admission?.cancel();
+    if (_recording == null || _drain != null) return;
     _retries = 0;
     _phase = NextPreviewPhase.listening;
     _reason = null;

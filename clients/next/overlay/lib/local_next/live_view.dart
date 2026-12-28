@@ -443,7 +443,16 @@ class _LivePageState extends State<_LivePage> {
         'unsupported' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerUnsupported'), child: text),
         _ => text,
       };
-      return described;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          described,
+          Text(
+            liveLabeledSegments(context, view.preview.labeledSegments),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      );
     },
   );
 
@@ -625,7 +634,6 @@ class _LivePageState extends State<_LivePage> {
                           )
                         : _Transcript(
                             lines: preview.visibleLines,
-                            previousLineCount: preview.previousLineCount,
                             contentVersion: preview.contentVersion,
                             withdrawn: preview.withdrawnText,
                           ),
@@ -669,13 +677,7 @@ class _LivePageState extends State<_LivePage> {
 }
 
 class _Transcript extends StatefulWidget {
-  const _Transcript({
-    required this.previousLineCount,
-    required this.lines,
-    required this.contentVersion,
-    this.withdrawn,
-  });
-  final int previousLineCount;
+  const _Transcript({required this.lines, required this.contentVersion, this.withdrawn});
   final int contentVersion;
   final String? withdrawn;
   final List<NextPreviewLine> lines;
@@ -696,8 +698,8 @@ class _TranscriptState extends State<_Transcript> {
     final drafts = <NextPreviewLine>[];
     final people = <String, Person>{};
     var unknownSpeaker = false;
-    for (final (index, line) in lines.indexed) {
-      if (line.isDraft && index >= widget.previousLineCount) {
+    for (final line in lines) {
+      if (line.isDraft) {
         drafts.add(line);
         continue;
       }
@@ -712,7 +714,7 @@ class _TranscriptState extends State<_Transcript> {
       committed.add(
         TranscriptSegment(
           id: line.id,
-          text: line.isDraft ? '${pairedSettingsLabel(context, 'nextDraft')} · ${line.text}' : line.text,
+          text: line.text,
           speaker: speaker,
           speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
           isUser: line.isUser,

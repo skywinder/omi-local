@@ -293,7 +293,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
           'live-diarization',
           pairedSettingsLabel(context, 'serverLiveDiarization'),
           NextProcessingStage.live,
-          null,
+          status == null ? null : liveLabeledSegments(context, status.labeledSegments),
           diarizationState,
           diarization == LocalDiarizationState.disabled ? l.off : stateLabel(diarizationState),
         ),

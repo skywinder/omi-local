@@ -54,9 +54,11 @@ as uncertain. Preserve the capture's filter setting across retries.
 Verify server delivery capability before upload or the preview-only protocol.
 Network loss must not interrupt or restart the input. Reachability recovery,
 successful route changes and foreground return checkpoint active parts for delivery;
-ordinary health polls do not rotate parts. Keep previous live-draft words within
-the same recording across sockets, with recording-relative timestamps and
-draft-scoped corrections; clear them when starting a new recording.
+ordinary health polls do not rotate parts. Next keeps confirmed turns within
+the same recording across sockets, with recording-relative timestamps. Retire
+unconfirmed drafts with their socket. Drain negotiated Live results after the
+last persisted frames without blocking journal sealing or upload. Clear the
+transcript when starting a new recording.
 A grouped silence-cut receipt advances the Live transcript only for its own
 recording, after the journal verifies the exact ID and checksum. Keep the
 original timer and stream. Ignore earlier segments on later snapshots.

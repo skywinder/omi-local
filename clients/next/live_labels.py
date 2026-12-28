@@ -576,6 +576,7 @@ PROCESSING_MESSAGES = {
         'serverTranslationUsesSummary': 'Shared Summary provider',
         'serverNoAudioStream': 'No active audio stream',
         'serverLiveDiarization': 'Live diarization',
+        'liveLabeledSegments': 'Segments with speaker labels: {count}',
         'serverStageStale': 'Waiting for fresh processing status.',
     },
     'ru': {
@@ -1123,6 +1124,7 @@ PROCESSING_MESSAGES = {
         'serverTranslationUsesSummary': 'Общий провайдер Summary',
         'serverNoAudioStream': 'Нет активного аудиопотока',
         'serverLiveDiarization': 'Диаризация в Live',
+        'liveLabeledSegments': 'Реплик с меткой спикера: {count}',
         'serverStageStale': 'Ожидаем актуальный статус обработки.',
     },
 }

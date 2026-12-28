@@ -848,6 +848,13 @@ class ListenReceiver:
             self._enqueue_stt_segments(segments, provider=provider or 'custom')
         elif kind == 'speaker_assigned':
             await self._handle_speaker_assigned(payload)
+        elif kind == 'local_preview_finish' and getattr(self.host, 'outbox_preview_only', False):
+            # Ordered behind all previous audio frames. This is never a WAV Stop
+            # or a receipt for the separately uploaded journal.
+            if self.host.local_preview is not None:
+                await self.host.local_preview.drain_to_client()
+            self.host.state.close_code = 1000
+            self.host.state.active = False
         elif kind == 'translation':
             # Relay-side live translation target; validated by the session host.
             self.host.set_live_translation(payload.get('language'), payload.get('other_language'), payload.get('revision'))

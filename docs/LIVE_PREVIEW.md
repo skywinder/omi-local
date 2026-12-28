@@ -44,14 +44,22 @@ The web monitor lists connected inputs until it observes frame progress. Once a 
 The app receives complete `local_transcript_snapshot` messages over `/v4/listen`:
 `preview_id`, an increasing `revision`, and a `segments` array. A new snapshot
 atomically replaces that live session's lines, including corrections and deletions.
-The first transition from the old single-segment format requires updating both
-the iOS app and backend. Later STT changes do not require a new build.
+Next and the backend both need the finish handshake for late results. A paired
+outbox stream advertises `supports_finish: true` in the `local_live_preview`
+ready status. After the last audio frame Next sends `local_preview_finish` as a
+JSON control type and keeps reading. The backend sends EOF to the provider,
+forwards corrections and sends the `finished` status after `ready_to_stop`.
+Next allows up to three seconds for pending negotiation and 15 seconds for
+the requested final result. On timeout, disconnect or a legacy server, only
+confirmed rows persist across streams. This never acknowledges an audio part.
+Filtered pauses use a text keepalive every 30 seconds without forwarding quiet audio.
 The home screen uses the original Omi interface; tap the recording card to open
 text. There is no temporary **Transcript** button.
 
 CV1 sends Opus; the backend decodes it to little-endian PCM16, mono, 16 kHz.
 The phone microphone sends PCM16. A copy of the PCM goes over local WebSocket
-`/asr`, while the existing handler saves the WAV. Live text remains in memory;
+`/asr`. Next delivers the archive through the separate durable outbox. Legacy
+clients use the listen handler for WAV capture. Live text remains in memory and
 the independently selected final STT engine processes completed WAVs.
 Available engines include Core ML Parakeet TDT v3 INT8 through FluidAudio and
 WhisperLiveKit/MLX; provider selection is described below.

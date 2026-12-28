@@ -643,9 +643,13 @@ once confirmed, and shows the saved configuration while confirmation is pending.
 
 Live retains the last line during a pause. The speech filter skips quiet packets
 while keeping the same connection for speaker context and draft corrections.
-Timestamps include skipped audio. The connection is released after the selected
-silence interval (15 seconds if unset or off). This does not change the archive
-clip duration. Older unconfirmed drafts stay in time order with a Preview label.
+Timestamps include skipped audio. A positive silence cutoff ends an idle filtered
+stream. With the cutoff unset or off the connection stays open through silence
+until capture ends or the input changes. Archive clips keep their own boundaries.
+On Stop an updated paired server can finish the last words and speaker changes
+while the phone seals and uploads audio independently. Reconnects retain confirmed
+turns and clear unfinished drafts. Live settings show the number of labeled turns
+in the current transcript. Server status counts labeled segments in active streams.
 The original and any supplied translations appear together, with language codes
 on translations. Live translations are temporary. A saved recording shows only
 the text and translations returned in its own transcript.
@@ -653,7 +657,7 @@ the text and translations returned in its own transcript.
 Next sends a frame to the paired `/v4/listen` preview socket after the journal
 flushes it to disk. The separate part upload owns retention and durable
 delivery. A preview outage leaves the recording in the journal. Socket
-reconnection keeps text already displayed for that recording and starts a new
+reconnection keeps confirmed text for that recording and starts a new
 live draft from the newly sent audio. The server's existing Live STT and
 translation settings select the providers. See [live preview](../../docs/LIVE_PREVIEW.md)
 and [provider setup](../../docs/PROVIDERS.md).

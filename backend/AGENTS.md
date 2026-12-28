@@ -51,6 +51,10 @@ Authenticate before consuming bodies. Publish the complete WAV and metadata
 outside watcher staging, sync them, and return a receipt for that exact ID/hash.
 Retries must not overwrite or duplicate audio. The explicit outbox header makes
 the listen socket preview-only; legacy clients retain server WAV capture.
+Only outbox previews advertise `supports_finish`. On `local_preview_finish`,
+send queued audio and EOF in order, deliver the provider's final snapshots,
+then acknowledge `finished` only after provider EOF. Keep disconnect cleanup
+and durable part receipts independent of this handshake.
 See `docs/RECORDING_DURABILITY.md` for capability and recovery boundaries.
 Creation and recovery share the same source/codec constraint: CV1 uses Opus,
 phone uses PCM16. Invalid recovery metadata must leave the original parts intact.

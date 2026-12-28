@@ -162,6 +162,26 @@ void main() {
     expect((await open('c')).active, isFalse);
   });
 
+  test('CV1 Stop sends the last accepted packet after persistence and before ending Live', () async {
+    final fixture = _Fixture();
+    final preview = _PreviewProbe(fixture.owner);
+    addTearDown(preview.dispose);
+    await fixture.open(preview: preview);
+    final capture = fixture.capture;
+    capture.handle(const Cv1LinkReady(1, 21));
+    capture.start();
+    capture.handle(_audio(1, 0, 0, _silence));
+    capture.handle(_audio(1, 1, 0, _padded));
+    await fixture.journal.flushPendingWrites();
+    expect(preview.frames, [_silence]);
+    capture.handle(_audio(1, 2, 0, _silence));
+    await capture.stop();
+    expect(preview.frames, [_silence, _padded]);
+    expect(preview.active, isNull);
+    await fixture.journal.drain();
+    expect(fixture.uploads.single.frames, [_silence, _padded]);
+  });
+
   test('CV1 mute cuts only preview and fences pre-mute flush callbacks from the resumed socket', () async {
     final fixture = _Fixture();
     final preview = _PreviewProbe(fixture.owner);

@@ -174,6 +174,8 @@ class SpeechPreviewGate {
   final OpenSpeechScorer open;
   final _lead = Queue<SpeechPreviewFrame>();
   Future<void> _work = Future.value();
+  // Stop can wait for already persisted packets without accepting more input.
+  Future<void> get settled => _work;
   NextSpeechScorer? _scorer;
   bool _closed = false, _streaming = false;
   double? _lastVoice;
