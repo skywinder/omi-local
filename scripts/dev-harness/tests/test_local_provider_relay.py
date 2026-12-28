@@ -512,7 +512,23 @@ async def test_selected_diarization_health_is_bounded_and_does_not_redirect(cfg,
         assert kwargs['trust_env'] is False and kwargs['follow_redirects'] is False
         return factory(transport=httpx.MockTransport(respond), **kwargs)
     monkeypatch.setattr(relay.httpx, 'AsyncClient', client)
-    assert await relay.diarization_health(profile(), cfg, key='synthetic-key') == {'state': expected}
+    result = {'state': expected}
+    if 'session_capacity' in body:
+        result.update(session_capacity=body['session_capacity'], busy=body['busy'])
+    assert await relay.diarization_health(profile(), cfg, key='synthetic-key') == result
+
+
+@pytest.mark.parametrize('busy', [False, True])
+def test_relay_health_reports_remote_capacity_independently_of_local_sessions(cfg, busy):
+    async def health_probe(*args, **kwargs):
+        return {'state': 'disabled', 'session_capacity': 2, 'busy': busy}
+
+    app = relay.create_app(cfg, registry=Registry(profile()), health_probe=health_probe)
+    with TestClient(app) as client:
+        assert client.get('/health').json() == {
+            'ready': True, 'enabled': True, 'relay': True, 'active': False, 'active_sessions': 0,
+            'busy': busy, 'session_capacity': 2, 'diarization': {'state': 'disabled'},
+        }
 
 
 @pytest.mark.anyio
