@@ -365,6 +365,10 @@ The phone row is labeled **Instant speaker labels** (localized in the app).
   Previous labels are not counted as current success; audio and ASR have separate status.
 - **Unknown**: the server or provider does not report this capability.
 
+The shared WLK overlay exposes `/health` and `/asr/health` with model readiness,
+diarization availability, active and busy flags, and tuning capabilities. Updating
+these endpoints requires applying the WLK overlay on the worker. Counts come
+only from confirmed segments with provider labels in active owner sessions.
 The relay checks only the selected provider's health endpoint, with bounded time
 and response size, no redirects, and no speech transmission. Remote credentials
 remain in the relay and are not passed to an independent local diarization proxy.
