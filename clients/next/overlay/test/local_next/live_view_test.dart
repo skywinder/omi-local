@@ -292,6 +292,50 @@ void main() {
     preview.end('different');
   });
 
+  testWidgets('filtered pauses keep the same speaker session and restore skipped time', (tester) async {
+    final socket = _Socket();
+    var connections = 0;
+    final preview = NextLivePreview(
+      'owner',
+      (owner, source, codec, {silence}) async {
+        connections++;
+        return socket;
+      },
+      speechMode: (_) => true,
+      openSpeechScorer: (_) async => _Speech(),
+    );
+    preview.begin('session', 'phone', 'pcm16', silenceSeconds: 60);
+    void frame(int i, int volume) =>
+        preview.addPersisted('session', 'phone', 'pcm16', Uint8List(3200)..[0] = volume, startSeconds: i / 10);
+    frame(0, 255);
+    for (var i = 1; i < 30; i++) {
+      frame(i, 0);
+    }
+    await tester.pump();
+    socket.snapshot(1, 'First turn', draft: true);
+    await tester.pump(const Duration(seconds: 3));
+    frame(30, 255);
+    await tester.pump();
+    expect(connections, 1);
+    // The gate sent [0, .6) and resumed at 2.7 with the lead-in.
+    socket.send({
+      'type': 'local_transcript_snapshot',
+      'preview_id': 'preview-fixture',
+      'revision': 2,
+      'segments': [
+        {'id': 'line', 'start': 0, 'end': .6, 'speaker': 'SPEAKER_00', 'text': 'First turn'},
+        {'id': 'new', 'start': .6, 'end': 1, 'speaker': 'SPEAKER_01', 'text': 'Second turn'},
+      ],
+    });
+    expect(preview.previousLineCount, 0);
+    expect(preview.lines.map((line) => line.speaker), ['SPEAKER_00', 'SPEAKER_01']);
+    expect(preview.lines.any((line) => line.isDraft), isFalse);
+    expect(preview.lines.first.end, closeTo(.6, .00001));
+    expect(preview.lines.last.start, closeTo(2.7, .00001));
+    expect(preview.lines.last.end, closeTo(3.1, .00001));
+    preview.dispose();
+  });
+
   testWidgets('late draft arrives during silence and remains separate from the next speaker', (tester) async {
     final sockets = <_Socket>[];
     final preview = NextLivePreview(
@@ -315,10 +359,10 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     sockets.single.snapshot(1, 'First window', draft: true);
     expect(preview.lines.last.text, 'Unfinished sentence');
-    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 15));
     expect(preview.phase, NextPreviewPhase.idle);
     expect(preview.visibleLines.first.text, 'First window');
-    frame(30, 255);
+    frame(170, 255);
     await tester.pump();
     expect(sockets, hasLength(2));
     sockets.last.send({

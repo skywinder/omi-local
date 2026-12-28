@@ -641,9 +641,11 @@ settings keep the chosen languages when either switch is turned off. The Live sc
 shows the current input and elapsed time. The lower corner has a stop icon for either input and a mute icon for CV1 when applicable. The speaker limit reflects the current stream
 once confirmed, and shows the saved configuration while confirmation is pending.
 
-Live retains the last line during a pause. After the speech filter stops sending
-audio, the phone accepts late text for up to three seconds or until speech
-resumes. Older unconfirmed drafts stay in time order with a Preview label.
+Live retains the last line during a pause. The speech filter skips quiet packets
+while keeping the same connection for speaker context and draft corrections.
+Timestamps include skipped audio. The connection is released after the selected
+silence interval (15 seconds if unset or off). This does not change the archive
+clip duration. Older unconfirmed drafts stay in time order with a Preview label.
 The original and any supplied translations appear together, with language codes
 on translations. Live translations are temporary. A saved recording shows only
 the text and translations returned in its own transcript.

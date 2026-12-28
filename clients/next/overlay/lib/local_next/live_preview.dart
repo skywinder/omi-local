@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:omi/services/capture/local_audio_journal.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
 
 import 'speech_filter.dart';
@@ -226,6 +227,8 @@ class NextLivePreview extends ChangeNotifier {
   VoidCallback? _onSilence;
   String? _previewId;
   double? _offset;
+  int _sentMicros = 0;
+  final _filteredGaps = <({int at, int skipped})>[];
   final _retiredIds = <String>{};
   Timer? _retry, _admission, _quiet;
   WebSocket? _socket;
@@ -256,8 +259,9 @@ class NextLivePreview extends ChangeNotifier {
             codec,
             silenceSeconds ?? 2,
             (frame) {
-              // A new speech window has its own audio clock.
-              if (_quiet != null) _detach();
+              // Keep speaker context and let the next snapshot revise the draft.
+              _quiet?.cancel();
+              _quiet = null;
               if (_outgoing == null) {
                 if (_openingSpeech.isEmpty && _retry?.isActive != true) unawaited(_open());
                 _openingSpeech.add(frame);
@@ -267,10 +271,11 @@ class NextLivePreview extends ChangeNotifier {
               }
             },
             () {
-              // Keep the receiver briefly for late recognition and translation.
-              // Do not send quiet frames or merge the next window into this one.
+              // Ending a local speech clip need not end the live conversation.
+              // Release the server slot after inactivity even with splitting off.
+              final idleSeconds = silenceSeconds != null && silenceSeconds > 0 ? silenceSeconds : 15;
               _quiet?.cancel();
-              _quiet = Timer(const Duration(seconds: 3), () {
+              _quiet = Timer(Duration(seconds: idleSeconds), () {
                 _detach();
                 _phase = NextPreviewPhase.idle;
                 _reason = null;
@@ -414,6 +419,8 @@ class NextLivePreview extends ChangeNotifier {
     _priorCount = _lines.length;
     _revision = 0;
     _offset = null;
+    _filteredGaps.clear();
+    _sentMicros = 0;
     _queuedBytes = 0;
     final outgoing = _outgoing;
     final socket = _socket;
@@ -465,8 +472,34 @@ class NextLivePreview extends ChangeNotifier {
       _captureGaps.add((audio: startSeconds, offset: offset));
     }
     if (_outgoing == null) return;
-    _offset ??= startSeconds;
+    final origin = _offset ??= startSeconds;
+    if (_gate != null) {
+      final skipped = ((startSeconds - origin) * 1000000).round() - _sentMicros;
+      if (skipped > (_filteredGaps.lastOrNull?.skipped ?? 0)) {
+        _filteredGaps.add((at: _sentMicros, skipped: skipped));
+      }
+      _sentMicros += LocalAudioRecording.packetMicroseconds(_codec, frame.bytes);
+    }
     _send(Uint8List.fromList(frame.bytes));
+  }
+
+  // The server clock runs only for packets we sent. At a cut the preceding
+  // word ends before the gap and the following word starts after it.
+  double _audioAt(double seconds, {bool isEnd = false}) {
+    final time = seconds + (_offset ?? 0);
+    if (_filteredGaps.isEmpty) return time;
+    final micros = seconds * 1000000;
+    var lo = 0, hi = _filteredGaps.length;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      final cut = _filteredGaps[mid].at;
+      if (isEnd ? cut < micros : cut <= micros) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo == 0 ? time : time + _filteredGaps[lo - 1].skipped / 1000000;
   }
 
   double _elapsedAt(double audio, {bool isEnd = false}) {
@@ -618,8 +651,8 @@ class NextLivePreview extends ChangeNotifier {
         return;
       }
       if (HardSecretDetector.contains(text)) continue;
-      final audioStart = start.toDouble() + (_offset ?? 0);
-      final audioEnd = end.toDouble() + (_offset ?? 0);
+      final audioStart = _audioAt(start.toDouble());
+      final audioEnd = _audioAt(end.toDouble(), isEnd: end > start);
       if (!_withinConversation(audioStart, audioEnd)) continue;
       final rowId = jsonEncode([id, key]);
       final old = previous[rowId];
@@ -675,7 +708,7 @@ class NextLivePreview extends ChangeNotifier {
     _withdrawn = null;
     final withdrawn = event['withdrawn'];
     if (withdrawn case {'text': final String text, 'end': final num end}) {
-      final audioEnd = end.toDouble() + (_offset ?? 0);
+      final audioEnd = _audioAt(end.toDouble(), isEnd: true);
       if (text.isNotEmpty &&
           text.length <= 4096 &&
           end.isFinite &&
