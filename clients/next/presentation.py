@@ -144,6 +144,13 @@ def apply_presentation(repository, revision, app):
         ('Positioned.fill(child: transcriptList),',
          'Positioned.fill(child: Scrollbar(controller: _scrollController, thumbVisibility: true, '
          'interactive: true, child: transcriptList)),'),
+        # Raw RichText needs the platform font and scale for the original, just like the translation.
+        ('style: style ?? OmiType.subhead.copyWith(letterSpacing: 0.0, height: 1.4),',
+         'style: DefaultTextStyle.of(context).style.merge(style ?? OmiType.subhead.copyWith(letterSpacing: 0.0, height: 1.4)),'),
+        ('final richText = RichText(\n      textAlign: TextAlign.left,',
+         'final richText = RichText(\n      textScaler: MediaQuery.textScalerOf(context),\n      textAlign: TextAlign.left,'),
+        ('_getDecodedText(translation.text),',
+         "'${translation.lang.toUpperCase()} · ${_getDecodedText(translation.text)}',", 2),
         ('_buildTranslationNotice(),', 'if (widget.showTranslationNotice) _buildTranslationNotice(),', 2),
         ('final people = context.watch<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;',
          'final people = widget.localPeople;'),

@@ -190,6 +190,11 @@ class NextLivePreview extends ChangeNotifier {
   String? get reason => _reason;
   List<NextPreviewLine> _lines = const [];
   List<NextPreviewLine> get lines => _lines;
+  // Keep the last acknowledged conversation on screen during silence, without
+  // admitting its lines into the next snapshot or reviving retracted text.
+  List<NextPreviewLine> _lastSaved = const [];
+  List<NextPreviewLine> get visibleLines => _lines.isEmpty && _withdrawn == null ? _lastSaved : _lines;
+  int get previousLineCount => _lines.isEmpty ? 0 : _priorCount;
   int _contentVersion = 0;
   int get contentVersion => _contentVersion;
   ({String text, double end})? _withdrawn;
@@ -222,7 +227,7 @@ class NextLivePreview extends ChangeNotifier {
   String? _previewId;
   double? _offset;
   final _retiredIds = <String>{};
-  Timer? _retry, _admission;
+  Timer? _retry, _admission, _quiet;
   WebSocket? _socket;
   StreamController<Object>? _outgoing;
   int _queuedBytes = 0;
@@ -232,6 +237,8 @@ class NextLivePreview extends ChangeNotifier {
     if (_recording == recordingId && source == _source && codec == _codec) return;
     _detach();
     if (recordingId != _shownRecording) {
+      _lastSaved = const [];
+      _withdrawn = null;
       _replaceLines(const []);
       _priorCount = 0;
       _boundarySample = 0;
@@ -249,6 +256,8 @@ class NextLivePreview extends ChangeNotifier {
             codec,
             silenceSeconds ?? 2,
             (frame) {
+              // A new speech window has its own audio clock.
+              if (_quiet != null) _detach();
               if (_outgoing == null) {
                 if (_openingSpeech.isEmpty && _retry?.isActive != true) unawaited(_open());
                 _openingSpeech.add(frame);
@@ -258,11 +267,15 @@ class NextLivePreview extends ChangeNotifier {
               }
             },
             () {
-              _openingSpeech.clear();
-              _detach();
-              _phase = NextPreviewPhase.idle;
-              _reason = null;
-              notifyListeners();
+              // Keep the receiver briefly for late recognition and translation.
+              // Do not send quiet frames or merge the next window into this one.
+              _quiet?.cancel();
+              _quiet = Timer(const Duration(seconds: 3), () {
+                _detach();
+                _phase = NextPreviewPhase.idle;
+                _reason = null;
+                notifyListeners();
+              });
             },
             () {
               if (onSilence != null) {
@@ -295,6 +308,8 @@ class NextLivePreview extends ChangeNotifier {
     if (_disposed || recordingId != _shownRecording || sample <= _boundarySample) return;
     _boundarySample = sample;
     if ((_withdrawn?.end ?? 0) <= boundarySeconds) _withdrawn = null;
+    final saved = _lines.where((line) => !_withinConversation(line.audioStart, line.audioEnd)).toList();
+    _lastSaved = List.unmodifiable(saved.skip(max(0, saved.length - 80)));
     _priorCount = _lines.take(_priorCount).where((line) => _withinConversation(line.audioStart, line.audioEnd)).length;
     _replaceLines(_lines.where((line) => _withinConversation(line.audioStart, line.audioEnd)));
     notifyListeners();
@@ -365,8 +380,12 @@ class NextLivePreview extends ChangeNotifier {
 
   void _lost(int epoch, {bool terminal = false, String reason = 'unavailable'}) {
     if (epoch != _epoch) return;
+    final quiet = _quiet != null;
     _detach();
-    if (terminal) {
+    if (quiet && !terminal) {
+      _phase = NextPreviewPhase.idle;
+      _reason = null;
+    } else if (terminal) {
       _phase = NextPreviewPhase.unavailable;
       _reason = reason;
     } else {
@@ -382,7 +401,9 @@ class NextLivePreview extends ChangeNotifier {
   }
 
   void _detach() {
-    _withdrawn = null;
+    _quiet?.cancel();
+    _quiet = null;
+    _openingSpeech.clear();
     _epoch++;
     _speakerStatus = null;
     _retry?.cancel();
@@ -479,6 +500,7 @@ class NextLivePreview extends ChangeNotifier {
     _other = other;
     _controlRevision++;
     _translationStatus = null;
+    _lastSaved = List.unmodifiable(_lastSaved.map((line) => line.withoutTranslation()));
     _replaceLines(_lines.map((line) => line.withoutTranslation()));
     _sendTranslation();
     notifyListeners();
@@ -665,6 +687,7 @@ class NextLivePreview extends ChangeNotifier {
     }
     _previewId = id;
     _revision = revision;
+    if (next.isNotEmpty || _withdrawn != null) _lastSaved = const [];
     _replaceLines([..._lines.take(_priorCount), ...next]);
     _ready();
     notifyListeners();

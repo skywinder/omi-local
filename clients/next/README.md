@@ -161,17 +161,16 @@ Audio uploads include the phone platform and model when available so the web
 library can show them alongside the microphone used. On iPhone, the upload
 uses the model name or hardware model code when the name is unavailable.
 
-In Conversations, the battery indicator opens the connected CV1. To pair a new device, open the gear and select Omi CV1. Phone and CV1 recording controls share a row when space permits and stack at larger text sizes.
+In Conversations, tap **Connect CV1** beside the phone microphone to scan for a pendant. The button shows the Bluetooth state. Once connected, tap the battery indicator to manage the CV1. **Settings → Omi CV1** opens the same device list. Phone and CV1 recording controls share a row when space permits and stack at larger text sizes.
 The capture buttons sit above the Live Transcript card, with a dedicated phone
 mic button. CV1 mute is in the Live Transcript card while recording. The active Stop button shows elapsed recording time.
-The top of Live Transcript shows the speaker limit, silence cutoff and translation status. Tap the speaker limit or open Live settings to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
-The microphone status reports when audio has been saved on the phone, even
-while the Live transcript is waiting for text. Live stays open when silence
-ends a conversation. The selected input keeps
-listening for the next conversation. Tap **Stop Recording** to end recording and clear
-its automatic resume request. **Phone upload queue** shows the open part and
-sealed parts awaiting a durable server receipt. Delivery problems also appear
-beside the recording buttons.
+Open Live settings for the paired server, speaker limit and silence cutoff. Tap **Live transcription settings** to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
+The upload icon counts local parts, including the open part. Tap it to see
+how many are still recording and how many await confirmation. Finished parts
+upload automatically. If delivery pauses, the sheet explains the issue and
+offers **Retry**. You can also open it from **Settings → Phone → server**.
+Live stays open while the selected input listens for the next conversation.
+Tap **Stop Recording** to end recording and clear its automatic resume request.
 
 Next remembers the input started for the paired server. It retries recoverable
 microphone interruptions and restores a previously running input when the app
@@ -512,7 +511,10 @@ timestamps.
 
 ### Recognize a voice
 
-Tap the speaker badge on a turn in a finished recording. Choose **Set up my voice**
+Open **Transcript → Speakers and voices** to see matching progress, add
+samples, run recognition and check the speaker separation result. A pending
+match runs on the server and needs no action. To start from one specific turn,
+tap the speaker badge in a finished recording. Choose **Set up my voice**
 or **Add this person’s voice**. The tapped turn is preselected. Listen and select
 5–60 seconds where only that person speaks. You can also open **Voice profiles**
 from the archive menu to manage the paired directory. Save to enroll them on this server. The same screen lets you add
@@ -613,8 +615,7 @@ The phone microphone starts only from its own control.
 
 Speech filtering runs offline. A sealed draft produces independent speech clips within
 that part's time range. A five-minute limit, Stop, or a connection checkpoint can also
-end a part. Next discards a fully quiet draft without a server receipt. Speech mistaken for silence can be lost. Ambiguous drafts remain on the phone
-for manual retry. An unavailable detector also keeps its drafts locally. Switching the
+end a part. Next discards a fully quiet draft without a server receipt. Speech mistaken for silence can be lost. Next sends ambiguous drafts whole to the paired server, including previously held drafts. If detection fails, Next keeps the draft locally for retry. Switching the
 filter during CV1 listening starts a fresh draft. Finish a phone-microphone recording
 or a storage transfer before changing the switch. The switch governs new audio.
 Disabling it restores continuous Live and the server's existing archive grouping.
@@ -634,11 +635,18 @@ CV1 mute is available in the card and in the full Live Transcript screen.
 Tap the card to open Live. The last session remains accessible after recording stops.
 
 Open Live while recording with the phone or CV1. The screen uses the original
-Omi transcript list and shows where live processing runs. Translation can use
+Omi transcript list. The header keeps the timer and listening status together. Translation can use
 one target or two languages selected for the paired server. The Live Translation
 settings keep the chosen languages when either switch is turned off. The Live screen
 shows the current input and elapsed time. The lower corner has a stop icon for either input and a mute icon for CV1 when applicable. The speaker limit reflects the current stream
 once confirmed, and shows the saved configuration while confirmation is pending.
+
+Live retains the last line during a pause. After the speech filter stops sending
+audio, the phone accepts late text for up to three seconds or until speech
+resumes. Older unconfirmed drafts stay in time order with a Preview label.
+The original and any supplied translations appear together, with language codes
+on translations. Live translations are temporary. A saved recording shows only
+the text and translations returned in its own transcript.
 
 Next sends a frame to the paired `/v4/listen` preview socket after the journal
 flushes it to disk. The separate part upload owns retention and durable

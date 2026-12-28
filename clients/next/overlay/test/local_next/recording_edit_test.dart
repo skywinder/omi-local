@@ -52,7 +52,15 @@ class _EditableLibrary extends PairedLibrary {
     'folder_id': currentFolder,
     'transcript_segments': [
       {'id': 'actual-line', 'text': transcript, 'start': 4.25, 'end': 6.0, 'is_user': true},
-      {'text': 'No stable identifier', 'start': 7.0, 'end': 8.0, 'is_user': true},
+      {
+        'text': 'No stable identifier',
+        'start': 7.0,
+        'end': 8.0,
+        'is_user': true,
+        'translations': [
+          {'lang': 'th', 'text': 'สวัสดี'},
+        ],
+      },
     ],
   });
 
@@ -417,7 +425,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Transcript'));
     await tester.pumpAndSettle();
+    expect(find.text('TH · สวัสดี'), findsOneWidget);
+    expect(find.textContaining('Fixture service'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('recording-speakers')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Fixture service · 2 speakers'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await _menu(tester, 'Copy Transcript');
     expect(copied, contains('Original words'));
     expect(copied, contains('No stable identifier'));
@@ -429,10 +443,12 @@ void main() {
   testWidgets('folder selection filters the archive and clearing temporary filters restores rows', (tester) async {
     final library = _ManagedLibrary();
     addTearDown(library.close);
-    await tester.pumpWidget(MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      home: LocalNextLibraryPage(library: library),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: LocalNextLibraryPage(library: library),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('archive-actions-$_id')));
     await tester.pumpAndSettle();

@@ -1108,6 +1108,8 @@ void main() {
         inputs.cv1.handle(Cv1Audio(wire.generation, Uint8List.fromList([counter, 0, 0, 0xf8, 0xff, 0xfe])));
       }
       await tester.pump();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('next-live-silence-control')));
       await tester.pumpAndSettle();
@@ -1123,6 +1125,8 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       final actions = find.byKey(const ValueKey('next-live-actions'));
       final finish = find.descendant(of: actions, matching: find.text('Finish & keep recording'));
       final stop = find.descendant(of: actions, matching: find.byKey(const ValueKey('next-live-stop')));
@@ -1141,7 +1145,11 @@ void main() {
       }
       await tester.pump();
       expect(journal.recordings, 2);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 30 s'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       journal.seal.complete();
       await tester.tap(stop);
       await tester.pumpAndSettle();
@@ -1150,7 +1158,11 @@ void main() {
       expect(actions, findsNothing);
       await tester.tap(find.text('Live Transcript'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 30 s'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
     } finally {
       if (!journal.seal.isCompleted) journal.seal.complete();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1200,7 +1212,11 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('next-live-strip')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
       expect(find.text('Silence cutoff: 60 s'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
 
       now = now.add(const Duration(seconds: 59));
       await tester.pump(const Duration(seconds: 59));
@@ -1215,7 +1231,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(inputs.cv1.sealing, isTrue);
       expect(inputs.cv1.active, isTrue);
-      expect(find.textContaining('Test server'), findsOneWidget);
+      expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
       expect(wire.subscriptions, [true]);
       expect(journal.recordings, 1);
 
@@ -1223,7 +1239,7 @@ void main() {
       packet(4);
       await tester.pumpAndSettle();
       expect(journal.recordings, 2);
-      expect(find.textContaining('Test server'), findsOneWidget);
+      expect(find.byKey(const ValueKey('next-live-stop')), findsOneWidget);
     } finally {
       journal.seal.complete();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1282,16 +1298,16 @@ void main() {
     inputs.phone.problem = CaptureProblem.permission;
     try {
       await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: _controlsScaffold(inputs),
-        ),
+        MaterialApp(localizationsDelegates: AppLocalizations.localizationsDelegates, home: _controlsScaffold(inputs)),
       );
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
-      expect(find.ancestor(
-        of: find.byTooltip('Open Settings'),
-        matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
-      ), findsWidgets);
+      expect(
+        find.ancestor(
+          of: find.byTooltip('Open Settings'),
+          matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
+        ),
+        findsWidgets,
+      );
       expect(inputs.phone.active, isFalse);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1467,6 +1483,16 @@ void main() {
       expect(find.textContaining('Audio on phone'), findsNothing);
       final pending = find.byKey(const ValueKey('next-delivery-warning'));
       expect(pending, findsNothing);
+      journal.pendingParts = 4;
+      journal.showIssue(null);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('next-delivery-queue')));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for confirmation'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('4')), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
       journal.showIssue(LocalDeliveryIssue.receipt);
       await tester.pump();
       expect(find.byTooltip('Delivery paused'), findsOneWidget);
@@ -1482,7 +1508,8 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.descendant(of: phoneButton, matching: find.text('Stop · Phone · 00:09')), findsOneWidget);
       expect(ownerChange.tryHold(), isFalse);
-      await tester.tap(find.byIcon(Icons.settings_outlined));
+      expect(find.text('Connect CV1'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('next-connect-cv1')));
       await tester.pumpAndSettle();
       wire.rejectConnection = true;
       await tester.tap(find.text('Studio CV1'));

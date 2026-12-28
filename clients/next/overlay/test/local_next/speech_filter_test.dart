@@ -71,6 +71,54 @@ void main() {
     outbox.dispose();
   });
 
+  for (final legacy in [false, true]) {
+    test('ambiguous audio uploads with a durable receipt (legacy: $legacy)', () async {
+      final dir = await Directory.systemTemp.createTemp('ambiguous-outbox');
+      addTearDown(() => dir.delete(recursive: true));
+      var accept = false;
+      var review = false;
+      final bodies = <Uint8List>[];
+      final journal = LocalAudioJournal(
+        directory: dir,
+        speechMode: () => true,
+        filterSpeech: (_, __, ___, ____) async {
+          if (!review) throw StateError('Detector unavailable');
+          throw const LocalSpeechUncertain();
+        },
+        upload: (body, owner) async {
+          expect(owner, 'original-server');
+          final size = ByteData.sublistView(body, 8, 12).getUint32(0);
+          final header = jsonDecode(utf8.decode(body.sublist(12, 12 + size)));
+          expect(header.containsKey('speech_review'), isFalse);
+          expect(body.sublist(16 + size), Uint8List(2048)..[0] = 51);
+          bodies.add(body);
+          return {'stored': true, 'id': header['id'], 'sha256': accept ? sha256.convert(body).toString() : ''};
+        },
+      );
+      addTearDown(journal.dispose);
+      await journal.initialize();
+      final capture = journal.beginForServer(source: 'phone', codec: 'pcm16', serverId: 'original-server');
+      await capture.add(Uint8List(2048)..[0] = 51);
+      await capture.stop();
+      await journal.drain();
+      expect(bodies, isEmpty);
+      if (legacy) {
+        final draft = dir.listSync().whereType<File>().single;
+        await draft.rename(draft.path.replaceFirst(RegExp(r'\.vad$'), '.held'));
+      } else {
+        review = true;
+      }
+      await journal.drain();
+      expect(journal.pendingParts, 1);
+      expect(journal.deliveryIssues, {LocalDeliveryIssue.receipt});
+      accept = true;
+      await journal.drain();
+      expect(bodies.length, greaterThanOrEqualTo(2));
+      expect(bodies.every((body) => sha256.convert(body) == sha256.convert(bodies.first)), isTrue);
+      expect(journal.pendingParts, 0);
+    });
+  }
+
   test('Live opens on speech, includes onset and tail, then stops forwarding silence', () async {
     final emitted = <double>[];
     final boundary = Completer<void>();

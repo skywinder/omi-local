@@ -357,6 +357,67 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
     }
   }
 
+  Future<void> _speakerTools(_RecordingDetail loaded, String? recognition, String? diarization) async {
+    final meta = loaded.row.externalIntegration?.localTranscript;
+    final pending = meta?['voice_recognition_status'] == 'pending';
+    final canMatch =
+        widget.library.voiceProfilesAvailable &&
+        _canEdit(loaded) &&
+        _canPlay(loaded.row) &&
+        voiceRevision(loaded.row) != null;
+    final action = await showModalBottomSheet<_RecordingEditAction>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        String label(String key) => pairedSettingsLabel(context, key);
+        final style = Theme.of(context).textTheme;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(label('nextVoiceTools'), style: style.titleMedium),
+                if (recognition != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(recognition, style: style.bodyMedium),
+                  ),
+                if (canMatch || pending)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(label(pending ? 'nextVoicesBusy' : 'nextVoicesHelp'), style: style.bodyMedium),
+                  ),
+                if (canMatch) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.record_voice_over_outlined),
+                    title: Text(label('voiceAddSamples')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.pop(context, _RecordingEditAction.voiceSample),
+                  ),
+                  if (!pending)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.people_outline),
+                      title: Text(label('voiceRecognize')),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(context, _RecordingEditAction.recognize),
+                    ),
+                ],
+                if (diarization != null) ...[const Divider(height: 20), Text(diarization, style: style.bodySmall)],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (action == null || !mounted || _id != loaded.row.id) return;
+    await _voiceAction(loaded, enroll: action == _RecordingEditAction.voiceSample);
+  }
+
   Future<void> _voiceAction(
     _RecordingDetail loaded, {
     required bool enroll,
@@ -1049,6 +1110,7 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
         final recognition = widget.library.voiceProfilesAvailable
             ? switch (voice?['voice_recognition_status']) {
                 'pending' => pairedSettingsLabel(context, 'voiceQueued'),
+                'ready' when voice?['voice_matched_segments'] == 0 => pairedSettingsLabel(context, 'nextVoiceMissing'),
                 'ready' when voice?['voice_matched_segments'] is int => pairedSettingsLabel(
                   context,
                   'voiceMatched',
@@ -1058,6 +1120,10 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                 _ => null,
               }
             : null;
+        final showSpeakers =
+            diarization != null ||
+            recognition != null ||
+            (widget.library.voiceProfilesAvailable && canEdit && canPlay && voiceRevision(loaded.row) != null);
         return Scaffold(
           appBar: AppBar(
             title: Text(
@@ -1387,25 +1453,31 @@ class _RecordingPageState extends State<RecordingPage> with SingleTickerProvider
                               child: Text(
                                 loaded.pending
                                     ? (loaded.failed ? l.noTranscriptAvailable : recordingStatus(context, loaded.row))
-                                    : [l.noTranscriptAvailable, if (diarization != null) diarization].join('\n'),
+                                    : l.noTranscriptAvailable,
                               ),
                             )
                           : ListenableBuilder(
                               listenable: playback,
                               builder: (context, _) => TranscriptWidget(
                                 segments: loaded.lines,
-                                leadingItemIds: [
-                                  if (recognition != null) 'local-voice-recognition',
-                                  if (diarization != null) 'local-diarization',
-                                ],
+                                showTranslationNotice: false,
+                                leadingItemIds: [if (showSpeakers) 'local-speaker-tools'],
                                 leadingItems: [
-                                  if (recognition != null)
-                                    ListTile(
-                                      leading: const Icon(Icons.record_voice_over_outlined),
-                                      title: Text(recognition),
+                                  if (showSpeakers)
+                                    Align(
+                                      alignment: AlignmentDirectional.centerStart,
+                                      child: TextButton.icon(
+                                        key: const ValueKey('recording-speakers'),
+                                        icon: const Icon(Icons.people_outline, size: 18),
+                                        label: Text(
+                                          pairedSettingsLabel(context, 'nextVoiceTools'),
+                                          style: Theme.of(context).textTheme.labelMedium,
+                                        ),
+                                        onPressed: opening || _editing
+                                            ? null
+                                            : () => _speakerTools(loaded, recognition, diarization),
+                                      ),
                                     ),
-                                  if (diarization != null)
-                                    ListTile(leading: const Icon(Icons.people_outline), title: Text(diarization)),
                                 ],
                                 localPeople: _people.values.toList(),
                                 editSegment: canEdit && widget.library.speakerLabelsAvailable && !opening && !_editing

@@ -83,6 +83,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
   bool _recoveryFailed = false;
   String? captureIssue;
   int get activeRecordings => _recordings.length;
+  int get openParts => _recordings.where((r) => r._handle != null).length;
   bool get uploading => _uploading != null;
   bool _disposed = false;
 
@@ -326,15 +327,6 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
     await _countPending();
   });
 
-  Future<void> retrySpeechReview() async {
-    await _serial(() async {
-      for (final held in directory.listSync().whereType<File>().where((f) => f.path.endsWith('.held'))) {
-        await held.rename(held.path.replaceFirst(RegExp(r'\.held$'), '.vad'));
-      }
-    });
-    await drain();
-  }
-
   bool filtersRecording(String id) => _recordings.any((r) => r.recordingId == id && r.reviewSpeech);
 
   void checkpointSpeech(String id) {
@@ -508,29 +500,77 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _queueUncertainSpeech(File staged) => _serial(() async {
+    if (await staged.length() > maxPartBytes) throw const FormatException('Oversized speech draft');
+    final bytes = await staged.readAsBytes();
+    final envelope = _header(bytes);
+    final header = envelope.header;
+    if (header['version'] != 2 || header['speech_review'] != 1) {
+      throw const FormatException('Invalid uncertain speech draft');
+    }
+    final name = staged.uri.pathSegments.last;
+    final id = header['id'];
+    if (id is! String || !_groupUuid.hasMatch(id) || (name != '$id.vad' && name != '$id.held')) {
+      throw const FormatException('Invalid uncertain speech draft identity');
+    }
+    header.remove('speech_review');
+    header.remove('speech_pause');
+    final encoded = utf8.encode(jsonEncode(header));
+    final body =
+        (typed.BytesBuilder()
+              ..add(magic)
+              ..add(_length(encoded.length))
+              ..add(encoded)
+              ..add(Uint8List.sublistView(bytes, envelope.offset)))
+            .takeBytes();
+    final ready = File('${directory.path}/${header['id']}.ready');
+    if (await ready.exists()) {
+      if (!listEquals(await ready.readAsBytes(), body)) throw StateError('Speech part conflict');
+    } else {
+      final temp = File('${ready.path}.tmp');
+      await temp.writeAsBytes(body, flush: true);
+      await temp.rename(ready.path);
+      pendingParts++;
+      pendingBytes += body.length;
+    }
+    await staged.delete();
+    pendingParts--;
+    pendingBytes -= bytes.length;
+  });
+
   Future<void> _drain() async {
     _retry?.cancel();
     final issues = <LocalDeliveryIssue>{if (_recoveryFailed) LocalDeliveryIssue.localFile};
+    final blocked = <String>{};
     try {
-      for (final staged in directory.listSync().whereType<File>().where((f) => f.path.endsWith('.vad'))) {
+      for (final staged in directory.listSync().whereType<File>().where(
+        (f) => f.path.endsWith('.vad') || f.path.endsWith('.held'),
+      )) {
         if (_disposed) return;
         try {
-          await _reviewSpeech(staged);
-        } on LocalSpeechUncertain {
-          await _serial(() => staged.rename(staged.path.replaceFirst(RegExp(r'\.vad$'), '.held')));
+          try {
+            if (staged.path.endsWith('.held')) {
+              await _queueUncertainSpeech(staged);
+            } else {
+              await _reviewSpeech(staged);
+            }
+          } on LocalSpeechUncertain {
+            await _queueUncertainSpeech(staged);
+          }
         } on LocalDeliveryIssue catch (issue) {
           issues.add(issue);
         } on FileSystemException {
+          blocked.add(staged.path.replaceFirst(RegExp(r'\.(vad|held)$'), '.ready'));
           issues.add(LocalDeliveryIssue.queueStorage);
         } catch (_) {
+          blocked.add(staged.path.replaceFirst(RegExp(r'\.(vad|held)$'), '.ready'));
           issues.add(LocalDeliveryIssue.speechReview);
         }
       }
-      if (directory.listSync().any((entry) => entry.path.endsWith('.held')))
-        issues.add(LocalDeliveryIssue.speechReview);
       final files = directory.listSync().whereType<File>().where((file) => file.path.endsWith('.ready')).toList()
         ..sort((a, b) => a.path.compareTo(b.path));
       for (final file in files) {
+        if (blocked.contains(file.path)) continue;
         try {
           final body = await file.readAsBytes();
           if (body.length > maxPartBytes) throw const FormatException('Oversized local audio part');

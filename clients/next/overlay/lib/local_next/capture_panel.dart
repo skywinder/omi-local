@@ -265,7 +265,9 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
     if (!widget.library.audioDelivery) return const SizedBox.shrink();
     final inputs = _inputs;
     if (inputs == null) {
-      return _storageFailed ? _CaptureAlert(pairedSettingsLabel(context, 'captureSetupFailed')) : const SizedBox.shrink();
+      return _storageFailed
+          ? _CaptureAlert(pairedSettingsLabel(context, 'captureSetupFailed'))
+          : const SizedBox.shrink();
     }
     return _controls(inputs);
   }
@@ -762,12 +764,7 @@ class LocalNextCaptureControls extends StatelessWidget {
 
   String? _inputNotice(BuildContext context) {
     if (inputs.phone.active) {
-      final phone = inputs.phone;
-      final notice = phoneMicNotice(context, phone);
-      final live = inputs.preview;
-      if (notice != null) return notice;
-      if (live?.phase == NextPreviewPhase.listening && live?.lines.isNotEmpty == true) return null;
-      return pairedSettingsLabel(context, 'nextMicAudioSaved');
+      return phoneMicNotice(context, inputs.phone);
     }
     final cv1 = inputs.cv1;
     if (!cv1.wantsAudio || cv1.problem != null || inputs.connection.audioFailed) return null;
@@ -920,17 +917,14 @@ class LocalNextCaptureControls extends StatelessWidget {
                           leading: Icon(Icons.cloud_upload_outlined, color: NextAccent.amber.of(context)),
                           title: Text(pairedSettingsLabel(context, 'nextPhoneOutbox')),
                           subtitle: Text(
-                            [
-                              if (journal.pendingParts > 0)
-                                "${pairedSettingsLabel(context, 'nextAudioOnPhone')} · ${journal.pendingParts} · ${_storageSize(journal.pendingBytes)}"
-                              else if (!journal.deliveryFailed)
-                                pairedSettingsLabel(context, 'nextOutboxHealthy'),
-                              ..._deliveryReasons(context, journal),
-                            ].join('\n'),
+                            journal.deliveryFailed
+                                ? pairedSettingsLabel(context, 'nextDeliveryProblem')
+                                : journal.pendingParts == 0
+                                ? pairedSettingsLabel(context, 'nextOutboxHealthy')
+                                : '${journal.pendingParts} · ${_storageSize(journal.pendingBytes)}',
                           ),
-                          trailing: journal.deliveryFailed
-                              ? TextButton(onPressed: journal.retrySpeechReview, child: Text(l.retry))
-                              : null,
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _showDeliveryIssue(context, journal),
                         ),
                         if (library.conversationGroups && groupSilence != null && onGroupSilence != null)
                           _boundaries(library),
@@ -1157,7 +1151,8 @@ class LocalNextCaptureControls extends StatelessWidget {
         backgroundColor: secondary ? OmiColors.surface1 : accent,
         disabledBackgroundColor: OmiColors.surface2,
         side: BorderSide(color: secondary ? accent : Colors.transparent),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        textStyle: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w500),
         minimumSize: const Size(48, 48),
       );
     }
@@ -1178,6 +1173,26 @@ class LocalNextCaptureControls extends StatelessWidget {
           phoneStopping ? capture.startedAt : null,
         ),
       ),
+      if (hasCv1 && !cv1.linked && !cv1.active && !inputs.connection.preparingLink)
+        OutlinedButton.icon(
+          key: const ValueKey('next-connect-cv1'),
+          style: sourceStyle(stop: false, secondary: true),
+          onPressed: inputs.connection.importingStorage
+              ? null
+              : () => showNextDevices(context, inputs, library: library),
+          icon: const Icon(Icons.bluetooth, size: 18),
+          label: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(pairedSettingsLabel(context, 'nextConnectCv1'), textAlign: TextAlign.center),
+              Text(
+                cv1PhaseLabel(context, inputs.connection.phase),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
       if (inputs.connection.preparingLink && !cv1.linked)
         OutlinedButton.icon(
           style: sourceStyle(stop: true),
@@ -1214,11 +1229,20 @@ class LocalNextCaptureControls extends StatelessWidget {
               },
             ),
           ),
-          if (journal.deliveryFailed)
+          if (journal.deliveryFailed || journal.pendingParts > 0)
             IconButton(
-              key: const ValueKey('next-delivery-warning'),
-              tooltip: pairedSettingsLabel(context, 'nextDeliveryProblem'),
-              icon: Icon(Icons.sync_problem_outlined, color: NextAccent.red.of(context)),
+              key: ValueKey(journal.deliveryFailed ? 'next-delivery-warning' : 'next-delivery-queue'),
+              tooltip: pairedSettingsLabel(context, journal.deliveryFailed ? 'nextDeliveryProblem' : 'nextQueueTitle'),
+              icon: Badge.count(
+                count: journal.pendingParts,
+                isLabelVisible: journal.pendingParts > 0,
+                backgroundColor: (journal.deliveryFailed ? NextAccent.red : NextAccent.teal).of(context),
+                textColor: Theme.of(context).colorScheme.onPrimary,
+                child: Icon(
+                  journal.deliveryFailed ? Icons.sync_problem_outlined : Icons.cloud_upload_outlined,
+                  color: (journal.deliveryFailed ? NextAccent.red : NextAccent.teal).of(context),
+                ),
+              ),
               onPressed: () => _showDeliveryIssue(context, journal),
             ),
         ],
@@ -1229,28 +1253,98 @@ class LocalNextCaptureControls extends StatelessWidget {
   Iterable<String> _deliveryReasons(BuildContext context, LocalAudioJournal journal) =>
       journal.deliveryIssues.map((issue) => pairedSettingsLabel(context, 'nextDelivery_${issue.name}'));
 
-  Future<void> _showDeliveryIssue(BuildContext context, LocalAudioJournal journal) => showDialog<void>(
-    context: context,
-    builder: (context) => ListenableBuilder(
-      listenable: journal,
-      builder: (context, _) => AlertDialog(
-        title: Text(pairedSettingsLabel(context, 'nextPhoneOutbox')),
-        scrollable: true,
-        content: Text(
-          [
-            if (journal.pendingParts > 0)
-              "${pairedSettingsLabel(context, 'nextAudioOnPhone')} · ${journal.pendingParts}",
-            ..._deliveryReasons(context, journal),
-            pairedSettingsLabel(context, 'nextAudioOnPhoneHint'),
-          ].join('\n\n'),
+  Future<void> _showDeliveryIssue(BuildContext context, LocalAudioJournal journal) {
+    var retrying = false;
+    var retried = false;
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: StatefulBuilder(
+          builder: (context, refresh) => ListenableBuilder(
+            listenable: journal,
+            builder: (context, _) {
+              String label(String key) => pairedSettingsLabel(context, key);
+              final style = Theme.of(context).textTheme;
+              final waiting = (journal.pendingParts - journal.openParts).clamp(0, journal.pendingParts);
+              Widget count(String key, int n) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(child: Text(label(key), style: style.bodyMedium)),
+                    Text('$n', style: style.titleSmall),
+                  ],
+                ),
+              );
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text(label('nextQueueTitle'), style: style.titleMedium)),
+                        if (journal.pendingParts > 0) Text(_storageSize(journal.pendingBytes), style: style.bodySmall),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (journal.openParts > 0) count('nextQueueNow', journal.openParts),
+                    if (waiting > 0) count('nextQueueNext', waiting),
+                    if (journal.deliveryFailed) ...[
+                      const Divider(height: 24),
+                      Text(
+                        label('nextDeliveryProblem'),
+                        style: style.labelLarge?.copyWith(color: NextAccent.red.of(context)),
+                      ),
+                      for (final reason in _deliveryReasons(context, journal))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(reason, style: style.bodyMedium),
+                        ),
+                    ] else
+                      Text(
+                        label(
+                          retried && waiting == 0
+                              ? 'nextQueueSent'
+                              : journal.pendingParts > 0
+                              ? 'nextQueueAuto'
+                              : 'nextOutboxHealthy',
+                        ),
+                        style: style.bodyMedium,
+                      ),
+                    const SizedBox(height: 16),
+                    if (journal.deliveryFailed || retrying)
+                      FilledButton(
+                        onPressed: retrying
+                            ? null
+                            : () async {
+                                refresh(() => retrying = true);
+                                try {
+                                  await journal.drain();
+                                } finally {
+                                  if (context.mounted) {
+                                    refresh(() {
+                                      retrying = false;
+                                      retried = true;
+                                    });
+                                  }
+                                }
+                              },
+                        child: Text(retrying ? label('nextQueueWorking') : context.l10n.retry),
+                      ),
+                    TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.ok)),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
-        actions: [
-          if (journal.deliveryFailed) TextButton(onPressed: journal.retrySpeechReview, child: Text(context.l10n.retry)),
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.ok)),
-        ],
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
