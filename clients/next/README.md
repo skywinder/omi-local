@@ -615,8 +615,11 @@ The phone microphone starts only from its own control.
 
 Speech filtering runs offline. A sealed draft produces independent speech clips within
 that part's time range. A five-minute limit, Stop, or a connection checkpoint can also
-end a part. Next discards a fully quiet draft without a server receipt. Speech mistaken for silence can be lost. Next sends ambiguous drafts whole to the paired server, including previously held drafts. If detection fails, Next keeps the draft locally for retry. Switching the
-filter during CV1 listening starts a fresh draft. Finish a phone-microphone recording
+end a part. Next discards a fully quiet draft without a server receipt. Speech
+mistaken for silence can be lost. Next sends ambiguous drafts whole to the paired
+server, including previously held drafts. If detection fails, Next keeps the
+draft locally for retry and prevents removal of its pairing. Switching the filter
+during CV1 listening starts a fresh draft. Finish a phone-microphone recording
 or a storage transfer before changing the switch. The switch governs new audio.
 Disabling it restores continuous Live and the server's existing archive grouping.
 
@@ -643,13 +646,15 @@ once confirmed, and shows the saved configuration while confirmation is pending.
 
 Live retains the last line during a pause. The speech filter skips quiet packets
 while keeping the same connection for speaker context and draft corrections.
-Timestamps include skipped audio. A positive silence cutoff ends an idle filtered
-stream. With the cutoff unset or off the connection stays open through silence
-until capture ends or the input changes. Archive clips keep their own boundaries.
+Timestamps include skipped audio. The selected positive silence cutoff ends an
+idle filtered stream. With the cutoff unset or off, Live releases the stream
+after one minute of quiet. Archive clips keep their own boundaries.
 On Stop an updated paired server can finish the last words and speaker changes
 while the phone seals and uploads audio independently. Reconnects retain confirmed
-turns and clear unfinished drafts. Live settings show the number of labeled turns
-in the current transcript. Server status counts labeled segments in active streams.
+turns and clear unfinished tails from those streams. For a provider that sends
+only a draft, the last draft stays visible until new text arrives. Live settings
+show the number of labeled turns in the current transcript. Server status counts
+labeled segments in active streams.
 The original and any supplied translations appear together, with language codes
 on translations. Live translations are temporary. A saved recording shows only
 the text and translations returned in its own transcript.

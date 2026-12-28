@@ -236,7 +236,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
       final line = speaker == null || words.isEmpty ? words : '$speaker · $words';
       final notice = recording ? widget.inputNotice?.call(context) : null;
       final showStatus = muted || preview.phase == NextPreviewPhase.unavailable || preview.reason == 'reconnecting';
-      final secondary = showStatus ? status : notice ?? (line.isEmpty ? status : line);
+      final secondary = muted ? status : notice ?? (showStatus || line.isEmpty ? status : line);
       final theme = Theme.of(context).textTheme;
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -502,9 +502,7 @@ class _LivePageState extends State<_LivePage> {
   Widget _statusRow(BuildContext context, LocalNextLiveButton view, String status, bool recording) {
     final preview = view.preview;
     final muted = (view.muteState?.call() ?? LiveMuteState.unmuted) != LiveMuteState.unmuted;
-    final notice = recording && !muted && preview.phase != NextPreviewPhase.unavailable
-        ? view.inputNotice?.call(context)
-        : null;
+    final notice = recording && !muted ? view.inputNotice?.call(context) : null;
     final timer = view.recordingTime?.call(context);
     final label = Semantics(
       liveRegion: true,
@@ -512,8 +510,7 @@ class _LivePageState extends State<_LivePage> {
         notice ??
             (recording &&
                     !muted &&
-                    preview.lines.isEmpty &&
-                    preview.visibleLines.isNotEmpty &&
+                    preview.showingSavedLines &&
                     preview.phase != NextPreviewPhase.unavailable &&
                     preview.reason == null
                 ? pairedSettingsLabel(context, 'nextSavedText')
@@ -687,7 +684,7 @@ class _Transcript extends StatefulWidget {
 }
 
 class _TranscriptState extends State<_Transcript> {
-  final ordinals = <String, int>{};
+  final ordinals = <(String, String), int>{};
 
   @override
   Widget build(BuildContext context) {
@@ -716,7 +713,7 @@ class _TranscriptState extends State<_Transcript> {
           id: line.id,
           text: line.text,
           speaker: speaker,
-          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
+          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent((line.previewId, speaker), () => ordinals.length),
           isUser: line.isUser,
           personId: line.personId,
           speakerLabelSource: line.labelSource,

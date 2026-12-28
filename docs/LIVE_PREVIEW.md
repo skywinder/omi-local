@@ -50,9 +50,11 @@ ready status. After the last audio frame Next sends `local_preview_finish` as a
 JSON control type and keeps reading. The backend sends EOF to the provider,
 forwards corrections and sends the `finished` status after `ready_to_stop`.
 Next allows up to three seconds for pending negotiation and 15 seconds for
-the requested final result. On timeout, disconnect or a legacy server, only
-confirmed rows persist across streams. This never acknowledges an audio part.
-Filtered pauses use a text keepalive every 30 seconds without forwarding quiet audio.
+the requested final result. Confirmed rows persist across streams. If a provider
+only sends drafts, Next can keep the last one visible until new text arrives.
+This never acknowledges an audio part. Filtered pauses send text keepalives
+without forwarding quiet audio. With no positive silence cutoff, Next releases
+the preview connection after one minute of quiet.
 The home screen uses the original Omi interface; tap the recording card to open
 text. There is no temporary **Transcript** button.
 
@@ -361,6 +363,8 @@ The phone row is labeled **Instant speaker labels** (localized in the app).
   negotiated diarization but has not produced usable labels yet.
 - **Labels received / N processed**: N confirmed segments in this session's
   latest snapshot contain labels from a provider that negotiated diarization.
+  This count is computed by the paired server from active sessions owned by
+  the caller.
 - **Cannot identify speakers / diarization error**: the stream degraded or failed.
   Previous labels are not counted as current success; audio and ASR have separate status.
 - **Unknown**: the server or provider does not report this capability.
@@ -369,8 +373,7 @@ The shared WLK overlay exposes `/health` and `/asr/health` with model readiness,
 diarization availability, session capacity, active and busy flags, and tuning
 capabilities. Updating these endpoints requires applying the WLK overlay on the
 worker. For workers advertising multiple slots, explicit `busy` indicates whether
-another session can start. Counts come only from confirmed segments with provider
-labels in active owner sessions.
+another session can start.
 The relay checks only the selected provider's health endpoint, with bounded time
 and response size, no redirects, and no speech transmission. Remote credentials
 remain in the relay and are not passed to an independent local diarization proxy.

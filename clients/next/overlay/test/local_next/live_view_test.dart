@@ -26,7 +26,17 @@ class _Speech implements NextSpeechScorer {
   Future<void> close() async {}
 }
 
+class _DelayedSpeech extends _Speech {
+  final scoreResult = Completer<double>();
+
+  @override
+  Future<double> score(Uint8List packet) => packet.first == 254 ? scoreResult.future : super.score(packet);
+}
+
 class _Socket extends Fake implements WebSocket {
+  _Socket({this.outgoingReady});
+
+  final Future<void>? outgoingReady;
   final incoming = StreamController<dynamic>(sync: true);
   final sent = <dynamic>[];
 
@@ -39,7 +49,11 @@ class _Socket extends Fake implements WebSocket {
   }) => incoming.stream.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
 
   @override
-  Future<void> addStream(Stream<dynamic> data) => data.forEach(sent.add);
+  Future<void> addStream(Stream<dynamic> data) async {
+    if (outgoingReady != null) await outgoingReady;
+    await data.forEach(sent.add);
+  }
+
   @override
   int? get closeCode => 1000;
   @override
@@ -281,12 +295,16 @@ void main() {
     expect(preview.lines, isEmpty);
     expect(find.text('สวัสดี', findRichText: true), findsOneWidget);
     expect(find.text('RU · Здравствуйте'), findsOneWidget);
+    socket.snapshot(2, 'Updated phrase', translation: 'Исправлено');
+    await tester.pumpAndSettle();
+    expect(find.text('สวัสดี', findRichText: true), findsNothing);
+    expect(find.text('RU · Исправлено'), findsOneWidget);
     preview.end('active');
     await tester.pumpAndSettle();
-    expect(find.text('สวัสดี', findRichText: true), findsOneWidget);
+    expect(find.text('Updated phrase', findRichText: true), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('สวัสดี'), findsOneWidget);
+    expect(find.text('Updated phrase'), findsOneWidget);
     preview.begin('different', 'phone', 'pcm16');
     await tester.pump();
     expect(preview.visibleLines, isEmpty);
@@ -337,9 +355,7 @@ void main() {
     preview.dispose();
   });
 
-  testWidgets('without a cutoff filtered silence keeps the socket, then Stop drains the last scored packet', (
-    tester,
-  ) async {
+  testWidgets('a short filtered pause keeps the socket, then Stop drains the last scored packet', (tester) async {
     final socket = _Socket();
     final preview = NextLivePreview(
       'owner',
@@ -363,11 +379,11 @@ void main() {
     });
     socket.snapshot(1, 'First', draft: true);
     final packets = socket.sent.whereType<Uint8List>().length;
-    await tester.pump(const Duration(seconds: 125));
+    await tester.pump(const Duration(seconds: 45));
     expect(socket.sent.whereType<Uint8List>(), hasLength(packets));
     expect(socket.sent.whereType<String>().map((s) => jsonDecode(s)['type']), everyElement('local_preview_keepalive'));
-    expect(socket.sent.whereType<String>(), hasLength(4));
-    frame(1260, 255);
+    expect(socket.sent.whereType<String>(), hasLength(1));
+    frame(460, 255);
     preview.end('session');
     await tester.pump();
     expect(socket.sent[socket.sent.length - 2], isA<Uint8List>());
@@ -381,12 +397,81 @@ void main() {
     preview.dispose();
   });
 
+  testWidgets('filtered silence releases the Live worker after a minute with no selected cutoff', (tester) async {
+    final socket = _Socket();
+    final preview = NextLivePreview(
+      'owner',
+      (owner, source, codec, {silence}) async => socket,
+      speechMode: (_) => true,
+      openSpeechScorer: (_) async => _Speech(),
+    );
+    preview.begin('session', 'phone', 'pcm16');
+    for (var i = 0; i < 9; i++) {
+      preview.addPersisted('session', 'phone', 'pcm16', Uint8List(3200)..[0] = i == 0 ? 255 : 0, startSeconds: i / 10);
+    }
+    await tester.pump();
+    const status = {'type': 'service_status', 'provider': 'local_live_preview'};
+    socket.send({...status, 'status': 'ready', 'supports_finish': true});
+    await tester.pump(const Duration(seconds: 59));
+    expect(socket.incoming.isClosed, isFalse);
+    expect(socket.sent.whereType<String>().map((s) => jsonDecode(s)['type']), ['local_preview_keepalive']);
+    await tester.pump(const Duration(seconds: 1));
+    expect(jsonDecode(socket.sent.last as String)['type'], 'local_preview_finish');
+    socket.send({...status, 'status': 'finished'});
+    await tester.pump();
+    expect(socket.incoming.isClosed, isTrue);
+    expect(preview.phase, NextPreviewPhase.idle);
+    preview.dispose();
+  });
+
+  testWidgets('draft-only Live remains visible after reconnect and Stop without confirming a turn', (tester) async {
+    final sockets = <_Socket>[];
+    final preview = NextLivePreview('owner', (owner, source, codec, {silence}) async {
+      final socket = _Socket();
+      sockets.add(socket);
+      return socket;
+    });
+    const status = {'type': 'service_status', 'provider': 'local_live_preview'};
+    void draft(String stream, int revision, String text) => sockets.last.send({
+      'type': 'local_transcript_snapshot',
+      'preview_id': stream,
+      'revision': revision,
+      'segments': [
+        {'id': 'draft', 'start': 0, 'end': 1, 'text': text, 'is_draft': true},
+      ],
+    });
+    preview.begin('session', 'phone', 'pcm16');
+    await tester.pump();
+    draft('first', 1, 'Before reconnect');
+    unawaited(sockets.last.close());
+    await tester.pump();
+    expect(preview.visibleLines.single.text, 'Before reconnect');
+    expect(preview.lines, isEmpty);
+    expect(preview.showingSavedLines, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(sockets, hasLength(2));
+    sockets.last.send({...status, 'status': 'ready', 'supports_finish': true});
+    draft('second', 1, 'After reconnect');
+    preview.end('session');
+    draft('second', 2, 'Final draft');
+    sockets.last.send({...status, 'status': 'finished'});
+    await tester.pump();
+    expect(preview.visibleLines.single.text, 'Final draft');
+    expect(preview.visibleLines.single.isDraft, isTrue);
+    expect(preview.labeledSegments, 0);
+    preview.begin('another recording', 'phone', 'pcm16');
+    await tester.pump();
+    expect(preview.visibleLines, isEmpty);
+    preview.dispose();
+  });
+
   testWidgets('speech and Stop during a draining silence cut finish on the next socket in order', (tester) async {
     final sockets = <_Socket>[];
+    final outgoingReady = Completer<void>();
     final preview = NextLivePreview(
       'owner',
       (owner, source, codec, {silence}) async {
-        final socket = _Socket();
+        final socket = _Socket(outgoingReady: sockets.isEmpty ? null : outgoingReady.future);
         sockets.add(socket);
         return socket;
       },
@@ -407,7 +492,10 @@ void main() {
     sockets.single.send(ready);
     sockets.single.snapshot(1, 'Pending', draft: true);
     await tester.pump(const Duration(seconds: 16));
-    frame(170, 255);
+    for (var i = 0; i < 320; i++) {
+      preview.addPersisted('session', 'phone', 'pcm16', Uint8List(640)..[0] = 255, startSeconds: 17 + i / 50);
+      if (i % 80 == 79) await tester.pump(const Duration(seconds: 1));
+    }
     preview.end('session');
     await tester.pump();
     expect(jsonDecode(sockets.single.sent.last as String)['type'], 'local_preview_finish');
@@ -416,7 +504,10 @@ void main() {
     await tester.pump();
     expect(sockets, hasLength(2));
     sockets.last.send(ready);
-    expect(sockets.last.sent.first, isA<Uint8List>());
+    expect(sockets.last.incoming.isClosed, isFalse);
+    outgoingReady.complete();
+    await tester.pump();
+    expect(sockets.last.sent.whereType<Uint8List>(), hasLength(320));
     expect(jsonDecode(sockets.last.sent.last as String)['type'], 'local_preview_finish');
     sockets.last.send({
       'type': 'local_transcript_snapshot',
@@ -431,6 +522,88 @@ void main() {
     expect(preview.lines.map((line) => line.text), ['First', 'Second']);
     expect(preview.lines.last.start, 17);
     expect(preview.phase, NextPreviewPhase.idle);
+    preview.dispose();
+  });
+
+  testWidgets('Stop lets the scorer finish after the previous socket drains early', (tester) async {
+    final scorer = _DelayedSpeech();
+    final sockets = <_Socket>[];
+    final preview = NextLivePreview(
+      'owner',
+      (owner, source, codec, {silence}) async {
+        final socket = _Socket();
+        sockets.add(socket);
+        return socket;
+      },
+      speechMode: (_) => true,
+      openSpeechScorer: (_) async => scorer,
+    );
+    void frame(int sample, int volume) =>
+        preview.addPersisted('session', 'phone', 'pcm16', Uint8List(3200)..[0] = volume, startSeconds: sample / 10);
+    const status = {'type': 'service_status', 'provider': 'local_live_preview'};
+    const ready = {...status, 'status': 'ready', 'supports_finish': true};
+    const done = {...status, 'status': 'finished'};
+    preview.begin('session', 'phone', 'pcm16', silenceSeconds: 15);
+    for (var i = 0; i < 9; i++) {
+      frame(i, i == 0 ? 255 : 0);
+    }
+    await tester.pump();
+    sockets.single.send(ready);
+    await tester.pump(const Duration(seconds: 15));
+    frame(170, 254);
+    await tester.pump();
+    preview.end('session');
+    sockets.single.send(done);
+    await tester.pump();
+    expect(sockets, hasLength(1));
+    scorer.scoreResult.complete(1);
+    await tester.pump();
+    expect(sockets, hasLength(2));
+    sockets.last.send(ready);
+    expect(sockets.last.sent.first, isA<Uint8List>());
+    expect(jsonDecode(sockets.last.sent.last as String)['type'], 'local_preview_finish');
+    sockets.last.send(done);
+    await tester.pump();
+    preview.dispose();
+  });
+
+  testWidgets('quiet reached during drain closes the next stream at the selected cutoff', (tester) async {
+    final sockets = <_Socket>[];
+    final preview = NextLivePreview(
+      'owner',
+      (owner, source, codec, {silence}) async {
+        final socket = _Socket();
+        sockets.add(socket);
+        return socket;
+      },
+      speechMode: (_) => true,
+      openSpeechScorer: (_) async => _Speech(),
+    );
+    void frame(int sample, int volume) =>
+        preview.addPersisted('session', 'phone', 'pcm16', Uint8List(3200)..[0] = volume, startSeconds: sample / 10);
+    const status = {'type': 'service_status', 'provider': 'local_live_preview'};
+    const ready = {...status, 'status': 'ready', 'supports_finish': true};
+    const done = {...status, 'status': 'finished'};
+    preview.begin('session', 'phone', 'pcm16', silenceSeconds: 15);
+    for (final onset in [0, 170]) {
+      for (var i = 0; i < 9; i++) {
+        frame(onset + i, i == 0 ? 255 : 0);
+      }
+      await tester.pump();
+      if (onset == 0) {
+        sockets.single.send(ready);
+        await tester.pump(const Duration(seconds: 15));
+      }
+    }
+    await tester.pump(const Duration(seconds: 5));
+    sockets.single.send(done);
+    await tester.pump();
+    expect(sockets, hasLength(2));
+    sockets.last.send(ready);
+    await tester.pump(const Duration(seconds: 10));
+    expect(jsonDecode(sockets.last.sent.last as String)['type'], 'local_preview_finish');
+    sockets.last.send(done);
+    await tester.pump();
     preview.dispose();
   });
 
@@ -507,9 +680,11 @@ void main() {
     final socket = _Socket();
     final preview = NextLivePreview('fixture-owner', (owner, source, codec, {silence}) async => socket);
     final recording = ValueNotifier(true);
+    final interrupted = ValueNotifier(false);
     final library = _TuningPair();
     addTearDown(preview.dispose);
     addTearDown(recording.dispose);
+    addTearDown(interrupted.dispose);
     addTearDown(library.close);
     await tester.pumpWidget(
       MaterialApp(
@@ -523,8 +698,9 @@ void main() {
         home: Scaffold(
           body: LocalNextLiveButton(
             preview: preview,
-            capture: recording,
+            capture: Listenable.merge([recording, interrupted]),
             isRecording: () => recording.value,
+            inputNotice: (_) => interrupted.value ? 'Microphone interrupted' : null,
             recordingTime: (_) => const Text('CV1 · 02:00', maxLines: 1, overflow: TextOverflow.ellipsis),
             serverLabel: 'fixture.local',
             library: library,
@@ -558,11 +734,18 @@ void main() {
     final stop = find.byKey(const ValueKey('next-live-stop'));
     expect(stop.hitTestable(), findsOneWidget);
     expect(tester.getSize(stop).height, greaterThanOrEqualTo(48));
+    interrupted.value = true;
+    await tester.pump();
+    expect(find.text('Microphone interrupted'), findsOneWidget);
+    expect(find.text(warning), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Microphone interrupted'), findsOneWidget);
   });
 
   testWidgets('live speaker colors remain distinct and stable across revisions', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    final socket = _Socket();
+    var socket = _Socket();
     final preview = NextLivePreview('colors', (owner, source, codec, {silence}) async => socket);
     final recording = ValueNotifier(true);
     addTearDown(preview.dispose);
@@ -635,6 +818,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('You'), findsNothing);
     expect(find.text('Ada'), findsNothing);
+    final oldSocket = socket;
+    socket = _Socket();
+    unawaited(oldSocket.close());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    socket.send({
+      'type': 'local_transcript_snapshot',
+      'preview_id': 'preview-after-reconnect',
+      'revision': 1,
+      'segments': [segment('third', 'SPEAKER_00', 3)],
+    });
+    await tester.pumpAndSettle();
+    expect(bubble('third'), isNot(bubble('first')));
   });
 
   testWidgets('saving a speaker limit requires confirmation and leaves the current stream status intact', (
