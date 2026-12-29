@@ -48,14 +48,19 @@ as well as reconnects; the local capture sink uses that source to select WAV cap
 Paired audio is journaled before live send and retained until an exact durable
 part receipt. Socket send is not proof of server storage. Saved pairings may start
 phone journaling offline; capability and socket requests must not delay capture.
-With phone VAD enabled in Next, keep unclassified drafts local. Only classified speech
-may enter Live or the durable upload queue. Preserve the capture's filter setting across retries.
+With phone VAD enabled in Next, keep unclassified drafts local. Only confirmed
+speech may enter Live. The durable upload queue also accepts whole drafts classified
+as uncertain. Preserve the capture's filter setting across retries.
 Verify server delivery capability before upload or the preview-only protocol.
 Network loss must not interrupt or restart the input. Reachability recovery,
 successful route changes and foreground return checkpoint active parts for delivery;
-ordinary health polls do not rotate parts. Keep previous live-draft words within
-the same recording across sockets, with recording-relative timestamps and
-draft-scoped corrections; clear them when starting a new recording.
+ordinary health polls do not rotate parts. Next keeps confirmed turns within
+the same recording across sockets, with recording-relative timestamps. Retire
+unfinished tails with their socket. For draft-only providers, keep the last
+draft as a separate display fallback. Drain negotiated Live results after the
+last persisted frames without blocking journal sealing or upload. Let accepted
+frames finish speech scoring when a previous socket drains during Stop. Clear
+the transcript when starting a new recording.
 A grouped silence-cut receipt advances the Live transcript only for its own
 recording, after the journal verifies the exact ID and checksum. Keep the
 original timer and stream. Ignore earlier segments on later snapshots.
@@ -77,7 +82,8 @@ Paired Process Now checkpoints parts; never clear its active draft or invoke the
 cloud in-progress Conversation API. Native running may follow the start reply;
 start preview on that callback too, without reopening an already connected socket.
 Keep pending parts bound to the original authenticated pairing, including key
-identity. Connection and storage failures must remain visible without deleting
+identity. Drafts awaiting or held by speech detection also block removing their
+pairing. Connection and storage failures must remain visible without deleting
 unacknowledged audio. See `../docs/RECORDING_DURABILITY.md`.
 Local Mac saves named servers in Keychain and keeps form edits in a separate draft.
 Migrate the legacy pairing/draft once without authenticating; an empty saved list

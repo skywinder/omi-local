@@ -10,7 +10,7 @@ tunnel. The phone keeps queued parts until the server confirms storage.
 By default Next filters out audio classified as silence before queuing. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.5.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Release notes](docs/releases/v0.6.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.

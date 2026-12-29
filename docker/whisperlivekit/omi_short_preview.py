@@ -4,6 +4,23 @@ import hashlib
 from pathlib import Path
 
 
+def live_health(engine, config, gate, capabilities):
+    """Describe the shared worker without opening a stream or claiming any speaker labels."""
+    loaded = engine is not None
+    enabled = bool(config.diarization)
+    diarization = enabled and getattr(engine, 'diarization_model', None) is not None
+    return {
+        'status': 'ok' if loaded else 'loading',
+        'backend': config.backend if loaded else None,
+        'ready': loaded and (not enabled or diarization),
+        'diarization': diarization,
+        'active': gate.active_sessions > 0,
+        'busy': gate.active_sessions >= gate.capacity,
+        'session_capacity': gate.capacity,
+        'live_tuning': capabilities(config) if loaded else None,
+    }
+
+
 # Bounds are measured on the ASR audio clock, independently of speaker lag.
 def short_hypothesis(tokens, committed_end):
     candidates = [token for token in tokens if token.start is not None and token.end is not None
@@ -46,6 +63,21 @@ def patch_shared(source_dir, output_dir):
         sources[name] = sources[name].replace(before, after)
 
     server = 'basic_server.py'
+    replace(server, '''@app.get("/health")
+async def health():
+    """Health check endpoint."""
+    global transcription_engine
+    backend = getattr(transcription_engine.config, "backend", "whisper") if transcription_engine else None
+    return JSONResponse({
+        "status": "ok",
+        "backend": backend,
+        "ready": transcription_engine is not None,
+        "live_tuning": capabilities(config) if transcription_engine else None,
+    })''', '''@app.get("/health")
+@app.get("/asr/health")
+async def health():
+    from whisperlivekit.omi_short_preview import live_health
+    return JSONResponse(live_health(transcription_engine, config, _asr_gate, capabilities))''')
     replace(server, '@app.websocket("/asr")\n', '@app.websocket("/asr/omi")\n@app.websocket("/asr")\n')
     replace(server, '    await websocket.accept()\n    logger.info(', '''
     audio_processor.omi_short_preview = (

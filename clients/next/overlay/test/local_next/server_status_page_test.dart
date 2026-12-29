@@ -60,6 +60,8 @@ const _active = LocalRuntimeStatus(
   framesReceived: 20,
   liveTranscriptState: LocalLiveTranscriptState.streaming,
   transcriptUpdates: 4,
+  diarizationState: LocalDiarizationState.labeled,
+  labeledSegments: 3,
   stages: {'stt': LocalStageStatus(state: LocalStageState.ready)},
   stagesStale: true,
 );
@@ -94,6 +96,7 @@ void main() {
     expect(find.text('Test server'), findsOneWidget);
     expect(find.text('12 seconds'), findsNothing);
     expect(find.byTooltip('12 seconds'), findsOneWidget);
+    expect(find.text('Segments with speaker labels: 3'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const ValueKey('next-server-stage-stt'))).data, 'speech-model');
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, Icons.help_outline);
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-live'))).icon, Icons.check_circle);
@@ -112,6 +115,7 @@ void main() {
     library.pending[2].complete(_idle);
     await tester.pumpAndSettle();
     expect(find.byTooltip('No active audio stream'), findsOneWidget);
+    expect(find.text('Segments with speaker labels: 0'), findsOneWidget);
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-summary'))).icon, Icons.error);
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-translation'))).icon, Icons.help_outline);
     expect(find.text('12 seconds'), findsNothing);

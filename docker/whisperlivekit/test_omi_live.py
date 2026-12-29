@@ -8,7 +8,29 @@ from fastapi.testclient import TestClient
 import pytest
 
 from omi_live import SessionGate, TrackedNativeCalls
-from omi_short_preview import short_hypothesis
+from omi_short_preview import live_health, short_hypothesis
+
+
+def test_shared_worker_health_reports_loaded_diarization_and_draining_slots():
+    config = SimpleNamespace(backend='openai-api', diarization=True)
+    gate = SimpleNamespace(active_sessions=0, capacity=2)
+    engine = SimpleNamespace(diarization_model=None)
+
+    def health():
+        return live_health(engine, config, gate, lambda _: {'version': 1})
+
+    assert not health()['ready'] and not health()['diarization']
+    engine.diarization_model = object()
+    assert health() == {
+        'status': 'ok', 'backend': 'openai-api', 'ready': True, 'diarization': True,
+        'active': False, 'busy': False, 'session_capacity': 2, 'live_tuning': {'version': 1},
+    }
+    gate.active_sessions = 1
+    assert health()['active'] and not health()['busy']
+    gate.active_sessions = 2
+    assert health()['busy']
+    config.diarization = False
+    assert health()['ready'] and not health()['diarization']
 
 
 def test_short_hypothesis_respects_audio_span_and_preserves_spoken_repeat():

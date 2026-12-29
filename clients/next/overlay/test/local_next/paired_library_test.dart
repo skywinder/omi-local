@@ -18,6 +18,20 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final key = List.filled(43, 'A').join();
   const id = '00000000-0000-4000-8000-000000000001';
+  test('protects the pairing while the speech detector still owns queued audio', () async {
+    final documents = await Directory.systemTemp.createTemp('omi-paired-audio-test');
+    addTearDown(() => documents.delete(recursive: true));
+    final owner = List.filled(64, 'a').join();
+    final queue = await Directory('${documents.path}/outbox/$owner').create(recursive: true);
+    expect(await PairedLibrary.retainedAudioFor(owner, documents: documents), isFalse);
+    for (final suffix in ['vad', 'held']) {
+      final audio = await File('${queue.path}/$id.$suffix').writeAsBytes([1, 2]);
+      expect(await PairedLibrary.retainedAudioFor(owner, documents: documents), isTrue);
+      await audio.delete();
+    }
+    expect(await PairedLibrary.retainedAudioFor(owner, documents: documents), isFalse);
+  });
+
   test('participant filter honors the scanned cursor even on an empty page', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

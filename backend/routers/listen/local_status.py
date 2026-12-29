@@ -59,7 +59,9 @@ async def _worker_status(url: str) -> dict:
             return {'state': 'disabled', 'diarization': {'state': 'disabled', 'labeled_segments': 0}}
         if type(health.get('active')) is not bool or type(health.get('busy', False)) is not bool:
             return unavailable
-        busy = health['active'] or health.get('busy', False)
+        capacity = health.get('session_capacity')
+        concurrent = type(capacity) is int and capacity > 1 and 'busy' in health
+        busy = health.get('busy', False) or (health['active'] and not concurrent)
         diarization = health.get('diarization')
         if isinstance(diarization, dict) and health.get('relay') is True:
             state = diarization.get('state')

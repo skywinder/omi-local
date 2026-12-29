@@ -254,8 +254,9 @@ class LocalLivePreview:
     TRANSLATION_STATUSES = frozenset({'ready', 'unconfigured', 'failed'})
 
     def __init__(self, url, send_segments, *, unavailable_reason='disabled', translation_language=None,
-                 translation_other_language=None, translation_revision=None, voice_uid=None):
+                 translation_other_language=None, translation_revision=None, voice_uid=None, outbox_preview_only=False):
         self.url = url
+        self.outbox_preview_only = outbox_preview_only
         self.send_segments = send_segments
         self.queue = asyncio.Queue()
         self.translation_language, self.translation_other_language = normalize_translation_languages(
@@ -293,17 +294,17 @@ class LocalLivePreview:
             if not self.segment.diarization:
                 state = 'degraded'
             else:
-                labeled = sum(row['speaker'] is not None for row in self.segment.segments)
+                labeled = sum(not row['is_draft'] and row['speaker'] is not None for row in self.segment.segments)
                 state = 'labeled' if labeled else 'pending'
         return {'state': state, 'labeled_segments': labeled}
 
     @classmethod
     def from_environment(cls, send_segments, *, translation_language=None, translation_other_language=None,
-                         translation_revision=None, voice_uid=None):
+                         translation_revision=None, voice_uid=None, outbox_preview_only=False):
         try:
             return cls(preview_url(), send_segments, translation_language=translation_language,
                        translation_other_language=translation_other_language, translation_revision=translation_revision,
-                       voice_uid=voice_uid)
+                       voice_uid=voice_uid, outbox_preview_only=outbox_preview_only)
         except ValueError:
             # A preview configuration error must never disable WAV capture.
             return cls(None, send_segments, unavailable_reason='invalid_configuration')
@@ -487,7 +488,7 @@ class LocalLivePreview:
                     self.control_ready = True
                     if self.translation_language:
                         await socket.send(self._translation_frame())
-                await self._send_status('ready')
+                await self._send_status('ready', extra={'supports_finish': True} if self.outbox_preview_only else None)
                 sender = create_named_task(self._send(socket), name='local-preview-send')
                 receiver = create_named_task(self._receive(socket), name='local-preview-receive')
                 try:
@@ -532,16 +533,34 @@ class LocalLivePreview:
                 self.queue.get_nowait()
             self.pending_bytes = 0
 
-    def end_input(self) -> None:
-        self.deliver = False
-        if self.segment.voice is not None:
-            self.segment.voice.close()
+    def _seal_input(self) -> None:
         if self.accepting:
             self.accepting = False
             self.queue.put_nowait(None)
 
+    async def drain_to_client(self) -> None:
+        """Only paired outbox previews can end input while keeping the phone receiver open."""
+        if not self.outbox_preview_only or not self.accepting:
+            return
+        self._seal_input()
+        await self._wait_for_provider()
+        if self.eof_ack and not self.failed and self.deliver:
+            await self._send_status('finished')
+
+    def end_input(self) -> None:
+        # A disconnect, including legacy WAV capture, has no receiver for the tail.
+        self.deliver = False
+        if self.segment.voice is not None:
+            self.segment.voice.close()
+        self._seal_input()
+
     async def finish(self) -> None:
         self.end_input()
+        await self._wait_for_provider()
+        logger.warning('Local preview ended updates=%d eof_ack=%s failed=%s',
+                       self.updates, self.eof_ack, self.failed)
+
+    async def _wait_for_provider(self) -> None:
         try:
             await asyncio.wait_for(asyncio.shield(self.task), self.FINISH_TIMEOUT)
         except asyncio.TimeoutError:
@@ -555,5 +574,3 @@ class LocalLivePreview:
             if self.failure_status_task is not None:
                 await drain_tasks([self.failure_status_task], timeout=self.STATUS_TIMEOUT + 0.1,
                                   label='local_preview_status', cancel=False)
-            logger.warning('Local preview ended updates=%d eof_ack=%s failed=%s',
-                        self.updates, self.eof_ack, self.failed)

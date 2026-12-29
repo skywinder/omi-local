@@ -290,12 +290,15 @@ async def diarization_health(snapshot, cfg, *, key=''):
                     data = json.loads(body)
         if not isinstance(data, dict) or data.get('ready') is not True:
             return {'state': 'unavailable'}
-        if data.get('diarization') is False:
-            return {'state': 'disabled'}
-        if (data.get('diarization') is not True or type(data.get('active')) is not bool
-                or type(data.get('busy', False)) is not bool):
-            return {'state': 'unknown'}
-        return {'state': 'busy' if data['active'] or data.get('busy', False) else 'ready'}
+        diarization = data.get('diarization')
+        if type(data.get('active')) is not bool or type(data.get('busy', False)) is not bool:
+            return {'state': 'disabled' if diarization is False else 'unknown'}
+        capacity = data.get('session_capacity')
+        concurrent = type(capacity) is int and capacity > 1 and 'busy' in data
+        busy = data.get('busy', False) or (data['active'] and not concurrent)
+        state = ('busy' if busy else 'ready') if diarization is True else (
+            'disabled' if diarization is False else 'unknown')
+        return {'state': state, **({'busy': busy, 'session_capacity': capacity} if concurrent else {})}
     except (TimeoutError, httpx.HTTPError, OSError, ValueError):
         return {'state': 'unavailable'}
 
@@ -342,8 +345,10 @@ def create_app(cfg, *, registry=None, connector=connect, health_probe=diarizatio
             if snapshot is not None:
                 key = await asyncio.to_thread(registry.key, snapshot)
                 diarization = await health_probe(snapshot, cfg, key=key)
+            availability = {field: diarization[field] for field in ('busy', 'session_capacity') if field in diarization}
             return {'ready': True, 'active': bool(active), 'active_sessions': active,
-                    'enabled': snapshot is not None, 'relay': True, 'diarization': diarization}
+                    'enabled': snapshot is not None, 'relay': True,
+                    'diarization': {'state': diarization['state']}, **availability}
         except Exception:
             return JSONResponse({'ready': False, 'active': bool(active), 'relay': True}, status_code=503)
 

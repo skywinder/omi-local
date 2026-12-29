@@ -795,7 +795,8 @@ class ListenSessionRuntime:
                 self.local_preview = LocalLivePreview.from_environment(
                     self.request.websocket.send_json, translation_language=self.live_translation_language,
                     translation_other_language=self.live_translation_other_language,
-                    translation_revision=self.live_translation_revision, voice_uid=self.request.uid
+                    translation_revision=self.live_translation_revision, voice_uid=self.request.uid,
+                    outbox_preview_only=self.outbox_preview_only,
                 )
             await self.asend_event(
                 MessageServiceStatusEvent(status='stt_initiating', status_text='STT Service Starting')

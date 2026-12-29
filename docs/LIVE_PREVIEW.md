@@ -44,14 +44,24 @@ The web monitor lists connected inputs until it observes frame progress. Once a 
 The app receives complete `local_transcript_snapshot` messages over `/v4/listen`:
 `preview_id`, an increasing `revision`, and a `segments` array. A new snapshot
 atomically replaces that live session's lines, including corrections and deletions.
-The first transition from the old single-segment format requires updating both
-the iOS app and backend. Later STT changes do not require a new build.
+Next and the backend both need the finish handshake for late results. A paired
+outbox stream advertises `supports_finish: true` in the `local_live_preview`
+ready status. After the last audio frame Next sends `local_preview_finish` as a
+JSON control type and keeps reading. The backend sends EOF to the provider,
+forwards corrections and sends the `finished` status after `ready_to_stop`.
+Next allows up to three seconds for pending negotiation and 15 seconds for
+the requested final result. Confirmed rows persist across streams. If a provider
+only sends drafts, Next can keep the last one visible until new text arrives.
+This never acknowledges an audio part. Filtered pauses send text keepalives
+without forwarding quiet audio. With no positive silence cutoff, Next releases
+the preview connection after one minute of quiet.
 The home screen uses the original Omi interface; tap the recording card to open
 text. There is no temporary **Transcript** button.
 
 CV1 sends Opus; the backend decodes it to little-endian PCM16, mono, 16 kHz.
 The phone microphone sends PCM16. A copy of the PCM goes over local WebSocket
-`/asr`, while the existing handler saves the WAV. Live text remains in memory;
+`/asr`. Next delivers the archive through the separate durable outbox. Legacy
+clients use the listen handler for WAV capture. Live text remains in memory and
 the independently selected final STT engine processes completed WAVs.
 Available engines include Core ML Parakeet TDT v3 INT8 through FluidAudio and
 WhisperLiveKit/MLX; provider selection is described below.
@@ -146,13 +156,13 @@ Transcribe Later. The original bottom **+** button starts the microphone and
 opens the recording screen; a long press opens the menu.
 Switching to the phone microphone finishes the Omi recording while preserving
 Bluetooth. An explicit Omi start switches the input back; reconnection alone does not.
-The normal phone fallback can record locally without a network connection,
-but delivering those recordings into this library is not connected yet.
+Next can record from the phone microphone without a network connection and
+send the queued parts to the paired library when the connection returns.
 
-On Stop, the phone closes `/v4/listen` immediately; the backend separately sends
-EOF to Parakeet and completes the session. Remaining text after Stop may therefore
-never reach the screen. The next session gets a new segment and empty recognition
-context. Without a separate live diarizer, speakers in these ASR engines are unknown.
+On Stop, Next and an updated paired backend can drain the last Live results
+before closing `/v4/listen`. Older clients and servers can close the socket
+before those results arrive. The next recording starts with empty recognition
+context. Without a live diarizer, speaker labels are unavailable.
 WhisperLiveKit preserves phrase boundaries and preliminary timestamps;
 Parakeet sends one combined draft without phrase timestamps. Unconfirmed text is
 marked `is_draft`; its timing and speaker are not presented as established results.
@@ -351,12 +361,19 @@ The phone row is labeled **Instant speaker labels** (localized in the app).
 - **Service/model ready**: a bounded health check confirms readiness, not inference.
 - **Service busy / waiting for data**: the service is occupied or this session has
   negotiated diarization but has not produced usable labels yet.
-- **Labels received / N processed**: N segments in this session's current draft
-  contain labels from a provider that explicitly negotiated diarization.
+- **Labels received / N processed**: N confirmed segments in this session's
+  latest snapshot contain labels from a provider that negotiated diarization.
+  This count is computed by the paired server from active sessions owned by
+  the caller.
 - **Cannot identify speakers / diarization error**: the stream degraded or failed.
   Previous labels are not counted as current success; audio and ASR have separate status.
 - **Unknown**: the server or provider does not report this capability.
 
+The shared WLK overlay exposes `/health` and `/asr/health` with model readiness,
+diarization availability, session capacity, active and busy flags, and tuning
+capabilities. Updating these endpoints requires applying the WLK overlay on the
+worker. For workers advertising multiple slots, explicit `busy` indicates whether
+another session can start.
 The relay checks only the selected provider's health endpoint, with bounded time
 and response size, no redirects, and no speech transmission. Remote credentials
 remain in the relay and are not passed to an independent local diarization proxy.

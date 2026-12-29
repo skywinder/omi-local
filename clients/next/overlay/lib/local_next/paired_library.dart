@@ -246,6 +246,8 @@ class PairedLibrary {
       return await queue.list(followLinks: false).any((entry) {
         return entry.path.endsWith('.part') ||
             entry.path.endsWith('.ready') ||
+            entry.path.endsWith('.vad') ||
+            entry.path.endsWith('.held') ||
             entry.path.endsWith('.finish') ||
             entry.path.endsWith('.cv1');
       });

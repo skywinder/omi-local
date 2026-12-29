@@ -347,8 +347,6 @@ class NextPhoneCapture extends ChangeNotifier {
     _stopRequested = true;
     ++_recorderGeneration;
     _watchdog?.cancel();
-    final previewRecording = _recording;
-    if (previewRecording != null) preview?.end(previewRecording.recordingId);
     await _starting;
     await _restarting;
     unawaited(_interruptions?.cancel().catchError((Object _) {}));
@@ -368,6 +366,9 @@ class NextPhoneCapture extends ChangeNotifier {
       } catch (_) {
         problem = CaptureProblem.storage;
       }
+      // stop() serializes behind the last accepted afterPersisted callback.
+      // Never wait for the preview server to seal or upload this recording.
+      preview?.end(current.recordingId);
       _recording = null;
       startedAt = null;
       micStatus = null;

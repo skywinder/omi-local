@@ -74,7 +74,7 @@ policy across restarts. The phone promotes confirmed speech intervals to the rec
 queue with stable IDs and their original times. The filter is on by default when no choice
 has been saved, including after an upgrade. Next omits audio classified as silence.
 A fully quiet draft is discarded locally without a server receipt. A false negative
-can lose speech. Next holds uncertain drafts for retry. Unfiltered recordings and older queued parts use their
+can lose speech. Next queues uncertain drafts whole, including drafts held by older builds. If the detector fails, the draft stays on the phone for retry. Unfiltered recordings and older queued parts use their
 original delivery contract. See [phone speech settings](../clients/next/README.md#detect-speech-on-this-phone).
 
 **Phone → server** counts the journal of this app installation, including
@@ -211,9 +211,11 @@ captured audio. The paired server can publish a closed conversation while
 the phone continues capturing. After a silence cut is durably published,
 the grouped delivery receipt includes its recording-relative
 `conversation_boundary_sample` at 16 kHz. Next applies it only after checking
-the exact part ID and hash and only to the matching recording. The Live view
-keeps text after that point while continuously listening and opens the group's archive alias
-(`UUIDv5(recording_id, "waiting-for-parts")`). Capture,
+the exact part ID and hash and only to the matching recording. The active transcript
+keeps text after that point. During silence the view can still show up to
+80 lines from the last cut as a separate preview until new text arrives.
+The saved audio button opens the group's archive alias
+(`UUIDv5(recording_id, "waiting-for-parts")`). Capture
 and the timer continue on the original clock. Live timecodes include packet
 gaps, with receipt matching and filtering still using the audio sample clock.
 Reconnects and delayed transcript snapshots respect the confirmed cut.

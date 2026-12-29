@@ -303,6 +303,7 @@ void main() {
     addTearDown(() => server.close(force: true));
     final key = 'A' * 43;
     final received = Completer<({List<int> sent, List<int> stored})>();
+    final liveFrames = <List<int>>[];
     final uploaded = Completer<Uint8List>();
     final ready = Completer<void>();
     final closed = Completer<void>();
@@ -324,7 +325,21 @@ void main() {
           expect(request.uri.queryParameters['source'], 'phone');
           expect(request.uri.queryParameters['codec'], 'pcm16');
           final socket = await WebSocketTransformer.upgrade(request);
+          socket.add(
+            jsonEncode({
+              'type': 'service_status',
+              'provider': 'local_live_preview',
+              'status': 'ready',
+              'supports_finish': true,
+            }),
+          );
           socket.listen((frame) {
+            if (frame is List<int>) liveFrames.add(frame);
+            if (frame is String && jsonDecode(frame)['type'] == 'local_preview_finish') {
+              socket.add(
+                jsonEncode({'type': 'service_status', 'provider': 'local_live_preview', 'status': 'finished'}),
+              );
+            }
             if (frame is List<int> && !received.isCompleted) {
               final part = scratch.listSync().whereType<File>().single.readAsBytesSync();
               received.complete((sent: frame, stored: part.sublist(part.length - frame.length)));
@@ -378,6 +393,7 @@ void main() {
       mic.samples!(next);
       await capture.stop();
       await closed.future.timeout(const Duration(seconds: 5));
+      expect(liveFrames, [frame, next]);
       expect(capture.active, isFalse);
       await journal.drain();
       final part = await uploaded.future.timeout(const Duration(seconds: 5));

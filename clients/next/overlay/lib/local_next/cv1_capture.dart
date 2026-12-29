@@ -323,10 +323,19 @@ class NextCv1Capture extends ChangeNotifier {
           .add(
             frame,
             afterPersisted: () {
-              if (_closed || current != _recording) return;
+              if (_closed || segment != _segment || attempt != _attempt) return;
               if (preview case final live? when previewEpoch == _previewEpoch) {
                 final duration = LocalAudioRecording.packetMicroseconds(current.codec, frame) / 1000000;
-                live.begin(current.recordingId, current.source, current.codec, silenceSeconds: current.silenceSeconds);
+                // A final persisted frame may still belong to the sealing
+                // stream. Never reopen a retired recording or change its VAD.
+                if (current == _recording) {
+                  live.begin(
+                    current.recordingId,
+                    current.source,
+                    current.codec,
+                    silenceSeconds: current.silenceSeconds,
+                  );
+                }
                 live.addPersisted(
                   current.recordingId,
                   current.source,
@@ -336,7 +345,7 @@ class NextCv1Capture extends ChangeNotifier {
                   elapsedSeconds: elapsed - duration,
                 );
               }
-              if (wantsAudio && previewEpoch == _previewEpoch) _markAudioReceived();
+              if (current == _recording && wantsAudio && previewEpoch == _previewEpoch) _markAudioReceived();
             },
           )
           .catchError((Object _) => _writeFailed(current, attempt, segment)),
@@ -363,7 +372,7 @@ class NextCv1Capture extends ChangeNotifier {
   void _endSegment({bool reportSealFailure = false}) {
     _frames.discardPending();
     _clearAudioStatus();
-    _cutPreview();
+    if (_closed) _cutPreview();
     final current = _recording;
     _recording = null;
     if (current == null) return;
@@ -384,6 +393,7 @@ class NextCv1Capture extends ChangeNotifier {
           }
         })
         .whenComplete(() {
+          if (!_closed) preview?.end(current.recordingId);
           if (identical(_sealing, seal)) _sealing = null;
         });
     _sealing = seal;

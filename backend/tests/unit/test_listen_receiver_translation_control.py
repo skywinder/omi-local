@@ -102,6 +102,28 @@ async def test_translation_frame_is_dispatched_to_host_and_never_enqueued(listen
     assert host.state.first_audio_byte_timestamp is None
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize('outbox', [False, True])
+async def test_finish_command_only_ends_outbox_preview_after_drain(listen_modules, outbox):
+    receiver, _ = listen_modules
+    drained = []
+
+    async def drain():
+        assert host.state.active
+        drained.append(True)
+
+    host = SimpleNamespace(
+        state=SimpleNamespace(active=True, close_code=1001),
+        outbox_preview_only=outbox,
+        local_preview=SimpleNamespace(drain_to_client=drain),
+        request=SimpleNamespace(codec='pcm16'),
+    )
+    await receiver.ListenReceiver(host, [], {})._handle_text('{"type":"local_preview_finish"}')
+    assert bool(drained) == outbox
+    assert host.state.active != outbox
+    assert host.state.close_code == (1000 if outbox else 1001)
+
+
 def test_runtime_normalizes_language_and_updates_an_existing_preview(listen_modules):
     _, module = listen_modules
     calls = []

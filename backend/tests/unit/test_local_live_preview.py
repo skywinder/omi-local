@@ -269,6 +269,47 @@ async def test_pcm_preview_stop_drains_eof_and_next_session_is_empty(monkeypatch
     assert preview.pending_bytes == 0
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize('provider_ok', [True, False])
+async def test_outbox_finish_delivers_late_speaker_correction_before_ack(monkeypatch, provider_ok):
+    class TailSocket(Socket):
+        async def send(self, data):
+            if not data:
+                self.incoming.put_nowait(json.dumps({
+                    'lines': [{'start': 0, 'end': .5, 'text': 'first', 'speaker': 1},
+                              {'start': .5, 'end': 1, 'text': 'second', 'speaker': 2}],
+                    'buffer_transcription': '',
+                }))
+                if not provider_ok:
+                    self.incoming.put_nowait(json.dumps({'type': 'error'}))
+            await super().send(data)
+
+    socket = TailSocket(config={'diarization': True}, response={
+        'lines': [{'start': 0, 'end': .5, 'text': 'first', 'speaker': 1}],
+        'buffer_transcription': 'draft',
+    })
+    monkeypatch.setattr('utils.local_live_preview.websockets.connect', lambda *a, **kw: socket)
+    events = []
+    counts = []
+
+    async def send(message):
+        events.append(message)
+        if 'segments' in message:
+            counts.append(preview.diarization_status['labeled_segments'])
+
+    preview = LocalLivePreview('ws://127.0.0.1:18090/asr', send, outbox_preview_only=True)
+    pcm = bytes(32000)
+    preview.feed(pcm)
+    await preview.drain_to_client()
+    await preview.finish()  # ordinary /listen teardown must not send a second EOF
+    assert socket.sent == [pcm, b'']
+    assert events[0]['supports_finish'] is True
+    assert counts == [1, 2]
+    assert events[1]['segments'][-1]['is_draft']
+    assert [s['speaker'] for s in events[2]['segments']] == ['SPEAKER_01', 'SPEAKER_02']
+    assert [e.get('status') for e in events[3:]] == ['finished' if provider_ok else 'stt_failed']
+
+
 class ControlAwareSocket(Socket):
     """Text control frames are consumed by the relay and never answered with audio snapshots."""
 
@@ -858,9 +899,15 @@ async def test_diarization_requires_explicit_capability_and_real_labels(monkeypa
 @pytest.mark.anyio
 @pytest.mark.parametrize('extra,expected', [
     ({}, 'unknown'), ({'diarization': False}, 'disabled'), ({'diarization': True}, 'ready'),
+    ({'diarization': True, 'active': True}, 'busy'),
+    ({'diarization': True, 'active': True, 'busy': False, 'session_capacity': 2}, 'ready'),
+    ({'diarization': True, 'active': True, 'busy': True, 'session_capacity': 2}, 'busy'),
+    ({'diarization': True, 'active': True, 'session_capacity': 2}, 'busy'),
     ({'diarization': True, 'busy': True}, 'busy'),
     ({'diarization': False, 'busy': True}, 'disabled'),
     ({'diarization': {'state': 'ready'}, 'relay': True}, 'ready'),
+    ({'diarization': {'state': 'ready'}, 'relay': True, 'active': True, 'busy': False, 'session_capacity': 2}, 'ready'),
+    ({'diarization': {'state': 'busy'}, 'relay': True, 'active': False, 'busy': True, 'session_capacity': 2}, 'busy'),
     ({'diarization': {'state': 'labeled'}, 'relay': True}, 'unknown'),
 ])
 async def test_idle_diarization_health_never_claims_inference(monkeypatch, extra, expected):
@@ -871,6 +918,8 @@ async def test_idle_diarization_health_never_claims_inference(monkeypatch, extra
     try:
         data = await local_status.snapshot('synthetic-health-owner')
         assert data['diarization'] == {'state': expected, 'labeled_segments': 0}
+        if 'session_capacity' in extra and 'busy' in extra:
+            assert data['live_transcript']['state'] == ('busy' if extra['busy'] else 'ready')
     finally:
         await client.aclose()
 

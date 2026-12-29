@@ -102,8 +102,11 @@ void main() {
     await tester.tap(find.text('Start scan'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Add a sample'), findsOneWidget);
+    await tester.tap(find.text('Add voice samples'));
+    await tester.pumpAndSettle();
+    expect(find.text('My voice'), findsOneWidget);
     library.samples['self'] = 1;
-    await tester.tap(find.text('Refresh'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start scan'));
     await tester.pumpAndSettle();
@@ -157,6 +160,15 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('recording-speakers')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('5–60 seconds'), findsOneWidget);
+    expect(find.text('Recognize voices in this recording'), findsOneWidget);
+    await tester.tap(find.text('Add voice samples'));
+    await tester.pumpAndSettle();
+    expect(find.text('My voice'), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final badge = find.byWidgetPredicate(
       (widget) => widget is Semantics && widget.properties.label == 'Identify speaker',

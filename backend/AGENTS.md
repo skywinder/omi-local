@@ -32,9 +32,10 @@ capture. An absent live-preview URL means disabled, including during active reco
 only invalid configuration or a failing configured provider reports a preview error.
 The status response also carries content-free `diarization` evidence: readiness
 from bounded selected-worker health and labels only from this owner's active previews.
-Worker health's optional boolean `busy` includes shared inference contention;
-combine it with `active` before reporting readiness. Missing `busy` preserves
-older providers; malformed values must not imply readiness.
+Worker health's optional boolean `busy` includes shared inference contention.
+For workers advertising `session_capacity` greater than one, explicit `busy`
+determines whether another session can start. For other workers, either `active`
+or `busy` indicates contention. Malformed flags must not imply readiness.
 Never infer working diarization from ASR updates or placeholder speaker numbers.
 Never return transcript text, identifiers, filesystem paths or credentials.
 The separate `/v1/local/preview` endpoint supplies owner-scoped RAM-only drafts
@@ -51,6 +52,10 @@ Authenticate before consuming bodies. Publish the complete WAV and metadata
 outside watcher staging, sync them, and return a receipt for that exact ID/hash.
 Retries must not overwrite or duplicate audio. The explicit outbox header makes
 the listen socket preview-only; legacy clients retain server WAV capture.
+Only outbox previews advertise `supports_finish`. On `local_preview_finish`,
+send queued audio and EOF in order, deliver the provider's final snapshots,
+then acknowledge `finished` only after provider EOF. Keep disconnect cleanup
+and durable part receipts independent of this handshake.
 See `docs/RECORDING_DURABILITY.md` for capability and recovery boundaries.
 Creation and recovery share the same source/codec constraint: CV1 uses Opus,
 phone uses PCM16. Invalid recovery metadata must leave the original parts intact.

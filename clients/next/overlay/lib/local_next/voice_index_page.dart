@@ -6,6 +6,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 import 'paired_library.dart';
 import 'settings_labels.dart';
+import 'voice_profiles_page.dart';
 
 class VoiceIndexPage extends StatefulWidget {
   const VoiceIndexPage({super.key, required this.library});
@@ -70,6 +71,16 @@ class _VoiceIndexPageState extends State<VoiceIndexPage> {
       children: [
         if (errorKey case final key?) ...[
           Semantics(liveRegion: true, child: Text(pairedSettingsLabel(context, key))),
+          if (key == 'voiceNoProfiles')
+            FilledButton(
+              onPressed: () async {
+                await Navigator.of(
+                  context,
+                ).push<void>(MaterialPageRoute(builder: (_) => VoiceProfilesPage(library: widget.library)));
+                if (mounted) await refresh();
+              },
+              child: Text(pairedSettingsLabel(context, 'voiceAddSamples')),
+            ),
           OutlinedButton(onPressed: refresh, child: Text(context.l10n.refresh)),
         ],
         if (status != null) ...[

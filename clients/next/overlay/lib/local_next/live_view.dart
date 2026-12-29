@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/stt_provider.dart';
-import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/transcript.dart';
@@ -230,15 +229,14 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
         (true, _, NextPreviewPhase.connecting) => (NextAccent.amber, Icons.hourglass_top),
         _ => (NextAccent.slate, Icons.subtitles_outlined),
       };
-      final latest = recording && !muted && preview.phase == NextPreviewPhase.listening
-          ? preview.lines.lastOrNull
-          : null;
+      final latest = muted ? null : preview.visibleLines.lastOrNull;
       final name = latest?.isUser == true ? context.l10n.you : latest?.personName;
       final words = latest?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
-      final line = name == null || words.isEmpty ? words : '$name · $words';
+      final speaker = latest?.isDraft == true ? pairedSettingsLabel(context, 'nextDraft') : name;
+      final line = speaker == null || words.isEmpty ? words : '$speaker · $words';
       final notice = recording ? widget.inputNotice?.call(context) : null;
-      final waitingForInput = !muted && notice != null && preview.phase == NextPreviewPhase.idle;
-      final secondary = waitingForInput ? null : notice ?? (line.isEmpty ? null : line);
+      final showStatus = muted || preview.phase == NextPreviewPhase.unavailable || preview.reason == 'reconnecting';
+      final secondary = muted ? status : notice ?? (showStatus || line.isEmpty ? status : line);
       final theme = Theme.of(context).textTheme;
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -269,15 +267,13 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
                           Text(context.l10n.liveTranscript, style: theme.titleSmall),
                           Semantics(
                             liveRegion: muted,
-                            child: Text(waitingForInput ? notice : status, style: theme.bodySmall),
-                          ),
-                          if (secondary != null)
-                            Text(
+                            child: Text(
                               secondary,
                               style: theme.bodySmall,
-                              maxLines: notice == null ? 1 : 2,
+                              maxLines: showStatus || notice != null ? null : 1,
                               overflow: TextOverflow.ellipsis,
                             ),
+                          ),
                         ],
                       ),
                     ),
@@ -302,15 +298,15 @@ String _liveStatus(
 }) {
   final l = context.l10n;
   if (!recording) {
-    return pairedSettingsLabel(context, preview.lines.isEmpty ? 'nextIdleTranscript' : 'nextLastTranscript');
+    return pairedSettingsLabel(context, preview.visibleLines.isEmpty ? 'nextIdleTranscript' : 'nextLastTranscript');
   }
   if (mute == LiveMuteState.unconfirmed) return pairedSettingsLabel(context, 'nextHardwareMuteUnknown');
   if (mute == LiveMuteState.confirmed) return l.muted;
   return switch (preview.phase) {
-    NextPreviewPhase.idle => l.waitingForData,
-    NextPreviewPhase.connecting => preview.reason == 'reconnecting' ? l.reconnecting : l.livePreviewStarting,
+    NextPreviewPhase.idle => l.deviceOnboardingListening,
+    NextPreviewPhase.connecting => preview.reason == 'reconnecting' ? l.reconnecting : l.deviceOnboardingListening,
     NextPreviewPhase.listening when preview.withdrawnText != null => pairedSettingsLabel(context, 'nextLiveRevising'),
-    NextPreviewPhase.listening => preview.lines.isEmpty ? l.saySomething : l.deviceOnboardingListening,
+    NextPreviewPhase.listening => l.deviceOnboardingListening,
     NextPreviewPhase.unavailable when preview.reason == 'disabled' => pairedSettingsLabel(context, 'nextLiveDisabled'),
     NextPreviewPhase.unavailable when preview.reason == 'session_limit' => pairedSettingsLabel(
       context,
@@ -331,24 +327,6 @@ class _LivePage extends StatefulWidget {
 
 class _LivePageState extends State<_LivePage> {
   bool _stopping = false;
-  late Future<int?> _configuredSpeakers = _readSpeakerLimit();
-
-  Future<int?> _readSpeakerLimit() async => (await widget.view.library?.readLiveTuning())?.speakers;
-
-  Future<void> _openLiveTuning(BuildContext context, PairedLibrary library) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) =>
-          NextLiveTuningSheet(library: library, preview: widget.view.isRecording() ? widget.view.preview : null),
-    );
-    if (!mounted) return;
-    final configured = _readSpeakerLimit();
-    setState(() {
-      _configuredSpeakers = configured;
-    });
-  }
-
   Future<void> _stop() async {
     if (_stopping) return;
     setState(() => _stopping = true);
@@ -359,28 +337,77 @@ class _LivePageState extends State<_LivePage> {
     }
   }
 
-  Future<void> _openSettings(BuildContext context, LocalNextLiveButton view) => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (context) => Scaffold(
-        appBar: AppBar(title: Text(context.l10n.settings)),
-        body: SafeArea(
-          child: Column(
-            children: [
-              if (view.library case final library?)
-                ListTile(
-                  leading: const Icon(Icons.groups_outlined),
-                  title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _openLiveTuning(context, library),
+  Future<void> _openSettings(BuildContext context, LocalNextLiveButton view) {
+    Future<int?> readLimit() async {
+      try {
+        return (await view.library?.readLiveTuning())?.speakers;
+      } catch (_) {
+        // The settings row reports an unavailable limit and still opens the retry sheet.
+        return null;
+      }
+    }
+
+    var configured = readLimit();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(context.l10n.settings)),
+          body: SafeArea(
+            child: StatefulBuilder(
+              builder: (context, refresh) => SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (view.library case final library?)
+                      NextServerIndicator(library: library, name: view.serverLabel)
+                    else
+                      Text(view.serverLabel),
+                    const SizedBox(height: 12),
+                    NextPanel(
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([view.preview, view.capture, view.silencePreference]),
+                        builder: (context, _) => Column(
+                          children: [
+                            if (view.library case final library?)
+                              ListTile(
+                                key: const ValueKey('next-live-speaker-control'),
+                                leading: const Icon(Icons.groups_outlined),
+                                title: Text(pairedSettingsLabel(context, 'liveTuningTitle')),
+                                subtitle: _speakerLimit(context, view, configured),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () async {
+                                  await showModalBottomSheet<void>(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    builder: (_) => NextLiveTuningSheet(
+                                      library: library,
+                                      preview: view.isRecording() ? view.preview : null,
+                                    ),
+                                  );
+                                  if (context.mounted) {
+                                    final updated = readLimit();
+                                    refresh(() {
+                                      configured = updated;
+                                    });
+                                  }
+                                },
+                              ),
+                            if (view.silenceThreshold != null) _silenceLimit(context, view),
+                          ],
+                        ),
+                      ),
+                    ),
+                    _translationSettings(),
+                  ],
                 ),
-              if (view.captureSettings case final settings?) settings(context),
-              Expanded(child: _translationSettings()),
-            ],
+              ),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> _openTranslation(BuildContext context) =>
       showModalBottomSheet<void>(context: context, isScrollControlled: true, builder: (_) => _translationSettings());
@@ -393,117 +420,162 @@ class _LivePageState extends State<_LivePage> {
     builder: (context) => SafeArea(child: settings(context)),
   );
 
-  Widget _limits(BuildContext context, LocalNextLiveButton view, {required bool recording}) {
-    final seconds = view.silenceThreshold?.call();
-    final stack = MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(280);
-    Widget limit(int flex, Widget child) => stack ? child : Expanded(flex: flex, child: child);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
-      child: Flex(
-        direction: stack ? Axis.vertical : Axis.horizontal,
-        mainAxisSize: MainAxisSize.min,
-        spacing: stack ? 4 : OmiSpacing.md,
-        crossAxisAlignment: stack ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+  Widget _speakerLimit(BuildContext context, LocalNextLiveButton view, Future<int?> configured) => FutureBuilder<int?>(
+    future: configured,
+    builder: (context, snapshot) {
+      final recording = view.isRecording();
+      final status = recording ? view.preview.speakerStatus : null;
+      final applied = status?.state == 'applied' ? status?.speakers : null;
+      final speakers = applied ?? snapshot.data;
+      final label = switch (status?.state) {
+        'failed' => 'liveSpeakerUnconfirmed',
+        'unsupported' => 'liveSpeakerUnavailable',
+        _ when speakers != null => recording && applied == null ? 'liveSpeakerConfigured' : 'liveSpeakerValue',
+        _ when snapshot.connectionState == ConnectionState.waiting => 'liveSpeakerLoading',
+        _ => 'liveSpeakerUnavailable',
+      };
+      final text = Text(
+        pairedSettingsLabel(context, label).replaceFirst('{count}', speakers?.toString() ?? ''),
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+      final described = switch (status?.state) {
+        'failed' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerApplyFailed'), child: text),
+        'unsupported' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerUnsupported'), child: text),
+        _ => text,
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          limit(
-            3,
-            FutureBuilder<int?>(
-              future: _configuredSpeakers,
-              builder: (context, snapshot) {
-                final status = recording ? view.preview.speakerStatus : null;
-                final applied = status?.state == 'applied' ? status?.speakers : null;
-                final speakers = applied ?? snapshot.data;
-                final label = switch (status?.state) {
-                  'failed' => 'liveSpeakerUnconfirmed',
-                  'unsupported' => 'liveSpeakerUnavailable',
-                  _ when speakers != null =>
-                    recording && applied == null ? 'liveSpeakerConfigured' : 'liveSpeakerValue',
-                  _ when snapshot.connectionState == ConnectionState.waiting => 'liveSpeakerLoading',
-                  _ => 'liveSpeakerUnavailable',
-                };
-                final text = Text(
-                  pairedSettingsLabel(context, label).replaceFirst('{count}', speakers?.toString() ?? ''),
-                  style: Theme.of(context).textTheme.bodySmall,
-                );
-                final described = switch (status?.state) {
-                  'failed' => Tooltip(message: pairedSettingsLabel(context, 'liveSpeakerApplyFailed'), child: text),
-                  'unsupported' => Tooltip(
-                    message: pairedSettingsLabel(context, 'liveSpeakerUnsupported'),
-                    child: text,
-                  ),
-                  _ => text,
-                };
-                return InkWell(
-                  key: const ValueKey('next-live-speaker-control'),
-                  onTap: view.library == null ? null : () => _openLiveTuning(context, view.library!),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Align(alignment: AlignmentDirectional.centerStart, child: described),
-                  ),
-                );
-              },
-            ),
+          described,
+          Text(
+            liveLabeledSegments(context, view.preview.labeledSegments),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (view.silenceThreshold != null)
-            limit(
-              2,
-              InkWell(
-                key: const ValueKey('next-live-silence-control'),
-                onTap: view.captureSettings == null ? null : () => _openSilence(context, view.captureSettings!),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    seconds != null && seconds > 0
-                        ? pairedSettingsLabel(
-                            context,
-                            'nextSplitAfterSilence',
-                          ).replaceFirst('{seconds}', seconds.toString())
-                        : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ),
-            ),
-          Builder(
-            builder: (context) {
-              final enabled = view.preview.targetLanguage.isNotEmpty;
-              final status = view.preview.translationStatus;
-              final label = !enabled
-                  ? 'nextTranslationOff'
-                  : status == 'failed' || status == 'unconfigured'
-                  ? 'nextTranslationUnavailable'
-                  : status == 'ready'
-                  ? 'nextTranslationReady'
-                  : 'nextTranslationWaiting';
-              if (stack) {
-                return TextButton.icon(
-                  key: const ValueKey('next-live-translation-control'),
-                  icon: const Icon(Icons.translate),
-                  label: Text(pairedSettingsLabel(context, label)),
-                  onPressed: () => _openTranslation(context),
-                );
+        ],
+      );
+    },
+  );
+
+  Widget _silenceLimit(BuildContext context, LocalNextLiveButton view) {
+    final seconds = view.silenceThreshold?.call();
+    return ListTile(
+      key: const ValueKey('next-live-silence-control'),
+      leading: const Icon(Icons.call_split_outlined),
+      title: Text(
+        seconds != null && seconds > 0
+            ? pairedSettingsLabel(context, 'nextSplitAfterSilence').replaceFirst('{seconds}', seconds.toString())
+            : pairedSettingsLabel(context, 'nextSplitAfterSilenceOff'),
+      ),
+      trailing: view.captureSettings == null ? null : const Icon(Icons.chevron_right),
+      onTap: view.captureSettings == null ? null : () => _openSilence(context, view.captureSettings!),
+    );
+  }
+
+  Widget _translationButton(BuildContext context, LocalNextLiveButton view) {
+    final enabled = view.preview.targetLanguage.isNotEmpty;
+    final status = view.preview.translationStatus;
+    final label = !enabled
+        ? 'nextTranslationOff'
+        : status == 'failed' || status == 'unconfigured'
+        ? 'nextTranslationUnavailable'
+        : status == 'ready'
+        ? 'nextTranslationReady'
+        : 'nextTranslationWaiting';
+    return IconButton(
+      key: const ValueKey('next-live-translation-control'),
+      tooltip: pairedSettingsLabel(context, label),
+      iconSize: 18,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.translate),
+          if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 11)),
+          if (enabled && (status == 'failed' || status == 'unconfigured'))
+            const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 11)),
+        ],
+      ),
+      color: enabled && status == 'ready' ? OmiColors.success : OmiColors.textTertiary,
+      onPressed: () => _openTranslation(context),
+    );
+  }
+
+  Widget _statusRow(BuildContext context, LocalNextLiveButton view, String status, bool recording) {
+    final preview = view.preview;
+    final muted = (view.muteState?.call() ?? LiveMuteState.unmuted) != LiveMuteState.unmuted;
+    final notice = recording && !muted ? view.inputNotice?.call(context) : null;
+    final timer = view.recordingTime?.call(context);
+    final label = Semantics(
+      liveRegion: true,
+      child: Text(
+        notice ??
+            (recording &&
+                    !muted &&
+                    preview.showingSavedLines &&
+                    preview.phase != NextPreviewPhase.unavailable &&
+                    preview.reason == null
+                ? pairedSettingsLabel(context, 'nextSavedText')
+                : status),
+        key: const ValueKey('live-status'),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OmiColors.textSecondary),
+      ),
+    );
+    final group = preview.savedGroupId;
+    final warning = preview.phase == NextPreviewPhase.unavailable || muted || notice != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              if (timer != null && (warning || box.maxWidth < MediaQuery.textScalerOf(context).scale(260))) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [timer, label]);
               }
-              return IconButton(
-                key: const ValueKey('next-live-translation-control'),
-                tooltip: pairedSettingsLabel(context, label),
-                iconSize: 18,
-                icon: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Icon(Icons.translate),
-                    if (!enabled) const Positioned(right: -4, bottom: -3, child: Icon(Icons.block, size: 11)),
-                    if (enabled && (status == 'failed' || status == 'unconfigured'))
-                      const Positioned(right: -4, bottom: -3, child: Icon(Icons.error_outline, size: 11)),
-                  ],
-                ),
-                color: enabled && status == 'ready' ? OmiColors.success : OmiColors.textTertiary,
-                onPressed: () => _openTranslation(context),
+              return Row(
+                spacing: 8,
+                children: [
+                  Icon(
+                    Icons.circle,
+                    size: 7,
+                    color:
+                        (warning
+                                ? NextAccent.amber
+                                : recording
+                                ? NextAccent.teal
+                                : NextAccent.slate)
+                            .of(context),
+                  ),
+                  Expanded(child: label),
+                  if (timer != null)
+                    Expanded(
+                      child: Align(alignment: AlignmentDirectional.centerEnd, child: timer),
+                    ),
+                ],
               );
             },
           ),
-        ],
-      ),
+        ),
+        if (group != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              icon: const Icon(Icons.check_circle_outline, size: 17),
+              label: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
+              onPressed: view.library == null
+                  ? null
+                  : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => RecordingPage(
+                          library: view.library!,
+                          id: PairedLibrary.savedGroupResultsId(group),
+                          fromSavedRecording: true,
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        const Divider(height: 1),
+      ],
     );
   }
 
@@ -526,6 +598,7 @@ class _LivePageState extends State<_LivePage> {
           appBar: AppBar(
             title: Cv1HeaderTitle(title: l.liveTranscript, link: view.cv1),
             actions: [
+              _translationButton(context, view),
               IconButton(
                 icon: const Icon(Icons.tune),
                 tooltip: l.settings,
@@ -538,81 +611,29 @@ class _LivePageState extends State<_LivePage> {
               builder: (context, box) => Column(
                 children: [
                   ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: box.maxHeight * .6),
+                    constraints: BoxConstraints(maxHeight: box.maxHeight * .36),
                     child: SingleChildScrollView(
                       primary: false,
-                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                      child: NextPanel(
-                        child: Column(
-                          children: [
-                            ListTile(
-                              minTileHeight: 44,
-                              leading: Icon(
-                                Icons.subtitles_outlined,
-                                color: recording && preview.phase == NextPreviewPhase.listening
-                                    ? OmiColors.success
-                                    : OmiColors.textTertiary,
-                              ),
-                              title: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (view.recordingTime?.call(context) case final timer?) timer,
-                                  Semantics(liveRegion: true, child: Text(status)),
-                                ],
-                              ),
-                              subtitle: switch (view.inputNotice?.call(context)) {
-                                final String notice => Text(notice),
-                                _ when !recording && preview.lines.isEmpty && preview.savedGroupId == null => Text(
-                                  pairedSettingsLabel(context, 'nextStartForText'),
-                                ),
-                                _ => null,
-                              },
-                            ),
-                            if (preview.savedGroupId case final group?)
-                              ListTile(
-                                dense: true,
-                                leading: const Icon(Icons.save_outlined),
-                                title: Text(pairedSettingsLabel(context, 'nextLiveBoundarySaved')),
-                                subtitle: Text(
-                                  '${pairedSettingsLabel(context, 'nextLiveBoundarySince')} '
-                                  '${OmiDuration.offset(preview.boundarySeconds)}',
-                                ),
-                                trailing: view.library == null ? null : const Icon(Icons.chevron_right),
-                                onTap: view.library == null
-                                    ? null
-                                    : () => Navigator.of(context).push<void>(
-                                        MaterialPageRoute(
-                                          builder: (_) => RecordingPage(
-                                            library: view.library!,
-                                            id: PairedLibrary.savedGroupResultsId(group),
-                                            fromSavedRecording: true,
-                                          ),
-                                        ),
-                                      ),
-                              ),
-                            Divider(height: 1, color: OmiColors.border),
-                            _limits(context, view, recording: recording),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                              child: Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: view.library != null
-                                    ? NextServerIndicator(library: view.library!, name: view.serverLabel)
-                                    : Text(view.serverLabel),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _statusRow(context, view, status, recording),
                     ),
                   ),
                   Expanded(
-                    child: _Transcript(
-                      lines: preview.lines,
-                      contentVersion: preview.contentVersion,
-                      withdrawn: preview.withdrawnText,
-                    ),
+                    child: !recording && preview.visibleLines.isEmpty && preview.withdrawnText == null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                pairedSettingsLabel(context, 'nextStartForText'),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          )
+                        : _Transcript(
+                            lines: preview.visibleLines,
+                            contentVersion: preview.contentVersion,
+                            withdrawn: preview.withdrawnText,
+                          ),
                   ),
                   if (recording)
                     Padding(
@@ -663,13 +684,13 @@ class _Transcript extends StatefulWidget {
 }
 
 class _TranscriptState extends State<_Transcript> {
-  final ordinals = <String, int>{};
+  final ordinals = <(String, String), int>{};
 
   @override
   Widget build(BuildContext context) {
     final lines = widget.lines;
     final withdrawn = widget.withdrawn;
-    if (lines.isEmpty && withdrawn == null) return const SizedBox.shrink();
+    if (lines.isEmpty && withdrawn == null) return const SizedBox.expand();
     final committed = <TranscriptSegment>[];
     final drafts = <NextPreviewLine>[];
     final people = <String, Person>{};
@@ -692,7 +713,7 @@ class _TranscriptState extends State<_Transcript> {
           id: line.id,
           text: line.text,
           speaker: speaker,
-          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent(speaker, () => ordinals.length),
+          speakerId: speaker.isEmpty ? -1 : ordinals.putIfAbsent((line.previewId, speaker), () => ordinals.length),
           isUser: line.isUser,
           personId: line.personId,
           speakerLabelSource: line.labelSource,
@@ -730,14 +751,19 @@ class _TranscriptState extends State<_Transcript> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      withdrawn == null ? context.l10n.preview : pairedSettingsLabel(context, 'nextLiveWithdrawn'),
+                      withdrawn == null
+                          ? pairedSettingsLabel(context, 'nextDraft')
+                          : pairedSettingsLabel(context, 'nextLiveWithdrawn'),
                       style: OmiType.subhead.copyWith(color: accent.of(context)),
                     ),
                     if (withdrawn != null) Text(withdrawn, style: OmiType.body),
                     for (final line in drafts) ...[
                       Text(line.text, style: OmiType.body),
-                      for (final translation in line.translations.values)
-                        Text(translation, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                      for (final entry in line.translations.entries)
+                        Text(
+                          '${entry.key.toUpperCase()} · ${entry.value}',
+                          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                        ),
                     ],
                   ],
                 ),
@@ -799,6 +825,7 @@ class _TranslationSettings extends StatelessWidget {
           );
 
           return SingleChildScrollView(
+            primary: false,
             padding: const EdgeInsets.all(OmiSpacing.md),
             child: Column(
               mainAxisSize: MainAxisSize.min,
