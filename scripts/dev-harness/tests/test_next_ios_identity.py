@@ -42,8 +42,10 @@ def test_reject_previous_app_before_inspecting_signature(tmp_path):
         iphone.attest(package(tmp_path, 'org.example.legacy'), simulator=True)
 
 
-@pytest.mark.parametrize('install,presets', [(False, False), (True, False), (True, True)])
-def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monkeypatch, install, presets, capsys):
+@pytest.mark.parametrize('simulator,install,presets', [
+    (True, False, False), (False, False, False), (False, True, False), (False, True, True),
+])
+def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monkeypatch, simulator, install, presets, capsys):
     key = 'synthetic'.ljust(43, 'x')
     catalog = tmp_path / 'private-fixture.env'
     if presets:
@@ -80,6 +82,15 @@ def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monk
             return os.fsencode(app)
         if args[:3] == ['flutter', '--version', '--machine']:
             return json.dumps({'frameworkVersion': iphone.PIN['flutter'], 'frameworkRevision': 'fixture'}).encode()
+        if args[:4] == ['xcrun', 'simctl', 'list', 'devices']:
+            return json.dumps({'devices': {
+                'runtime.watchOS-26-5': [
+                    {'deviceTypeIdentifier': 'type.Watch', 'state': 'Booted', 'udid': 'watch'}],
+                'runtime.iOS-26-5': [
+                    {'deviceTypeIdentifier': 'type.iPhone-16', 'state': 'Shutdown', 'udid': 'inactive'},
+                    {'deviceTypeIdentifier': 'type.iPhone-17', 'state': 'Booted', 'udid': 'active'},
+                ],
+            }}).encode()
         if args[:2] == ['xcrun', 'devicectl']:
             return b'{"info":{"outcome":"success"}}'
         return b'fixture'
@@ -91,14 +102,19 @@ def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monk
     monkeypatch.setattr(iphone, 'next_build_number', lambda *unused: '1003')
     monkeypatch.setattr(iphone, 'prepare_build_info', lambda _root, _app, number: numbers.append(number))
     monkeypatch.setattr(iphone, 'attest', lambda *unused: {'bundle': iphone.BUNDLE, 'build_number': '1003'})
-    args = SimpleNamespace(simulator=False, install=install, with_server_presets=presets,
+    args = SimpleNamespace(simulator=simulator, install=install, with_server_presets=presets,
                            default_server=None, usb=False, repository=tmp_path)
     iphone.run(args)
     builds = [command for command in commands if command[:3] == ['flutter', 'build', 'ios']]
     assert len(builds) == 1 and builds[0][builds[0].index('--build-number') + 1] == '1003'
+    if simulator:
+        assert '--simulator' in builds[0] and builds[0][builds[0].index('-d') + 1] == 'active'
+    else:
+        assert '--profile' in builds[0] and '-d' not in builds[0]
     assert any(args[:5] == ['xcrun', 'devicectl', 'device', 'install', 'app'] for args in commands) == install
     assert len(payloads) == int(presets)
-    proof = (tmp_path / 'ios-device.json').read_text() + capsys.readouterr().out
+    state = 'ios-simulator.json' if simulator else 'ios-device.json'
+    proof = (tmp_path / state).read_text() + capsys.readouterr().out
     assert key not in proof and str(catalog) not in proof and all(payload not in proof for payload in payloads)
     commands.clear()
     if not install:

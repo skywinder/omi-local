@@ -98,9 +98,10 @@ def prepare_project(project_file):
         config_list['defaultConfigurationName'] = 'Release-dev'
         for ref in kept_configs:
             settings = objects[ref]['buildSettings']
-            # The simulator artifact runs on the host. Current Xcode lipo rejects
-            # Flutter 3.44's multi-arch verification when given a generic simulator.
-            settings['ARCHS[sdk=iphonesimulator*]'] = '$(NATIVE_ARCH_ACTUAL)'
+            # Flutter needs a concrete iPhone destination when embedding a watch.
+            # Let Xcode select its slice. An ARCHS override using NATIVE_ARCH_ACTUAL
+            # makes every concrete iPhone ineligible during destination discovery.
+            settings['ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]'] = 'YES'
             for key in list(settings):
                 if key.startswith(('DEVELOPMENT_TEAM', 'CODE_SIGN_ENTITLEMENTS', 'PROVISIONING_PROFILE',
                                    'SWIFT_OBJC_BRIDGING_HEADER')):
