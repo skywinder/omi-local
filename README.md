@@ -2,15 +2,15 @@
 
 # omiloc
 
-**A self-hosted audio library for Omi CV1, iPhone, and Android.**
+**A self-hosted audio library for Apple Watch, Omi CV1, iPhone, and Android.**
 
-Record from an Omi CV1 or a phone microphone, browse transcripts, and play a recording
+Record from an Apple Watch, Omi CV1 or phone microphone, browse transcripts, and play a recording
 from any timestamped turn. The mobile app sends audio through Tailscale or an authenticated ngrok
 tunnel. The phone keeps queued parts until the server confirms storage.
-By default Next filters out audio classified as silence before queuing. Processing uses local engines or
+Next can filter quiet phone and CV1 audio before queuing. Watch dictations keep the full recording. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.6.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Release notes](docs/releases/v0.7.0.md) · [Apple Watch](docs/APPLE_WATCH.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
@@ -19,6 +19,7 @@ explicitly selected servers.
 
 ## Features
 
+- **Record on Apple Watch.** Tap Record on the watch, pause or resume, then tap Stop. The watch saves a WAV even away from the iPhone. In [Apple Watch on iPhone](docs/APPLE_WATCH.md), listen, share WAV and TXT, and choose whether new arrivals go to a paired server for transcription. The watch can display the returned text.
 - **Record from CV1 or the phone mic.** Start, stop and mute from the app. Next can split conversations after silence while CV1 keeps listening. CV1 auto-start respects explicit Stop and Mute. Auto-start and the on-device speech filter for Live and archive uploads default to on and can be disabled in Settings and diagnostics. Live shows the source, elapsed time, CV1 battery, device identity and connection diagnostics.
 - **Keep audio through connection loss.** The mobile outbox retains queued parts until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can download finished audio and full transcripts for offline playback, manually or automatically. See [offline recordings](clients/next/README.md#offline-recordings) and [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
 - **Follow the live transcript.** Browse incoming text without losing your place. Choose speech and silence settings, show speaker labels where supported, and use live translation with a configured provider.

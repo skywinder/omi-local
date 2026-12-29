@@ -7,6 +7,10 @@ Keychain. The existing app owns its pending phone recordings.
 
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
+The iOS build includes [Omi Next for Apple Watch](../../docs/APPLE_WATCH.md).
+Record on the watch without a nearby phone. On iPhone, use the watch icon before pairing or
+**Conversations → More options → Apple Watch** to play, export or upload recordings.
+
 On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending
 connection or stalled GATT discovery times out and returns to the saved-device
 reconnect flow. Explicit device disconnect cancels the outstanding attempt.
@@ -112,8 +116,12 @@ python3 clients/next/iphone.py /path/to/omi --simulator
 python3 clients/next/iphone.py /path/to/omi --install
 ```
 
-Use `--simulator --install` for a simulator. A device install requires a paired,
-available iPhone and a provisioning profile for the Next bundle.
+Use `--simulator --install` for a simulator. Install the watchOS SDK in Xcode
+before building the companion. A device install requires a paired, available
+iPhone, compatible watch and development provisioning for both
+`org.omilocal.next` and `org.omilocal.next.watchkitapp` on the same team.
+The launcher verifies both signatures and versions. Test file delivery on a
+physical pair. The iPhone simulator alone cannot establish that path.
 
 ## Android debug build
 

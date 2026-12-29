@@ -1,5 +1,14 @@
 # Recording delivery and recovery
 
+[Apple Watch dictation](APPLE_WATCH.md) has a separate file inbox. The watch
+seals the WAV first. The iPhone confirms custody only after checking its size,
+format, sample range and SHA-256 and publishing the file with its manifest.
+When the user opts into server delivery, the iPhone reads one minute at a time
+from that WAV. It advances the saved cursor only after matching each immutable
+v3 part receipt and the final finish receipt. The server publishes one unsplit
+recording. Removing a confirmed local copy is manual on both devices.
+The streaming journal below describes phone and CV1 capture.
+
 The updated local iPhone application keeps a private audio outbox on the phone.
 For CV1 Opus and phone-microphone PCM16, each packet delivered to Flutter is
 appended and flushed to a local journal before it is sent to live transcription.

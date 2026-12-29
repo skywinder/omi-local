@@ -8,6 +8,7 @@ This comparison covers the 34 features reviewed against upstream Omi. Its baseli
 
 | Capability | Local and paired server | Next and remaining work |
 | --- | --- | --- |
+| Apple Watch | The server accepts complete, unsplit Watch dictations through the paired audio endpoint | The iOS companion receives WAVs, shares audio and text, and returns transcript previews. Physical transfer and background endurance need a watch and iPhone. |
 | Personal server | Named pairings, key storage, status, and launch presets | Save multiple servers, verify a key, migrate a single pairing, and inspect status. Each outbox belongs to its original pairing. |
 | Phone microphone | Captures phone audio | Captures and journals audio on both platforms. An incoming call on a physical iPhone still needs a recovery test. |
 | Delivery after an outage | The phone retains each part until the server confirms its checksum | Uses the same journal. Pixel retained the same bytes across restart and a mismatched receipt. An older installation owns its own pending parts. [Delivery contract](../../docs/RECORDING_DURABILITY.md) |
