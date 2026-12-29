@@ -196,12 +196,17 @@ the library's internal `/api/processing` endpoint or emulators to the network.
 For network profiles advertising `can_probe_saved`, Next posts just `id` and
 `revision` to the existing `/probe` operation. The harness looks up the saved
 card and key at that registry revision, including for selection-only adapters.
-Host executable profiles stay outside this operation. Older servers keep
+A managed WhisperLiveKit card allows a metadata GET to its saved listener.
+This operation never launches a host executable. Older servers keep
 the existing editable draft check. A mismatch requires a refresh.
 The background report in `/v1/local/status` includes translation and the
 configuration revision when available. A probe reporting `available` confirms
 a response only. `ready` requires positive evidence such as a matching model
-catalogue entry. Reports older than three minutes are stale.
+catalogue entry. Reports older than three minutes are stale. Manual checks
+in the web provider list expire after three minutes, when the list is reloaded
+or when a newer matching observation arrives. If a new STT service conflicts
+with built-in diarization, switch to separate speaker labeling or turn it off
+before applying STT again.
 
 ## Summarization
 

@@ -204,6 +204,9 @@ def test_stt_switch_cannot_silently_discard_or_restore_embedded_diarization(cfg)
         prepare=lambda _, publish: publish())
     with pytest.raises(SettingsError, match='separate diarization provider'):
         activate('stt', saved['profiles'][-1]['id'])
+    status, reason = phone_request(cfg, '/activate', payload={
+        'revision': saved['revision'], 'stage': 'stt', 'id': saved['profiles'][-1]['id']})
+    assert status == 409 and reason['code'] == 'embedded_diarization'
     assert registry.read() == saved
     activate('diarization', None)
     activate('stt', 'current-stt')
@@ -534,6 +537,46 @@ def test_phone_can_select_prepared_engines_but_never_edit_host_execution(cfg, mo
     assert phone_request(cfg, '/profiles/' + native['id'], method='DELETE', payload={'revision': 1})[0] == 403
     status, selected = phone_request(cfg, '/activate', payload={'revision': 1, 'stage': 'stt', 'id': native['id']})
     assert status == 200 and selected['active']['stt'] == native['id']
+
+
+@pytest.mark.parametrize('status', [404, 405])
+def test_live_probe_retains_nested_health_when_root_is_missing(cfg, monkeypatch, status):
+    from dev_harness import local_provider_probe
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert request.method == 'GET' and not request.content
+        return httpx.Response(status) if request.url.path == '/health' else httpx.Response(200, json={'ready': False})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client',
+                        lambda **_: httpx.Client(transport=httpx.MockTransport(respond)))
+    card = {'stage': 'live', 'kind': 'external', 'settings': {'url': 'wss://test.example/asr/omi'}}
+    assert probe(cfg, card)['state'] == 'unavailable'
+    assert paths == ['/health', '/asr/health']
+
+
+def test_saved_managed_live_check_only_looks_up_health(cfg, monkeypatch):
+    from dev_harness import local_provider_probe
+    card = {'stage': 'live', 'kind': 'whisperlivekit', 'name': 'Managed',
+            'settings': {'url': 'ws://127.0.0.1:12345/asr', 'model_dir': '/private/model', 'python': '/missing/python'}}
+    state = Registry(cfg).save({'revision': 0, 'profile': card})
+    _, public = phone_request(cfg, method='GET')
+    row = public['profiles'][-1]
+    assert row['can_probe_saved'] and not row['can_edit']
+    assert '/private/' not in json.dumps(public)
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert request.method == 'GET' and not request.content
+        return httpx.Response(200, json={'ready': True})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client',
+                        lambda **_: httpx.Client(transport=httpx.MockTransport(respond)))
+    status, result = phone_request(cfg, '/probe', payload={'revision': state['revision'], 'id': row['id']})
+    assert status == 200 and result['state'] == 'ready'
+    assert paths == ['/health'] and Registry(cfg).read() == state
 
 
 def test_saved_network_probe_uses_only_the_revisioned_card_and_never_activates(cfg, monkeypatch):

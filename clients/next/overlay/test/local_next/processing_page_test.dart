@@ -245,6 +245,32 @@ void main() {
     expect(saved['default_template_id'], row['id']);
   });
 
+  testWidgets('the first saved edit of an imported profile can be applied', (tester) async {
+    final recording = ValueNotifier(false);
+    addTearDown(recording.dispose);
+    final original = _profile('current-live', 'live', 'Imported', 0)..remove('configuration_revision');
+    final saved = {...original, 'configuration_revision': 1, 'name': 'Edited'};
+    Map<String, dynamic> read(bool applied) => {
+      'revision': applied ? 2 : 1,
+      'profiles': [saved],
+      'effective': {'live': applied ? saved : original},
+    };
+    final client = NextProcessingClient(
+      read: () async => read(false),
+      activatePrepared: (body) async {
+        expect(body, {'revision': 1, 'id': 'current-live', 'stage': 'live'});
+        return read(true);
+      },
+    );
+    await _open(tester, client, recording);
+    expect(find.text('Active · Imported'), findsOneWidget);
+    final apply = find.byKey(const ValueKey('next-live-confirm'));
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(find.text('Active · Edited'), findsOneWidget);
+    expect(apply, findsNothing);
+  });
+
   testWidgets('prepared selection remains a draft until recording stops and the owner explicitly confirms', (
     tester,
   ) async {

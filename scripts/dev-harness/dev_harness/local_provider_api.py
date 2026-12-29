@@ -5,6 +5,7 @@ import re
 import httpx
 
 from .local_providers import Registry, SettingsError
+from .local_provider_health import REMOTE_KINDS
 from .local_provider_probe import probe
 from .local_recording_chat import answer_recording, chat_provider, classify_categories, daily_recap, suggest_tasks, propose_memories
 from . import local_summary_regeneration
@@ -94,7 +95,7 @@ class Processing(Settings):
     @classmethod
     def can_probe_saved(cls, profile):
         # Only network adapters. Never start a host executable for a phone check.
-        return (profile['stage'], profile['kind']) in cls.FIELDS
+        return profile['kind'] in REMOTE_KINDS
 
     @classmethod
     def public(cls, state):

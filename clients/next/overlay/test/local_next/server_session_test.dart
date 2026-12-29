@@ -23,12 +23,14 @@ class _Pair extends PairedLibrary {
     framesReceived: 0,
     liveTranscriptState: LocalLiveTranscriptState.ready,
     transcriptUpdates: 0,
-    stages: {'summary': LocalStageStatus(state: LocalStageState.ready, name: 'test-summary-model')},
+    stages: {
+      'summary': LocalStageStatus(state: LocalStageState.ready, name: 'test-summary-model', configurationRevision: 1),
+    },
   );
 
   @override
   Future<Map<String, dynamic>> readProcessing() async => {
-    'revision': 0,
+    'revision': 1,
     'profiles': [],
     'effective': {
       'summary': {
@@ -36,6 +38,7 @@ class _Pair extends PairedLibrary {
         'stage': 'summary',
         'kind': 'openai-compatible',
         'name': 'Text provider',
+        'configuration_revision': 1,
         'settings': {},
       },
     },

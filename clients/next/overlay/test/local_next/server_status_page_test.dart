@@ -11,42 +11,50 @@ class _StatusPair extends PairedLibrary {
   _StatusPair({this.inheritsSummary = false}) : super('100.64.0.1', List.filled(43, 'A').join());
 
   final bool inheritsSummary;
+  String sttName = 'Profile';
+  int? summaryRevision;
+  bool registryOffline = false;
   final pending = <Completer<LocalRuntimeStatus?>>[];
 
   @override
-  Future<Map<String, dynamic>> readProcessing() async => {
-    'revision': 1,
-    'profiles': [
-      {'id': 'stt', 'stage': 'stt', 'name': 'Profile', 'kind': 'openai-compatible'},
-      {'id': 'other', 'stage': 'stt', 'name': 'Another model', 'kind': 'openai-compatible'},
-      {'id': 'summary', 'stage': 'summary', 'name': 'Summary', 'kind': 'openai-compatible'},
-    ],
-    'effective': {
-      'stt': {
-        'id': 'stt',
-        'stage': 'stt',
-        'name': 'Profile',
-        'kind': 'openai-compatible',
-        'configuration_revision': 4,
-        'settings': {'model': 'speech-model'},
-      },
-      'summary': {
-        'id': 'summary',
-        'stage': 'summary',
-        'name': 'Summary',
-        'kind': 'openai-compatible',
-        'settings': {if (!inheritsSummary) 'model': 'text-model'},
-      },
-      'translation': {
-        'id': inheritsSummary ? 'summary' : 'translation',
-        'stage': 'translation',
-        'name': 'Translator',
-        'kind': 'openai-compatible',
-        if (inheritsSummary) 'inherited_from': 'summary',
-        'settings': {if (!inheritsSummary) 'model': 'separate-translator'},
-      },
-    },
-  };
+  Future<Map<String, dynamic>> readProcessing() async => registryOffline
+      ? throw LibraryFailure.unavailable
+      : {
+          'revision': 1,
+          'profiles': [
+            {'id': 'stt', 'stage': 'stt', 'name': 'Profile', 'kind': 'openai-compatible'},
+            {'id': 'other', 'stage': 'stt', 'name': 'Another model', 'kind': 'openai-compatible'},
+            {'id': 'summary', 'stage': 'summary', 'name': 'Summary', 'kind': 'openai-compatible'},
+          ],
+          'effective': {
+            'live': {'id': 'live', 'stage': 'live', 'name': 'Remote', 'kind': 'external', 'configuration_revision': 2},
+            'stt': {
+              'id': 'stt',
+              'stage': 'stt',
+              'name': sttName,
+              'kind': 'openai-compatible',
+              'configuration_revision': 4,
+              'settings': {'model': 'speech-model'},
+            },
+            'summary': {
+              'id': 'summary',
+              'stage': 'summary',
+              'name': 'Summary',
+              if (summaryRevision != null) 'configuration_revision': summaryRevision,
+              'kind': 'openai-compatible',
+              'settings': {if (!inheritsSummary) 'model': 'text-model'},
+            },
+            'translation': {
+              'id': inheritsSummary ? 'summary' : 'translation',
+              'stage': 'translation',
+              'name': inheritsSummary ? 'Summary' : 'Translator',
+              'kind': 'openai-compatible',
+              if (inheritsSummary) 'inherited_from': 'summary',
+              if (inheritsSummary && summaryRevision != null) 'configuration_revision': summaryRevision,
+              'settings': {if (!inheritsSummary) 'model': 'separate-translator'},
+            },
+          },
+        };
 
   @override
   Future<LocalRuntimeStatus?> readRuntimeStatus() {
@@ -74,7 +82,7 @@ const _idle = LocalRuntimeStatus(
   framesReceived: 0,
   liveTranscriptState: LocalLiveTranscriptState.disabled,
   transcriptUpdates: 0,
-  stages: {'summary': LocalStageStatus(state: LocalStageState.unavailable)},
+  stages: {'summary': LocalStageStatus(state: LocalStageState.unavailable, name: 'Summary')},
 );
 
 void main() {
@@ -132,6 +140,38 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('an idle relay cannot certify an unavailable or unverified remote Live service', (tester) async {
+    final library = _StatusPair();
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    for (final (state, revision, icon) in [
+      (LocalStageState.unavailable, 2, Icons.error),
+      (LocalStageState.ready, 1, Icons.help_outline),
+      (LocalStageState.available, 2, Icons.info_outline),
+      (LocalStageState.ready, 2, Icons.check_circle),
+    ]) {
+      library.pending.last.complete(
+        LocalRuntimeStatus(
+          captureState: LocalCaptureState.idle,
+          audioSeconds: 0,
+          framesReceived: 0,
+          liveTranscriptState: LocalLiveTranscriptState.ready,
+          transcriptUpdates: 0,
+          stages: {'live': LocalStageStatus(state: state, configurationRevision: revision, name: 'Remote')},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-live'))).icon, icon);
+      await tester.pump(const Duration(seconds: 5));
+    }
+  });
+
   testWidgets('an older server offers a manual retry without repeated requests', (tester) async {
     final library = _StatusPair();
     addTearDown(library.close);
@@ -149,15 +189,24 @@ void main() {
     expect(library.pending, hasLength(1));
     await tester.tap(find.byTooltip('Refresh'));
     expect(library.pending, hasLength(2));
+    library.pending.last.complete(null);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('next-server-service-stt')));
+    await tester.pumpAndSettle();
+    library.sttName = 'New provider';
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(library.pending, hasLength(3));
     library.pending.last.complete(_idle);
     await tester.pumpAndSettle();
+    expect(find.text('New provider'), findsOneWidget);
     expect(find.text('No active audio stream'), findsOneWidget);
   });
   for (final inherited in [true, false]) {
     testWidgets('translation displays the applicable model and provider status (inherited: $inherited)', (
       tester,
     ) async {
-      final library = _StatusPair(inheritsSummary: inherited);
+      final library = _StatusPair(inheritsSummary: inherited)..summaryRevision = 4;
       addTearDown(library.close);
       await tester.pumpWidget(
         MaterialApp(
@@ -173,7 +222,13 @@ void main() {
           framesReceived: 0,
           liveTranscriptState: LocalLiveTranscriptState.ready,
           transcriptUpdates: 0,
-          stages: {'summary': LocalStageStatus(state: LocalStageState.ready, name: 'observed-text-model')},
+          stages: {
+            'summary': LocalStageStatus(
+              state: LocalStageState.ready,
+              name: 'observed-text-model',
+              configurationRevision: 4,
+            ),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -187,6 +242,59 @@ void main() {
       expect(tester.widget<Icon>(status).icon, inherited ? Icons.error : Icons.help_outline);
     });
   }
+
+  testWidgets('an old automatic summary cannot certify a new summary or its inherited translation', (tester) async {
+    final library = _StatusPair(inheritsSummary: true)..summaryRevision = 5;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    library.pending.single.complete(
+      const LocalRuntimeStatus(
+        captureState: LocalCaptureState.idle,
+        audioSeconds: 0,
+        framesReceived: 0,
+        liveTranscriptState: LocalLiveTranscriptState.ready,
+        transcriptUpdates: 0,
+        stages: {'summary': LocalStageStatus(state: LocalStageState.ready, name: 'previous-auto-model')},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('previous-auto-model'), findsNothing);
+    for (final stage in ['summary', 'translation']) {
+      expect(tester.widget<Icon>(find.byKey(ValueKey('next-server-status-$stage'))).icon, Icons.help_outline);
+    }
+  });
+
+  testWidgets('fresh observations remain visible while active profile lookup fails', (tester) async {
+    final library = _StatusPair()..registryOffline = true;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    library.pending.single.complete(
+      const LocalRuntimeStatus(
+        captureState: LocalCaptureState.idle,
+        audioSeconds: 0,
+        framesReceived: 0,
+        liveTranscriptState: LocalLiveTranscriptState.ready,
+        transcriptUpdates: 0,
+        stages: {'stt': LocalStageStatus(state: LocalStageState.unavailable, name: 'Reported recognizer')},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not load the active profiles'), findsOneWidget);
+    expect(find.text('Reported recognizer'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, Icons.error);
+  });
 
   testWidgets('a different profile or earlier revision cannot make the current model look ready', (tester) async {
     final library = _StatusPair();

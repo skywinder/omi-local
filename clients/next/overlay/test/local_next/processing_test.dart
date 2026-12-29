@@ -285,6 +285,7 @@ void main() {
       );
       expect(requests, ['GET /v1/local/processing']);
       final applied = await client.activate(settings, NextProcessingStage.stt, stt.id);
+      expect(library.ownerChange.permitsCapture, isTrue);
       expect(applied.active(NextProcessingStage.stt)!.name, 'Подготовленный профиль');
       expect(applied.active(NextProcessingStage.stt)!.configurationRevision, 6);
       expect(applied.revision, 8);
@@ -295,6 +296,16 @@ void main() {
       expect(requests, ['GET /v1/local/processing', 'POST /v1/local/processing/activate']);
     },
   );
+
+  test('only the known embedded diarization conflict maps to a specific action', () async {
+    final library = await _serve((request) async {
+      await request.drain<void>();
+      request.response.statusCode = 409;
+      request.response.write(jsonEncode({'code': 'embedded_diarization', 'error': 'private detail'}));
+    });
+    await expectLater(library.activateProcessing({'stage': 'stt'}), throwsA(NextProcessingFailure.embeddedDiarization));
+    expect(library.ownerChange.permitsCapture, isTrue);
+  });
 
   test(
     'conflicting, uncertain or unconfirmed publication consumes approval and requires an explicit refresh',
@@ -327,10 +338,13 @@ void main() {
       Future<NextProcessingSettings> change() => client.activate(settings, NextProcessingStage.stt, 'current-stt');
       final first = expectLater(change(), throwsA(NextProcessingFailure.conflict));
       await published.future;
+      expect(library.ownerChange.permitsCapture, isFalse);
+      expect(library.ownerChange.tryHold(), isFalse);
       await expectLater(change(), throwsA(NextProcessingFailure.conflict));
       await expectLater(client.fetch(), throwsA(NextProcessingFailure.conflict));
       release.complete();
       await first;
+      expect(library.ownerChange.permitsCapture, isTrue);
       for (var attempt = 0; attempt < 2; attempt++) {
         await expectLater(change(), throwsA(NextProcessingFailure.conflict));
         settings = await client.fetch();

@@ -526,7 +526,8 @@ class Registry:
             if (stage in {'stt', 'diarization'} and next_diarization and next_diarization.get('embedded')
                     and (not next_stt or next_stt['kind'] not in {'whisperx', 'parakeet-mlx'})):
                 raise SettingsError('Select a separate diarization provider or disable diarization first: '
-                                    'this STT provider does not support built-in diarization.', status=409)
+                                    'this STT provider does not support built-in diarization.',
+                                    status=409, code='embedded_diarization')
             if stage == 'stt':
                 selected['settings']['diarization_model'] = (
                     next_diarization['settings']['speaker_model']

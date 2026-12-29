@@ -408,6 +408,46 @@ test('a provider can be tested directly without changing the active stage', asyn
   assert.equal(ui.root.querySelector('form'), null);
 });
 
+test('manual checks yield to newer observations, expire and clear on reload', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const ui = dom(t), state = serverState();
+  const settings = mountSettings(ui.root, {request: async path =>
+    path === '/probe' ? {state: 'ready'} : structuredClone(state)});
+  await settings.show();
+  const status = () => ui.category('summary').querySelector('.provider-health').textContent;
+  const report = {stale: false, checked_at: 100, summary: {status: 'unavailable', kind: 'openai-compatible', name: 'Local model'}};
+  settings.updateAvailability(report);
+  await ui.click('Test connection');
+  assert.equal(status(), 'Ready to connect');
+  settings.updateAvailability({...report, checked_at: 101});
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  t.mock.timers.tick(180000);
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  await ui.click('Refresh');
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  state.profiles[0].configuration_revision = 8;
+  await ui.click('Refresh');
+  assert.equal(status(), 'Connection not tested');
+});
+
+test('automatic summary can report the loaded model for the applied revision', async t => {
+  const ui = dom(t), state = serverState();
+  delete state.profiles[0].settings.model;
+  state.profiles[0].configuration_revision = 3;
+  state.effective.summary = structuredClone(state.profiles[0]);
+  const settings = mountSettings(ui.root, {request: async () => structuredClone(state)});
+  await settings.show();
+  for (const [revision, status] of [[2, 'Connection not tested'], [3, 'Available']]) {
+    settings.updateAvailability({stale: false, checked_at: 100, summary: {
+      status: 'ready', configuration_revision: revision, kind: 'openai-compatible', name: 'Loaded model',
+    }});
+    assert.equal(ui.category('summary').querySelector('.provider-health').textContent, status);
+  }
+});
+
 test('switching a saved summary template updates the default and keeps the catalog', async t => {
   const ui = dom(t), requests = [], saved = {revision: 7, default_template_id: 'short',
     templates: [{id: 'short', name: 'Compact notes', prompt: 'Keep decisions.'},

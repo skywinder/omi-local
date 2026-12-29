@@ -12,6 +12,7 @@ enum NextProcessingFailure implements Exception {
   unauthorized,
   unsupported,
   conflict,
+  embeddedDiarization,
   invalid,
   indeterminate,
 }

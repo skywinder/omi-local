@@ -285,8 +285,10 @@ Open **Conversations → Settings and diagnostics → Server status** to see pai
 received by the server, Live transcription and Live diarization. The same
 screen shows active profiles and the time of the server's last background check.
 Tap a service to open its stage. Both Live rows open the Live profile.
-Finished transcripts use separate speech and speaker services. A stale report
-or a different reported configuration leaves readiness unknown. A dedicated
+Finished transcripts use separate speech and speaker services. An idle Live relay also needs
+a matching service check to show readiness. A stale report or a different
+reported configuration leaves readiness unknown. If lookup of the active
+profiles fails, fresh observations remain visible with a warning. A dedicated
 translator needs a server that reports its status. Inherited translation can
 use the summary status on older servers.
 
@@ -701,7 +703,8 @@ settings. Use **Settings → Providers** in the web library for the other rows.
 
 The radio button marks your choice. **Active** shows what the server uses.
 Select a profile and tap **Apply** while capture is idle. To switch back, apply
-the previous saved profile. Live, finished speaker labels and summaries offer
+the previous saved profile. During Apply the phone blocks new microphone and
+CV1 starts until the paired request finishes. Live, finished speaker labels and summaries offer
 **Off**. Final transcription requires a provider. **Use the summary model**
 restores translation inheritance. Change the buffer, speaker limit and draft
 visibility under **Live transcription settings** for the active Live profile.

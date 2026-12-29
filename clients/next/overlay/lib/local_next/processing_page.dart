@@ -292,7 +292,6 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
         effective != null &&
         selected != null &&
         explicitId == selected.id &&
-        effective.configurationRevision != null &&
         selected.configurationRevision != null &&
         effective.configurationRevision != selected.configurationRevision;
     final changed = explicitId != _selected[stage] || pending;

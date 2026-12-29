@@ -93,7 +93,8 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
   void _resetPoll() {
     _generation++;
     _timer?.cancel();
-    if (_canRead && !_unsupported) unawaited(_refresh());
+    // A server without diagnostics can still change its processing registry while this route is covered.
+    if (_canRead) unawaited(_refresh());
   }
 
   Future<void> _refresh() async {
@@ -151,7 +152,9 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
   LocalStageStatus? _observation(NextProcessingStage stage) {
     final status = _status;
     final active = _settings?.active(stage);
-    if (status == null || status.stagesStale || active == null) return null;
+    if (status == null || status.stagesStale) return null;
+    if (_settings == null) return status.stages[stage.name];
+    if (active == null) return null;
     final inherited = active.inheritedFrom == NextProcessingStage.summary;
     final entry = status.stages[stage.name] ?? (inherited ? status.stages['summary'] : null);
     if (entry == null || entry.state == LocalStageState.disabled) return null;
@@ -159,6 +162,8 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     if (entry.kind != null && entry.kind != active.kind) return null;
     // An automatic summary reports the loaded model in place of the card name.
     final auto = (stage == NextProcessingStage.summary || inherited) && active.model == null;
+    // A loaded model name alone cannot identify the profile on pre-revision servers.
+    if (auto && entry.configurationRevision == null && entry.name != active.name) return null;
     if (entry.name != null &&
         entry.name != active.name &&
         !(auto || (stage.usesTextModel && entry.name == active.model))) {
@@ -232,9 +237,21 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       );
     }
 
+    int providerState(LocalStageStatus? provider) => switch (provider?.state) {
+      LocalStageState.ready => 1,
+      LocalStageState.unavailable || LocalStageState.misconfigured => 2,
+      LocalStageState.available => 4,
+      _ => 0,
+    };
+
     final live = status?.liveTranscriptState;
+    final liveProfile = _settings?.active(NextProcessingStage.live);
+    final liveReport = _observation(NextProcessingStage.live);
     final liveState = switch (live) {
-      LocalLiveTranscriptState.ready || LocalLiveTranscriptState.streaming => 1,
+      LocalLiveTranscriptState.streaming => 1,
+      // An idle relay answers ready even if its recognizer is offline.
+      LocalLiveTranscriptState.ready when liveProfile != null || _settings == null => providerState(liveReport),
+      LocalLiveTranscriptState.ready => _settings!.supports(NextProcessingStage.live) ? 0 : 1,
       LocalLiveTranscriptState.unavailable || LocalLiveTranscriptState.failed => 2,
       LocalLiveTranscriptState.busy => 3,
       _ => 0,
@@ -290,12 +307,14 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
           'live',
           l.liveTranscript,
           NextProcessingStage.live,
-          _settings?.active(NextProcessingStage.live)?.model,
+          liveProfile?.model ?? (_settings == null ? liveReport?.name : null),
           liveState,
           switch (live) {
             LocalLiveTranscriptState.disabled => l.off,
             LocalLiveTranscriptState.streaming => pairedSettingsLabel(context, 'processingStreaming'),
             LocalLiveTranscriptState.busy => pairedSettingsLabel(context, 'processingLiveBusy'),
+            LocalLiveTranscriptState.ready when liveReport?.state == LocalStageState.misconfigured =>
+              pairedSettingsLabel(context, 'providerMisconfigured'),
             _ => stateLabel(liveState),
           },
         ),
@@ -324,13 +343,9 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
               final active = _settings?.active(stage);
               final shared = active?.inheritedFrom == NextProcessingStage.summary;
               final provider = _observation(stage);
-              final off = _settings?.supports(stage) == true && active == null;
-              final state = switch (provider?.state) {
-                LocalStageState.ready => 1,
-                LocalStageState.available => 4,
-                LocalStageState.unavailable || LocalStageState.misconfigured => 2,
-                _ => 0,
-              };
+              final off =
+                  (_settings?.supports(stage) == true && active == null) || provider?.state == LocalStageState.disabled;
+              final state = providerState(provider);
               final description = off
                   ? l.off
                   : provider?.state == LocalStageState.misconfigured
@@ -341,6 +356,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
                   : null;
               final model =
                   active?.model ??
+                  (_settings == null ? provider?.name : null) ??
                   (observed?.state == LocalStageState.ready &&
                           observed?.name != _settings?.active(NextProcessingStage.summary)?.name
                       ? observed?.name
