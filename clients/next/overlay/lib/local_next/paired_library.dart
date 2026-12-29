@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'archive_cache.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
@@ -99,6 +100,7 @@ class PairedLibrary {
   bool audioPlayback = false;
   bool audioDelivery;
   bool conversationGroups = false;
+  bool watchRecordings = false;
   bool recordingEdits = false;
   bool recordingArchive = false;
   bool recordingCategories = false;
@@ -154,6 +156,7 @@ class PairedLibrary {
     verified = false;
     audioDelivery = false;
     conversationGroups = false;
+    watchRecordings = false;
     audioPlayback = false;
     recordingEdits = false;
     recordingArchive = false;
@@ -241,6 +244,12 @@ class PairedLibrary {
     try {
       // Revocation can detach the capture view while accepted bytes are still sealing.
       await _captureReleases[ownerId];
+      if (Platform.isIOS && documents == null) {
+        final retained = await const MethodChannel(
+          'org.omilocal.next/watch',
+        ).invokeMethod<bool>('retains', {'owner': ownerId});
+        if (retained != false) return true;
+      }
       final base = documents ?? await getApplicationDocumentsDirectory();
       final queue = Directory('${base.path}/outbox/$ownerId');
       return await queue.list(followLinks: false).any((entry) {
@@ -598,6 +607,7 @@ class PairedLibrary {
     verified = true;
     audioDelivery = data['local_audio_delivery_version'] == 2;
     conversationGroups = audioDelivery && data['local_conversation_group_version'] == 1;
+    watchRecordings = conversationGroups && data['local_watch_recording_version'] == 1;
     audioPlayback = data['local_audio_playback_version'] == 1;
     recordingEdits = data['local_recording_edits_version'] == 1;
     recordingArchive = recordingEdits && data['local_recording_archive_version'] == 1;
@@ -1749,6 +1759,7 @@ class PairedLibrary {
     if (!verified) await verify();
     if (!audioDelivery || _closed) throw LibraryFailure.key;
     if (LocalAudioJournal.deliveryVersion(body) == 3 && !conversationGroups) throw LibraryFailure.unavailable;
+    if (!watchRecordings && LocalAudioJournal.isWatchPart(body)) throw LibraryFailure.unavailable;
     final result = await _request(
       '/v1/local/audio/parts',
       (r) => _json(r, 4096),

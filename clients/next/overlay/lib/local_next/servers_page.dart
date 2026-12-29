@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/providers/locale_provider.dart';
@@ -14,7 +16,10 @@ import 'settings_labels.dart';
 
 String pairingFailureText(BuildContext context, Object? failure) => switch (failure) {
   ServerSelectionFailure.recording => pairedSettingsLabel(context, 'serverCaptureBusy'),
-  ServerSelectionFailure.retained => pairedSettingsLabel(context, 'serverAudioRetained'),
+  ServerSelectionFailure.retained => pairedSettingsLabel(
+    context,
+    Platform.isIOS ? 'watchRetained' : 'serverAudioRetained',
+  ),
   ServerSelectionFailure.activeEdit => pairedSettingsLabel(context, 'serverActiveEdit'),
   LibraryFailure.address => context.l10n.invalidUrlError,
   LibraryFailure.key => context.l10n.invalidKey,
@@ -26,7 +31,8 @@ String pairingFailureText(BuildContext context, Object? failure) => switch (fail
 enum _ServerAction { edit, reconnect, disconnect }
 
 class NextServersPage extends StatefulWidget {
-  const NextServersPage({super.key, required this.session, this.manager = false});
+  const NextServersPage({super.key, required this.session, this.manager = false, this.openWatch});
+  final VoidCallback? openWatch;
   final NextServerSession session;
   final bool manager;
   @override
@@ -147,6 +153,8 @@ class _ServersPageState extends State<NextServersPage> {
       appBar: AppBar(
         title: Text(widget.manager ? title : nextAppName),
         actions: [
+          if (widget.openWatch != null)
+            IconButton(onPressed: widget.openWatch, icon: const Icon(Icons.watch_outlined), tooltip: 'Apple Watch'),
           PopupMenuButton<Locale>(
             tooltip: l.appLanguage,
             icon: const Icon(Icons.language),

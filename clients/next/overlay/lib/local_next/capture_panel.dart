@@ -272,10 +272,12 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
     return _controls(inputs);
   }
 
-  void openSettings({VoidCallback? openOfflineRecordings}) {
+  void openSettings({VoidCallback? openOfflineRecordings, VoidCallback? openWatch}) {
     final inputs = _inputs;
     if (inputs != null) {
-      _controls(inputs).openSettings(context, widget.library, openOfflineRecordings: openOfflineRecordings);
+      _controls(
+        inputs,
+      ).openSettings(context, widget.library, openOfflineRecordings: openOfflineRecordings, openWatch: openWatch);
     }
   }
 
@@ -850,7 +852,12 @@ class LocalNextCaptureControls extends StatelessWidget {
     );
   }
 
-  void openSettings(BuildContext context, PairedLibrary library, {VoidCallback? openOfflineRecordings}) {
+  void openSettings(
+    BuildContext context,
+    PairedLibrary library, {
+    VoidCallback? openOfflineRecordings,
+    VoidCallback? openWatch,
+  }) {
     if (!inputs.hasCaptureInProgress) unawaited(inputs.connection.sampleDiagnostics());
     final capture = Listenable.merge([inputs, inputs.phone, inputs.cv1, inputs.ownerChange]);
     var gesture = doubleTap;
@@ -889,6 +896,14 @@ class LocalNextCaptureControls extends StatelessWidget {
                                 : l.off,
                           ),
                         ),
+                        if (openWatch != null)
+                          ListTile(
+                            leading: Icon(Icons.watch_outlined, color: NextAccent.teal.of(context)),
+                            title: const Text('Apple Watch'),
+                            subtitle: Text(pairedSettingsLabel(context, 'watchSettings')),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: openWatch,
+                          ),
                         if (speechMode case final mode?)
                           ValueListenableBuilder<bool>(
                             valueListenable: mode,

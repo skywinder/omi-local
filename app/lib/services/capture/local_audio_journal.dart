@@ -129,6 +129,19 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
 
   static bool requiresDeliveryV2(Uint8List bytes) => deliveryVersion(bytes) >= 2;
   static int deliveryVersion(Uint8List bytes) => _header(bytes).header['version'] as int;
+  static bool isWatchPart(Uint8List bytes) => _header(bytes).header['source'] == 'apple_watch';
+
+  /// Both the streaming journal and an immutable Watch WAV advance only on the
+  /// server's durable acknowledgement of this exact envelope.
+  static void requireReceipt(Uint8List body, Map<String, dynamic> receipt) {
+    final id = _header(body).header['id'];
+    if (id is! String ||
+        receipt['stored'] != true ||
+        receipt['id'] != id ||
+        receipt['sha256'] != sha256.convert(body).toString()) {
+      throw LocalDeliveryIssue.receipt;
+    }
+  }
 
   static ({Map<String, dynamic> header, int offset}) _header(Uint8List bytes) {
     if (bytes.length < 12 || !listEquals(bytes.sublist(0, 8), magic)) {
@@ -592,11 +605,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
           } catch (_) {
             throw LocalDeliveryIssue.server;
           }
-          if (receipt['stored'] != true ||
-              receipt['id'] != header['id'] ||
-              receipt['sha256'] != sha256.convert(body).toString()) {
-            throw LocalDeliveryIssue.receipt;
-          }
+          requireReceipt(body, receipt);
           await file.delete(); // Only this exact immutable body has been acknowledged.
           _deliveryRevision++;
           final boundary = receipt['conversation_boundary_sample'];
