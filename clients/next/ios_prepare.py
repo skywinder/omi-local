@@ -149,6 +149,9 @@ def configure_watch(objects, watch):
         objects[ref]['buildSettings'] = {
             'PRODUCT_NAME': WATCH_TARGET, 'PRODUCT_BUNDLE_IDENTIFIER': WATCH_BUNDLE,
             'SKIP_INSTALL': 'YES', 'SDKROOT': 'watchos', 'SUPPORTED_PLATFORMS': 'watchos watchsimulator',
+            # The donor project uses the iOS-only ARCHS_STANDARD_64_BIT.
+            # On device the watch SDK needs its own set, including arm64_32.
+            'ARCHS': '$(ARCHS_STANDARD)',
             'TARGETED_DEVICE_FAMILY': '4', 'WATCHOS_DEPLOYMENT_TARGET': '10.0',
             'CURRENT_PROJECT_VERSION': '$(FLUTTER_BUILD_NUMBER)', 'MARKETING_VERSION': '$(FLUTTER_BUILD_NAME)',
             'GENERATE_INFOPLIST_FILE': 'YES', 'INFOPLIST_FILE': WATCH_TARGET + '/Info.plist',

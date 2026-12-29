@@ -21,7 +21,7 @@ sys.path.insert(0, str(NEXT))
 spec = importlib.util.spec_from_file_location('next_iphone', NEXT / 'iphone.py')
 iphone = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(iphone)
-from ios_prepare import prepare_info, prepare_scheme
+from ios_prepare import configure_watch, prepare_info, prepare_scheme
 from dev_harness.server_presets import CHILD_ENV, FILE_ENV, HANDOFF_FIELDS
 sys.path.remove(str(NEXT))
 
@@ -220,6 +220,27 @@ def test_cv1_mute_and_stop_fence_queued_notifications(tmp_path):
     subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), NEXT / 'ios/CV1Protocol.swift',
                     main, '-o', program], check=True)
     subprocess.run([program], check=True)
+
+
+def test_companion_does_not_inherit_phone_only_architectures():
+    names = ['Debug-dev', 'Profile-dev', 'Release-dev']
+    objects = {
+        'product': {'path': 'upstream.app'},
+        'sources': {'isa': 'PBXFileSystemSynchronizedRootGroup'},
+        'generated': {'path': 'Flutter/Generated.xcconfig'},
+        'configs': {'buildConfigurations': names},
+        **{name: {'name': name} for name in names},
+    }
+    target = {'buildConfigurationList': 'configs', 'productReference': 'product',
+              'fileSystemSynchronizedGroups': ['sources'], 'buildPhases': []}
+    configure_watch(objects, target)
+    for name in names:
+        settings = objects[name]['buildSettings']
+        assert settings['SDKROOT'] == 'watchos'
+        assert settings['ARCHS'] == '$(ARCHS_STANDARD)'
+        assert settings['SUPPORTED_PLATFORMS'].split() == ['watchos', 'watchsimulator']
+        assert settings['INFOPLIST_KEY_WKCompanionAppBundleIdentifier'] == iphone.BUNDLE
+        assert objects[name]['baseConfigurationReference'] == 'generated'
 
 
 def test_scheme_builds_the_runner_it_launches(tmp_path):
