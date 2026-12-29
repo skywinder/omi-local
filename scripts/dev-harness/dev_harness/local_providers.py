@@ -554,7 +554,7 @@ class Registry:
                         result = probe(self.cfg, selected, key=self.key(selected))
                         if result['state'] not in {'ready', 'available'}:
                             raise SettingsError(result['message'], status=409)
-                    publish()
+                    self._publish_prepared(publish)
             except Exception:
                 # Preparation can publish before verifying the backend bootstrap.
                 # Restore the effective selection while preserving the saved draft.
@@ -562,6 +562,21 @@ class Registry:
                     atomic_json(self.path, original)
                 raise
         return self.read()
+
+    def _publish_prepared(self, publish):
+        # A paired caller can disconnect while a non-Live model is being probed.
+        # Check the backend again and exclude relay sessions for the atomic publish.
+        from .config import PAIRED_TRANSPORTS
+        if getattr(self.cfg, 'local_transport', None) not in PAIRED_TRANSPORTS:
+            return publish()
+        from .local_provider_relay import RelayError, session_gate
+        from .local_stt_services import ServiceError, _capture_status
+        try:
+            _capture_status(self.cfg)
+            with session_gate(self.cfg, exclusive=True):
+                publish()
+        except (ServiceError, RelayError) as error:
+            raise SettingsError('Check the recording status before changing providers.', status=409) from error
 
     def delete(self, profile_id, revision):
         with self._edit(revision) as state:

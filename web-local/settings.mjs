@@ -346,7 +346,8 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     const versioned = report.configuration_revision != null;
     if (versioned && report.configuration_revision !== profile.configuration_revision) return '';
     const summary = profile.stage === 'summary';
-    const automatic = summary && !profile.settings.model && versioned;
+    const automatic = summary && !profile.settings.model;
+    if (automatic && !versioned) return '';
     if (!automatic && report.name !== profile.name && !(summary && report.name === profile.settings.model)) return '';
     return report.status;
   }
@@ -483,8 +484,8 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       const test = button('Test connection', () => operation(async () => {
         clearCheck();
         updateHealth();
-        checked = await request('/probe', draftPayload(profile));
         checkedAfter = availability?.checked_at ?? -1;
+        checked = await request('/probe', draftPayload(profile));
         expiry = setTimeout(() => { clearCheck(); updateHealth(); }, 180000);
         expiry.unref?.();
         state.checkTimers.add(expiry);

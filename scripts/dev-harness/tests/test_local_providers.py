@@ -579,6 +579,33 @@ def test_saved_managed_live_check_only_looks_up_health(cfg, monkeypatch):
     assert paths == ['/health'] and Registry(cfg).read() == state
 
 
+def test_paired_non_live_switch_rechecks_idle_after_preparation_before_publication(cfg, monkeypatch):
+    from dev_harness import local_provider_probe, local_provider_relay, local_stt_services
+    cfg.local_transport = 'tailscale'
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    change = {'revision': saved['revision'], 'stage': 'summary', 'id': saved['profiles'][-1]['id']}
+    events = []
+
+    def ready(*args, **kwargs):
+        events.append('prepared')
+        return {'state': 'ready'}
+
+    def busy(_cfg):
+        events.append('busy')
+        raise local_stt_services.ServiceError('Recording started during preparation')
+
+    monkeypatch.setattr(local_provider_probe, 'probe', ready)
+    monkeypatch.setattr(local_stt_services, '_capture_status', busy)
+    assert phone_request(cfg, '/activate', payload=change)[0] == 409
+    assert events == ['prepared', 'busy'] and registry.read() == saved
+    monkeypatch.setattr(local_stt_services, '_capture_status', lambda _: {'capture': {'state': 'idle'}})
+    with local_provider_relay.session_gate(cfg):
+        assert phone_request(cfg, '/activate', payload=change)[0] == 409
+    assert registry.read() == saved
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+
+
 def test_saved_network_probe_uses_only_the_revisioned_card_and_never_activates(cfg, monkeypatch):
     from dev_harness import local_provider_probe
     registry = Registry(cfg)

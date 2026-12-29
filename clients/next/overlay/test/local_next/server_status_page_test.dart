@@ -12,22 +12,25 @@ class _StatusPair extends PairedLibrary {
 
   final bool inheritsSummary;
   String sttName = 'Profile';
-  int? summaryRevision;
+  int summaryRevision = 4;
   bool registryOffline = false;
+  bool legacyParakeet = false;
   final pending = <Completer<LocalRuntimeStatus?>>[];
 
   @override
   Future<Map<String, dynamic>> readProcessing() async => registryOffline
       ? throw LibraryFailure.unavailable
       : {
-          'revision': 1,
+          'revision': legacyParakeet ? 0 : 1,
           'profiles': [
             {'id': 'stt', 'stage': 'stt', 'name': 'Profile', 'kind': 'openai-compatible'},
             {'id': 'other', 'stage': 'stt', 'name': 'Another model', 'kind': 'openai-compatible'},
             {'id': 'summary', 'stage': 'summary', 'name': 'Summary', 'kind': 'openai-compatible'},
           ],
           'effective': {
-            'live': {'id': 'live', 'stage': 'live', 'name': 'Remote', 'kind': 'external', 'configuration_revision': 2},
+            'live': legacyParakeet
+                ? {'id': 'local-parakeet-live', 'stage': 'live', 'name': 'On this Mac', 'kind': 'parakeet-local'}
+                : {'id': 'live', 'stage': 'live', 'name': 'Remote', 'kind': 'external', 'configuration_revision': 2},
             'stt': {
               'id': 'stt',
               'stage': 'stt',
@@ -40,7 +43,7 @@ class _StatusPair extends PairedLibrary {
               'id': 'summary',
               'stage': 'summary',
               'name': 'Summary',
-              if (summaryRevision != null) 'configuration_revision': summaryRevision,
+              'configuration_revision': summaryRevision,
               'kind': 'openai-compatible',
               'settings': {if (!inheritsSummary) 'model': 'text-model'},
             },
@@ -50,7 +53,7 @@ class _StatusPair extends PairedLibrary {
               'name': inheritsSummary ? 'Summary' : 'Translator',
               'kind': 'openai-compatible',
               if (inheritsSummary) 'inherited_from': 'summary',
-              if (inheritsSummary && summaryRevision != null) 'configuration_revision': summaryRevision,
+              if (inheritsSummary) 'configuration_revision': summaryRevision,
               'settings': {if (!inheritsSummary) 'model': 'separate-translator'},
             },
           },
@@ -82,7 +85,7 @@ const _idle = LocalRuntimeStatus(
   framesReceived: 0,
   liveTranscriptState: LocalLiveTranscriptState.disabled,
   transcriptUpdates: 0,
-  stages: {'summary': LocalStageStatus(state: LocalStageState.unavailable, name: 'Summary')},
+  stages: {'summary': LocalStageStatus(state: LocalStageState.unavailable, name: 'Summary', configurationRevision: 4)},
 );
 
 void main() {
@@ -140,6 +143,29 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('the default local Parakeet worker can be ready before the registry exists', (tester) async {
+    final library = _StatusPair()..legacyParakeet = true;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    library.pending.single.complete(
+      const LocalRuntimeStatus(
+        captureState: LocalCaptureState.idle,
+        audioSeconds: 0,
+        framesReceived: 0,
+        liveTranscriptState: LocalLiveTranscriptState.ready,
+        transcriptUpdates: 0,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-live'))).icon, Icons.check_circle);
+  });
+
   testWidgets('an idle relay cannot certify an unavailable or unverified remote Live service', (tester) async {
     final library = _StatusPair();
     addTearDown(library.close);
@@ -150,11 +176,14 @@ void main() {
         home: NextServerStatusPage(library: library, serverName: 'Test server'),
       ),
     );
-    for (final (state, revision, icon) in [
-      (LocalStageState.unavailable, 2, Icons.error),
-      (LocalStageState.ready, 1, Icons.help_outline),
-      (LocalStageState.available, 2, Icons.info_outline),
-      (LocalStageState.ready, 2, Icons.check_circle),
+    final first = DateTime(2026, 1, 1);
+    for (final (state, revision, icon, offset) in [
+      (LocalStageState.unavailable, null, Icons.help_outline, 0),
+      (LocalStageState.unavailable, null, Icons.error, 60),
+      (LocalStageState.unavailable, 2, Icons.error, 120),
+      (LocalStageState.ready, 1, Icons.help_outline, 180),
+      (LocalStageState.available, 2, Icons.info_outline, 240),
+      (LocalStageState.ready, 2, Icons.check_circle, 300),
     ]) {
       library.pending.last.complete(
         LocalRuntimeStatus(
@@ -163,6 +192,7 @@ void main() {
           framesReceived: 0,
           liveTranscriptState: LocalLiveTranscriptState.ready,
           transcriptUpdates: 0,
+          stagesCheckedAt: first.add(Duration(seconds: offset)),
           stages: {'live': LocalStageStatus(state: state, configurationRevision: revision, name: 'Remote')},
         ),
       );
@@ -206,7 +236,7 @@ void main() {
     testWidgets('translation displays the applicable model and provider status (inherited: $inherited)', (
       tester,
     ) async {
-      final library = _StatusPair(inheritsSummary: inherited)..summaryRevision = 4;
+      final library = _StatusPair(inheritsSummary: inherited);
       addTearDown(library.close);
       await tester.pumpWidget(
         MaterialApp(
@@ -265,6 +295,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('previous-auto-model'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    library.pending.last.complete(
+      const LocalRuntimeStatus(
+        captureState: LocalCaptureState.idle,
+        audioSeconds: 0,
+        framesReceived: 0,
+        liveTranscriptState: LocalLiveTranscriptState.ready,
+        transcriptUpdates: 0,
+        stages: {'summary': LocalStageStatus(state: LocalStageState.ready, name: 'Summary')},
+      ),
+    );
+    await tester.pumpAndSettle();
     for (final stage in ['summary', 'translation']) {
       expect(tester.widget<Icon>(find.byKey(ValueKey('next-server-status-$stage'))).icon, Icons.help_outline);
     }

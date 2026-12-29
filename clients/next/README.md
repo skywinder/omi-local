@@ -287,8 +287,10 @@ screen shows active profiles and the time of the server's last background check.
 Tap a service to open its stage. Both Live rows open the Live profile.
 Finished transcripts use separate speech and speaker services. An idle Live relay also needs
 a matching service check to show readiness. A stale report or a different
-reported configuration leaves readiness unknown. If lookup of the active
-profiles fails, fresh observations remain visible with a warning. A dedicated
+reported configuration leaves readiness unknown. On older servers without
+versioned observations, a changed card waits for the next background check.
+An automatic summary needs a matching revision to identify its loaded model.
+If lookup of the active profiles fails, fresh observations remain visible with a warning. A dedicated
 translator needs a server that reports its status. Inherited translation can
 use the summary status on older servers.
 

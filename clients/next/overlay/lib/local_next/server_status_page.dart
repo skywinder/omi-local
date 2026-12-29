@@ -47,6 +47,7 @@ class NextServerStatusPanel extends StatefulWidget {
 class _NextServerStatusPanelState extends State<NextServerStatusPanel> with WidgetsBindingObserver {
   LocalRuntimeStatus? _status;
   NextProcessingSettings? _settings;
+  DateTime? _firstReportAt;
   Object? _error;
   Timer? _timer;
   bool _visible = false, _foreground = false, _loading = false, _unsupported = false;
@@ -77,6 +78,7 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     if (widget.library == oldWidget.library) return;
     _status = null;
     _settings = null;
+    _firstReportAt = null;
     _error = null;
     _unsupported = false;
     _resetPoll();
@@ -111,6 +113,8 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
       final models = await modelRead;
       if (_canRead && generation == _generation) {
         setState(() {
+          if (models?.revision != _settings?.revision) _firstReportAt = null;
+          _firstReportAt ??= status?.stagesCheckedAt;
           _status = status;
           _settings = models;
           _error = null;
@@ -163,7 +167,15 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     // An automatic summary reports the loaded model in place of the card name.
     final auto = (stage == NextProcessingStage.summary || inherited) && active.model == null;
     // A loaded model name alone cannot identify the profile on pre-revision servers.
-    if (auto && entry.configurationRevision == null && entry.name != active.name) return null;
+    if (entry.configurationRevision == null) {
+      if (auto) return null;
+      // On legacy servers wait for the next check after seeing a new registry
+      // revision. A URL can have changed without a change to the card's name.
+      if (active.configurationRevision != null) {
+        final first = _firstReportAt;
+        if (first == null || status.stagesCheckedAt?.isAfter(first) != true) return null;
+      }
+    }
     if (entry.name != null &&
         entry.name != active.name &&
         !(auto || (stage.usesTextModel && entry.name == active.model))) {
@@ -249,6 +261,10 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     final liveReport = _observation(NextProcessingStage.live);
     final liveState = switch (live) {
       LocalLiveTranscriptState.streaming => 1,
+      // Before the first save the local worker has no registry monitor.
+      LocalLiveTranscriptState.ready
+          when _settings?.revision == 0 && liveProfile?.kind == 'parakeet-local' && status!.stages.isEmpty =>
+        1,
       // An idle relay answers ready even if its recognizer is offline.
       LocalLiveTranscriptState.ready when liveProfile != null || _settings == null => providerState(liveReport),
       LocalLiveTranscriptState.ready => _settings!.supports(NextProcessingStage.live) ? 0 : 1,

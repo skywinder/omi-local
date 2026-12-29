@@ -355,7 +355,7 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
                 ),
               ),
               if (changed)
-                for (final message in [pendingLabel, if (blocked) 'processingBlocked'])
+                for (final message in [pendingLabel, if (widget.isRecording() && !_busy) 'processingBlocked'])
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Text(

@@ -208,6 +208,11 @@ or when a newer matching observation arrives. If a new STT service conflicts
 with built-in diarization, switch to separate speaker labeling or turn it off
 before applying STT again.
 
+For non-Live profile changes on paired transports, the harness rechecks
+backend capture after preparation and excludes active relay sessions during
+publication. A phone can still record offline without a server connection.
+After losing an Apply response, refresh the active choice before retrying.
+
 ## Summarization
 
 The summary card takes an OpenAI-compatible base URL ending in `/v1` and a model.

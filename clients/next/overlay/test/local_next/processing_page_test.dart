@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -269,6 +271,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Active · Edited'), findsOneWidget);
     expect(apply, findsNothing);
+  });
+
+  testWidgets('an in-flight Apply cannot be mistaken for a recording', (tester) async {
+    final recording = ValueNotifier(false);
+    addTearDown(recording.dispose);
+    var held = false;
+    final pending = Completer<Map<String, dynamic>>();
+    final client = NextProcessingClient(
+      read: () async => _state(),
+      permitsActivation: () => !held,
+      activatePrepared: (_) {
+        held = true;
+        return pending.future;
+      },
+    );
+    await _open(tester, client, recording);
+    await _selectLive(tester);
+    await tester.tap(find.byKey(const ValueKey('next-live-confirm')));
+    await tester.pump();
+    expect(held, isTrue);
+    expect(find.textContaining('locked during capture'), findsNothing);
+    held = false;
+    pending.complete(_state(revision: 8, switched: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Active · Live secondary'), findsOneWidget);
   });
 
   testWidgets('prepared selection remains a draft until recording stops and the owner explicitly confirms', (

@@ -433,6 +433,22 @@ test('manual checks yield to newer observations, expire and clear on reload', as
   assert.equal(status(), 'Connection not tested');
 });
 
+test('a slow manual check does not overwrite an observation received while it was running', async t => {
+  const ui = dom(t), state = serverState();
+  let finish;
+  const settings = mountSettings(ui.root, {request: async path => path === '/probe'
+    ? new Promise(resolve => { finish = resolve; }) : structuredClone(state)});
+  await settings.show();
+  const report = {stale: false, checked_at: 100,
+    summary: {status: 'ready', kind: 'openai-compatible', name: 'Local model'}};
+  settings.updateAvailability(report);
+  const pending = ui.click('Test connection');
+  settings.updateAvailability({stale: false, checked_at: 101, summary: {...report.summary, status: 'unavailable'}});
+  finish({state: 'ready'});
+  await pending;
+  assert.equal(ui.category('summary').querySelector('.provider-health').textContent, 'Unavailable');
+});
+
 test('automatic summary can report the loaded model for the applied revision', async t => {
   const ui = dom(t), state = serverState();
   delete state.profiles[0].settings.model;
