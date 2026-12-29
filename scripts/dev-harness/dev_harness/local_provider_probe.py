@@ -62,8 +62,10 @@ def probe(cfg, profile, *, key='', models=False):
         if stage == 'live':
             base = transport.validate_url(settings['url'], websocket=True)
             parsed = urlsplit(base)
+            # WLK's paired /asr/omi socket shares /health with /asr and Live tuning.
+            prefix = '' if parsed.path == '/asr/omi' else parsed.path.rsplit('/', 1)[0]
             endpoint = urlunsplit(('https' if parsed.scheme == 'wss' else 'http', parsed.netloc,
-                                  parsed.path.rsplit('/', 1)[0] + '/health', '', ''))
+                                  prefix + '/health', '', ''))
         else:
             base = transport.validate_url(settings['base_url'])
             endpoint = base + '/ready'

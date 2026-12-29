@@ -529,9 +529,52 @@ def test_phone_can_select_prepared_engines_but_never_edit_host_execution(cfg, mo
     assert '/synthetic/private' not in json.dumps(public)
     assert phone_request(cfg, '/save', payload={'revision': 1, 'profile': native})[0] == 403
     assert phone_request(cfg, '/probe', payload={'profile': native})[0] == 403
+    assert not public['profiles'][-1]['can_probe_saved']
+    assert phone_request(cfg, '/probe', payload={'revision': 1, 'id': native['id']})[0] == 403
     assert phone_request(cfg, '/profiles/' + native['id'], method='DELETE', payload={'revision': 1})[0] == 403
     status, selected = phone_request(cfg, '/activate', payload={'revision': 1, 'stage': 'stt', 'id': native['id']})
     assert status == 200 and selected['active']['stt'] == native['id']
+
+
+def test_saved_network_probe_uses_only_the_revisioned_card_and_never_activates(cfg, monkeypatch):
+    from dev_harness import local_provider_probe
+    registry = Registry(cfg)
+    live = {'name': 'Paired Live', 'stage': 'live', 'kind': 'external',
+            'settings': {'url': 'wss://live.example/asr/omi', 'preview_mode': 'draft'}}
+    stt = {'name': 'Second recognizer', 'stage': 'stt', 'kind': 'openai-compatible',
+           'settings': {'provider_url': 'https://speech.example/v1', 'model': 'speech', 'runtime_revision': 'v2'}}
+    for revision, profile in enumerate([live, stt]):
+        saved = registry.save({'revision': revision, 'profile': profile, 'api_key': 'synthetic'})
+    seen = []
+
+    def respond(request):
+        assert request.method == 'GET' and not request.content
+        assert request.headers['authorization'] == 'Bearer synthetic'
+        seen.append(request.url.path)
+        if request.url.path == '/health':
+            return httpx.Response(200, json={'ready': False})
+        return httpx.Response(200, json={'data': [{'id': 'speech'}]})
+
+    def client(*, key, timeout):
+        return httpx.Client(transport=httpx.MockTransport(respond), headers={'Authorization': 'Bearer ' + key})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client', client)
+    status, public = phone_request(cfg, method='GET')
+    assert status == 200
+    for card, expected in zip(public['profiles'][-2:], ['unavailable', 'ready']):
+        assert card['can_probe_saved'] and not card['can_edit']
+        payload = {'revision': public['revision'], 'id': card['id']}
+        assert phone_request(cfg, '/probe', payload={**payload, 'revision': 1})[0] == 409
+        assert phone_request(cfg, '/probe', payload={**payload, 'api_key': 'other'})[0] == 403
+        assert phone_request(cfg, '/save', payload={'revision': 2, 'profile': card})[0] == 403
+        status, result = phone_request(cfg, '/probe', payload=payload)
+        assert status == 200 and result['state'] == expected and 'synthetic' not in json.dumps(result)
+    assert Settings(cfg).dispatch('POST', '/api/settings/probe', {'profile': saved['profiles'][-2]})['state'] == 'unavailable'
+    assert seen == ['/health', '/v1/models', '/health']
+    assert registry.read() == saved
+    live['settings']['preview_mode'] = 'invalid'
+    with pytest.raises(SettingsError):
+        registry.save({'revision': 2, 'profile': live})
 
 
 def test_phone_external_live_cannot_install_or_replace_managed_diarization(cfg):

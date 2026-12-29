@@ -27,7 +27,7 @@ ENGINE_FIELDS = {'provider_url', 'model', 'language', 'compute_type', 'batch_siz
                  'library_path', 'assets_path', 'runtime_revision', 'device', 'chunk_duration',
                  'overlap_duration', 'diarization_model'}
 SPEAKER_FIELDS = {'speaker_model', 'speaker_python', 'speaker_cache', 'speaker_device', 'speaker_threads', 'speaker_count', 'speaker_revision'}
-LIVE_FIELDS = {'url', 'python', 'model_dir', 'chunk_seconds', 'language', 'diarization'}
+LIVE_FIELDS = {'url', 'python', 'model_dir', 'chunk_seconds', 'language', 'diarization', 'preview_mode'}
 NAME_LIMIT = 100
 DEFAULT_SUMMARY_TEMPLATE = {
     'id': 'standard',
@@ -165,6 +165,8 @@ def validate_profile(value, *, models=False):
             raise SettingsError('The selected engine does not support this language.', field='language')
     elif stage == 'live':
         data['url'] = endpoint(data, 'url', websocket=True)
+        if data.get('preview_mode', 'draft') not in {'draft', 'stable'}:
+            raise SettingsError('Select a text mode.', field='preview_mode')
         if kind == 'parakeet-local':
             from urllib.parse import urlsplit
             parsed = urlsplit(data['url'])
@@ -364,6 +366,15 @@ class Registry:
             raise SettingsError('Unknown processing stage.')
         state = self._load()
         return self._translation(state) if stage == 'translation' else deepcopy(self._summary_policy(state['effective'].get(stage)))
+
+    def saved_profile(self, profile_id, revision):
+        """Read one version of the saved card without locking out profile changes during a probe."""
+        state = self._load()
+        if type(revision) is int and state['revision'] == revision and isinstance(profile_id, str):
+            for profile in state['profiles']:
+                if profile['id'] == profile_id:
+                    return self._summary_policy(profile)
+        raise SettingsError('Settings changed. Refresh the page.', status=409)
 
     def pipeline(self):
         state = self._load()

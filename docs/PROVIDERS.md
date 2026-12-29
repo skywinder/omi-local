@@ -4,8 +4,10 @@ For containers on Mac CPU or Linux/WSL2 NVIDIA, see [Docker](DOCKER.md).
 To replace the Docker stack's built-in STT with a server you already run, see
 [External STT server](DOCKER.md#external-stt-server-instead-of-the-built-in-container).
 
-On iPhone open **Settings → Local Mac → Transcription · Diarization** after
-pairing with your Omi server. In the web library open **Settings**. Both edit the
+In Next on iPhone or Android open **Settings and diagnostics → Processing** after
+pairing with your Omi server. **Server status** also opens individual stages.
+In the original iPhone client open **Settings → Local Mac → Transcription · Diarization**.
+In the web library open **Settings → Providers**. These clients edit the
 same server registry: each stage has saved profiles and one selected provider.
 The Local Mac address selects the Omi server that stores recordings; processing
 profiles select the engines that server calls. Switching an Omi server also
@@ -31,8 +33,8 @@ unavailable, the transcript is still published and can be backfilled later.
 
 | Where | What to do |
 |---|---|
-| iPhone | Select a profile under Live, finished transcription, or finished diarization, then **Confirm**. **Add** creates a server profile; **Edit** changes its URL, model and optional API key. |
-| Next on an updated server | **Processing** also supports summary and translation. **Save** stores a draft and **Apply** switches the active profile. |
+| Original iPhone client | Select a profile under Live, finished transcription, or finished diarization, then **Confirm**. **Add** creates a server profile. **Edit** changes its URL, model and optional API key. |
+| Next on iOS and Android | **Check** tests a saved profile independently of the radio selection. **Save** stores a draft and **Apply** switches the active profile. Use **Off → Apply** where available. |
 | Web library | Open **Settings → Providers**, scroll to a processing category and choose **Use provider** in its list. The active row shows the latest reported availability when the server has a matching check. **Edit** opens the form below that provider, and **Test connection** checks reachability from Omi. |
 | Config / terminal | Export, edit and save profile JSON, then run `providers use`; commands below. |
 
@@ -190,6 +192,16 @@ The phone calls authenticated `/v1/local/processing` routes. The backend forward
 only to the fixed loopback library URL generated as `OMI_LOCAL_PROCESSING_URL` by
 the harness; remote destinations and keys remain in the harness. Do not expose
 the library's internal `/api/processing` endpoint or emulators to the network.
+
+For network profiles advertising `can_probe_saved`, Next posts just `id` and
+`revision` to the existing `/probe` operation. The harness looks up the saved
+card and key at that registry revision, including for selection-only adapters.
+Host executable profiles stay outside this operation. Older servers keep
+the existing editable draft check. A mismatch requires a refresh.
+The background report in `/v1/local/status` includes translation and the
+configuration revision when available. A probe reporting `available` confirms
+a response only. `ready` requires positive evidence such as a matching model
+catalogue entry. Reports older than three minutes are stale.
 
 ## Summarization
 

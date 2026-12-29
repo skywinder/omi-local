@@ -444,6 +444,10 @@ test('all provider categories share one view and only matching active rows inher
   settings.updateAvailability(report);
   assert.equal(health[0].textContent, 'Available');
   assert.equal(health[1].textContent, 'Connection not tested');
+  settings.updateAvailability({...report, summary: {...report.summary, status: 'available'}});
+  assert.equal(health[0].textContent, 'Server responded');
+  settings.updateAvailability({...report, summary: {...report.summary, configuration_revision: 999}});
+  assert.equal(health[0].textContent, 'Connection not tested');
   ui.click('Edit', 'summary');
   const draft = ui.input('name', 'Unsaved name');
   settings.updateAvailability({...report, stale: true});

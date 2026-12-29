@@ -15,7 +15,7 @@ from .local_stt import atomic_json
 FILE_NAME = 'provider-health.json'
 INTERVAL_SECONDS = 60
 REMOTE_KINDS = {'openai-compatible', 'mycelia', 'external', 'whisperlivekit'}
-STATES = {'ready': 'ready', 'available': 'ready', 'unavailable': 'unavailable', 'misconfigured': 'misconfigured'}
+STATES = {'ready': 'ready', 'available': 'available', 'unavailable': 'unavailable', 'misconfigured': 'misconfigured'}
 
 
 def path(cfg):
@@ -32,8 +32,10 @@ def collect(cfg, *, probe=default_probe, now=None):
                 stages[stage] = {'status': 'disabled'}
                 continue
             entry = {'kind': snapshot['kind'], 'name': snapshot['name']}
+            if 'configuration_revision' in snapshot:
+                entry['configuration_revision'] = snapshot['configuration_revision']
             if stage == 'summary':
-                entry.update(profile_id=snapshot['id'], configuration_revision=snapshot.get('configuration_revision'))
+                entry['profile_id'] = snapshot['id']
             if snapshot['kind'] not in REMOTE_KINDS:
                 # Local engines are validated by the worker's own preflight at start.
                 stages[stage] = {'status': 'ready', **entry}
@@ -58,7 +60,8 @@ def _ready_summary_observation(cfg, profile):
     try:
         report = read_json(path(cfg), {})
         entry = report['stages']['summary']
-        if (entry['status'] == 'ready'
+        # Keep backfill eligibility for reachable providers without a model catalogue.
+        if (entry['status'] in ('ready', 'available')
                 and entry.get('profile_id') == profile['id']
                 and entry.get('configuration_revision') == profile.get('configuration_revision')
                 and 0 <= time.time() - report['checked_at'] <= 3 * INTERVAL_SECONDS):

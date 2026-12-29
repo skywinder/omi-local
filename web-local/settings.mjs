@@ -347,6 +347,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     const report = availability[profile.stage];
     const matches = report?.name === profile.name || (profile.stage === 'summary' && report?.name === profile.settings.model);
     if (!report || report.kind !== profile.kind || !matches) return '';
+    if (report.configuration_revision != null && report.configuration_revision !== profile.configuration_revision) return '';
     return report.status;
   }
 
@@ -462,7 +463,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
         const observed = active ? observedStatus(profile) : '';
         const status = checked?.state || observed;
         setLabel(label, checked ? resultLabels[status] || 'Test complete'
-          : ({ready: 'Available', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested'));
+          : ({ready: 'Available', available: 'Server responded', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested'));
         health.dataset.tone = !status ? 'muted' : ['ready', 'available'].includes(status) ? 'ready' : 'attention';
         setLabel(hint, health.dataset.tone === 'attention' ? checked?.message || '' : '');
         hint.hidden = !hint.textContent;
