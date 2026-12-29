@@ -47,13 +47,138 @@ Future<void> _open(WidgetTester tester, NextProcessingClient client, ValueNotifi
 }
 
 Future<void> _selectLive(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('next-live-7')));
-  await tester.pumpAndSettle();
   await tester.tap(find.text('Live secondary').last);
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets('checks inactive cards without selecting or saving, expires evidence and applies Off and back', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final recording = ValueNotifier(true);
+    addTearDown(recording.dispose);
+    final primary = {..._profile('a', 'live', 'Current', 1), 'can_probe_saved': true};
+    final other = {..._profile('b', 'live', 'Candidate', 2), 'can_probe_saved': true};
+    final legacy = {
+      ..._profile('c', 'live', 'Editable', 3),
+      'can_edit': true,
+      'settings': {'url': 'wss://test.example/asr'},
+      'has_key': true,
+    };
+    final cards = [primary, other, legacy];
+    var revision = 5;
+    String? applied = 'a';
+    final checks = <Map<String, dynamic>>[];
+    final changes = <String?>[];
+    Map<String, dynamic> read() => {
+      'profiles': cards,
+      'revision': revision,
+      'effective': {'live': cards.where((p) => p['id'] == applied).firstOrNull},
+    };
+    final client = NextProcessingClient(
+      read: () async => read(),
+      activatePrepared: (body) async {
+        expect(body['revision'], revision++);
+        changes.add(applied = body['id'] as String?);
+        return read();
+      },
+      draftRequest: (op, body, id) async {
+        expect(op, NextDraftOperation.probe);
+        checks.add(body);
+        return {
+          'state': body.containsKey('profile') ? 'unavailable' : 'ready',
+          'latency_ms': 14,
+          'message': 'internal response must stay private',
+        };
+      },
+    );
+    await _open(tester, client, recording);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final apply = find.byKey(const ValueKey('next-live-confirm'));
+    await tap(find.byKey(const ValueKey('next-probe-b')));
+    expect(checks.single, {'id': 'b', 'revision': 5});
+    expect(find.textContaining('Ready · 14 ms'), findsOneWidget);
+    expect(apply, findsNothing);
+    await tap(find.byKey(const ValueKey('next-probe-c')));
+    expect(checks.last.keys, ['profile']);
+    expect(checks.last['profile']['id'], 'c');
+    expect(find.textContaining('Server unavailable'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+    expect(find.text('Active · Current'), findsOneWidget);
+    expect(changes, isEmpty);
+    await tester.pump(const Duration(minutes: 3));
+    expect(find.textContaining('14 ms'), findsNothing);
+    await tap(find.text('Candidate'));
+    expect(find.textContaining('locked during capture'), findsOneWidget);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    recording.value = false;
+    await tester.pumpAndSettle();
+    await tap(apply);
+    expect(find.text('Active · Candidate'), findsOneWidget);
+    await tap(find.text('Off'));
+    expect(find.textContaining('Live text will stop'), findsOneWidget);
+    await tap(apply);
+    expect(find.text('Active · Off'), findsOneWidget);
+    await tap(find.text('Current'));
+    await tap(apply);
+    expect(find.text('Active · Current'), findsOneWidget);
+    expect(changes, ['b', null, 'a']);
+  });
+
+  testWidgets('long Russian choices remain reachable at double text size and stale checks require refresh', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final profile = {
+      ..._profile('test', 'live', 'Распознавание русской речи с разделением голосов участников', 1),
+      'can_probe_saved': true,
+    };
+    final client = NextProcessingClient(
+      read: () async => {
+        'profiles': [profile],
+        'revision': 4,
+        'effective': {'live': null},
+      },
+      activatePrepared: (_) => throw StateError('Unexpected write'),
+      draftRequest: (operation, body, id) async => throw NextProcessingFailure.conflict,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        locale: const Locale('ru'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: LocalNextProcessingPage(client: client, serverLabel: 'Тестовый сервер', isRecording: () => false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final check = find.text('Проверить');
+    await tester.scrollUntilVisible(check.hitTestable(), 220);
+    await tester.pumpAndSettle();
+    expect(check.hitTestable(), findsOneWidget);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Настройки изменились'), findsOneWidget);
+    expect(check, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shared summary templates can be created with an explicit default and saved against their revision', (
     tester,
   ) async {

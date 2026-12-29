@@ -115,6 +115,10 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
     widget.library.ownerChange.attachCapture(_captureBusy);
     _setup = _initialize(widget.library, _previousRelease).whenComplete(() {
       _initialized = true;
+      if (!_closed) {
+        final inputs = _inputs;
+        widget.library.ownerChange.attachCapture(_captureBusy, changes: inputs?.captureChanges);
+      }
     });
   }
 
@@ -385,6 +389,7 @@ class NextCaptureInputs extends ChangeNotifier {
   bool get switching => _transition != null;
   bool get isRecording => phone.active || phone.busy || cv1.active;
   bool get hasCaptureInProgress => switching || isRecording || cv1.sealing || connection.calibrating;
+  Listenable get captureChanges => Listenable.merge([this, phone, cv1, connection]);
   bool get canChangeSpeechMode =>
       permitsNewRecording &&
       !switching &&
@@ -852,7 +857,7 @@ class LocalNextCaptureControls extends StatelessWidget {
 
   void openSettings(BuildContext context, PairedLibrary library, {VoidCallback? openOfflineRecordings}) {
     if (!inputs.hasCaptureInProgress) unawaited(inputs.connection.sampleDiagnostics());
-    final capture = Listenable.merge([inputs, inputs.phone, inputs.cv1, inputs.ownerChange]);
+    final capture = Listenable.merge([inputs.captureChanges, inputs.ownerChange]);
     var gesture = doubleTap;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -871,7 +876,7 @@ class LocalNextCaptureControls extends StatelessWidget {
             appBar: AppBar(title: Text(pairedSettingsLabel(context, 'nextMobileSettings'))),
             body: StatefulBuilder(
               builder: (context, refresh) => ListenableBuilder(
-                listenable: Listenable.merge([capture, link, journal]),
+                listenable: Listenable.merge([capture, journal]),
                 builder: (context, _) => ListView(
                   padding: EdgeInsets.fromLTRB(16, 4, 16, 24 + MediaQuery.paddingOf(context).bottom),
                   children: [

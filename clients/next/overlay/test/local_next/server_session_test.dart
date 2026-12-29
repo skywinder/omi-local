@@ -31,7 +31,13 @@ class _Pair extends PairedLibrary {
     'revision': 0,
     'profiles': [],
     'effective': {
-      'summary': {'name': 'Text provider', 'settings': {}},
+      'summary': {
+        'id': 'summary',
+        'stage': 'summary',
+        'kind': 'openai-compatible',
+        'name': 'Text provider',
+        'settings': {},
+      },
     },
   };
 

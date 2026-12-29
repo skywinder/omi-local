@@ -57,14 +57,32 @@ class NextOwnerChangeGate extends ChangeNotifier {
   bool _held = false;
   bool _closed = false;
   bool Function()? _captureBusy;
+  Listenable? _changes;
+  bool _lastBusy = false;
 
   bool get permitsCapture => !_held && !_closed;
   bool get captureBusy => _captureBusy?.call() == true;
 
-  void attachCapture(bool Function() busy) => _captureBusy = busy;
+  void attachCapture(bool Function() busy, {Listenable? changes}) {
+    _changes?.removeListener(_captureChanged);
+    _captureBusy = busy;
+    _changes = changes;
+    _changes?.addListener(_captureChanged);
+    _captureChanged();
+  }
+
+  void _captureChanged() {
+    final busy = captureBusy;
+    if (busy == _lastBusy) return;
+    _lastBusy = busy;
+    notifyListeners();
+  }
 
   void detachCapture(bool Function() busy) {
-    if (_captureBusy == busy) _captureBusy = null;
+    if (_captureBusy != busy) return;
+    _changes?.removeListener(_captureChanged);
+    _changes = null;
+    _captureBusy = null;
   }
 
   bool tryHold() {
@@ -82,6 +100,8 @@ class NextOwnerChangeGate extends ChangeNotifier {
 
   void _close() {
     _closed = true;
+    _changes?.removeListener(_captureChanged);
+    _changes = null;
     _captureBusy = null;
   }
 }

@@ -231,6 +231,8 @@ class NextProcessingProfile {
     this.inheritedFrom,
     this.editableDraft,
     this.hasKey,
+    this.model,
+    this._probeById,
   );
 
   final String id;
@@ -242,6 +244,10 @@ class NextProcessingProfile {
   final NextProcessingDraft? editableDraft;
   bool get canEdit => editableDraft != null;
   final bool hasKey;
+  final String? model;
+  final bool _probeById;
+
+  bool get canProbe => _probeById || (canEdit && (!stage.listsModels || editableDraft!.model.isNotEmpty));
 
   factory NextProcessingProfile._parse(Map row, NextProcessingStage stage, {bool prepared = false}) {
     final id = row['id'], name = row['name'], kind = row['kind'], revision = row['configuration_revision'];
@@ -258,6 +264,10 @@ class NextProcessingProfile {
       throw NextProcessingFailure.unavailable;
     }
     final inherited = stage == NextProcessingStage.translation && row['inherited_from'] == 'summary';
+    final settings = row['settings'];
+    final model = settings is Map
+        ? settings[stage == NextProcessingStage.diarization ? 'speaker_model' : 'model']
+        : null;
     return NextProcessingProfile._(
       id,
       name.trim(),
@@ -267,6 +277,10 @@ class NextProcessingProfile {
       inherited ? NextProcessingStage.summary : null,
       prepared ? NextProcessingDraft._editable(row, stage) : null,
       row['has_key'] == true,
+      model is String && model.trim().isNotEmpty && model.length <= 256 && !model.runes.any((c) => c < 32)
+          ? model.trim()
+          : null,
+      prepared && row['can_probe_saved'] == true,
     );
   }
 }
@@ -429,6 +443,16 @@ class NextProcessingClient {
     bool clearKey = false,
   }) => _inspect(approved, draft, NextDraftOperation.probe, apiKey, clearKey);
 
+  Future<NextProcessingProbe> probeSaved(NextProcessingSettings approved, NextProcessingProfile profile) async {
+    _requireSnapshot(approved);
+    if (!approved.profiles.contains(profile) || !approved.allowsProfileControl(profile.stage)) {
+      throw NextProcessingFailure.invalid;
+    }
+    if (!profile.canProbe || _draftRequest == null) throw NextProcessingFailure.unsupported;
+    if (!profile._probeById) return probe(approved, profile.editableDraft!);
+    return _check(NextDraftOperation.probe, {'revision': approved.revision, 'id': profile.id});
+  }
+
   Future<NextProcessingProbe> models(
     NextProcessingSettings approved,
     NextProcessingDraft draft, {
@@ -444,6 +468,10 @@ class NextProcessingClient {
     bool clearKey,
   ) async {
     final payload = _draftPayload(approved, draft, operation, apiKey, clearKey);
+    return _check(operation, payload);
+  }
+
+  Future<NextProcessingProbe> _check(NextDraftOperation operation, Map<String, dynamic> payload) async {
     _writing = true;
     try {
       return NextProcessingProbe._parse(await _draftRequest!(operation, payload, null));

@@ -203,7 +203,8 @@ class _ServersPageState extends State<NextServersPage> {
                             ],
                           ),
                         ),
-                        if (_statusExpanded) NextServerStatusPanel(library: active),
+                        if (_statusExpanded)
+                          NextServerStatusPanel(key: ObjectKey(active), library: active, title: activeEntry.name),
                       ],
                     ),
                   ),

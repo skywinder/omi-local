@@ -4,15 +4,16 @@ enum LocalLiveTranscriptState { disabled, unavailable, ready, busy, streaming, f
 
 enum LocalDiarizationState { unknown, disabled, unavailable, ready, busy, pending, labeled, degraded, failed }
 
-enum LocalStageState { ready, unavailable, misconfigured, disabled, unknown }
+enum LocalStageState { ready, available, unavailable, misconfigured, disabled, unknown }
 
 /// Readiness of one server-side processing stage, as probed by the Mac harness.
 class LocalStageStatus {
-  const LocalStageStatus({required this.state, this.name, this.kind});
+  const LocalStageStatus({required this.state, this.name, this.kind, this.configurationRevision});
 
   final LocalStageState state;
   final String? name;
   final String? kind;
+  final int? configurationRevision;
 
   static const stageOrder = ['stt', 'diarization', 'live', 'summary'];
 
@@ -20,6 +21,7 @@ class LocalStageStatus {
     if (value is! Map<String, dynamic>) return null;
     final state = switch (value['status']) {
       'ready' => LocalStageState.ready,
+      'available' => LocalStageState.available,
       'unavailable' => LocalStageState.unavailable,
       'misconfigured' => LocalStageState.misconfigured,
       'disabled' => LocalStageState.disabled,
@@ -27,15 +29,25 @@ class LocalStageStatus {
     };
     String? text(Object? raw) =>
         raw is String && raw.trim().isNotEmpty ? raw.substring(0, raw.length.clamp(0, 100)) : null;
-    return LocalStageStatus(state: state, name: text(value['name']), kind: text(value['kind']));
+    final revision = value['configuration_revision'];
+    return LocalStageStatus(
+      state: state,
+      name: text(value['name']),
+      kind: text(value['kind']),
+      configurationRevision: revision is int && revision >= 0 ? revision : null,
+    );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is LocalStageStatus && other.state == state && other.name == name && other.kind == kind;
+      other is LocalStageStatus &&
+      other.state == state &&
+      other.name == name &&
+      other.kind == kind &&
+      other.configurationRevision == configurationRevision;
 
   @override
-  int get hashCode => Object.hash(state, name, kind);
+  int get hashCode => Object.hash(state, name, kind, configurationRevision);
 
   @override
   String toString() => 'LocalStageStatus($state, $name, $kind)';
@@ -53,6 +65,7 @@ class LocalRuntimeStatus {
     this.labeledSegments = 0,
     this.stages = const {},
     this.stagesStale = false,
+    this.stagesCheckedAt,
   });
 
   final LocalCaptureState captureState;
@@ -66,6 +79,7 @@ class LocalRuntimeStatus {
   /// Server-side stage readiness keyed by stage; empty when the Mac does not report it.
   final Map<String, LocalStageStatus> stages;
   final bool stagesStale;
+  final DateTime? stagesCheckedAt;
 
   factory LocalRuntimeStatus.fromJson(Object? value) {
     const invalid = FormatException('Invalid local runtime status');
@@ -125,8 +139,13 @@ class LocalRuntimeStatus {
     }
     final stages = <String, LocalStageStatus>{};
     final rawStages = value['stages'];
+    DateTime? checkedAt;
     if (rawStages is Map<String, dynamic>) {
-      for (final stage in LocalStageStatus.stageOrder) {
+      final seconds = rawStages['checked_at'];
+      if (seconds is int && seconds >= 0 && seconds <= 8640000000000) {
+        checkedAt = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+      }
+      for (final stage in [...LocalStageStatus.stageOrder, 'translation']) {
         final parsed = LocalStageStatus.fromJson(rawStages[stage]);
         if (parsed != null) stages[stage] = parsed;
       }
@@ -141,6 +160,7 @@ class LocalRuntimeStatus {
       labeledSegments: labeledSegments,
       stages: stages,
       stagesStale: rawStages is Map<String, dynamic> && rawStages['stale'] == true,
+      stagesCheckedAt: checkedAt,
     );
   }
 }

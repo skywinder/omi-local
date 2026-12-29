@@ -281,11 +281,14 @@ preset file at runtime.
 
 ## Server status
 
-Open **Server status** from the archive to see confirmed paired access, audio
+Open **Conversations → Settings and diagnostics → Server status** to see paired access, audio
 received by the server, Live transcription and Live diarization. The same
-screen shows final transcription, diarization and summary readiness when the
-server reports fresh stage data. The Local and Next clients share the wire
-model for `GET /v1/local/status`.
+screen shows active profiles and the time of the server's last background check.
+Tap a service to open its stage. Both Live rows open the Live profile.
+Finished transcripts use separate speech and speaker services. A stale report
+or a different reported configuration leaves readiness unknown. A dedicated
+translator needs a server that reports its status. Inherited translation can
+use the summary status on older servers.
 
 Next refreshes diagnostics while the screen is visible in the foreground.
 Older servers without the endpoint show an unavailable-diagnostics state.
@@ -682,16 +685,29 @@ durable audio samples to publish and trim saved conversations.
 
 ## Processing profiles
 
-Open the processing controls from the paired library. Next shows the server's
+Open **Settings and diagnostics → Processing**. Next shows the server's
 effective profile and the prepared choices for each supported stage. Live STT,
 final transcription and diarization are selected separately. The summary
 and translation cards show the configurations published on the server. On an
 updated server these cards also support editing profiles. Translation can use a
 dedicated profile or inherit the applied summary profile.
 
-Select a prepared profile and confirm while capture is idle. Confirmation
-uses the registry revision read by the screen and waits for the effective
-profile returned by the server. After a conflict or an uncertain result,
+Use **Check** on any supported row, even while recording. It checks the saved
+connection from the paired server without sending audio, switching or saving.
+The duration is the probe time. A response alone cannot prove model readiness
+or transcription quality. Results expire after three minutes or a refresh.
+Older servers only support direct checks for editable drafts with complete
+settings. Use **Settings → Providers** in the web library for the other rows.
+
+The radio button marks your choice. **Active** shows what the server uses.
+Select a profile and tap **Apply** while capture is idle. To switch back, apply
+the previous saved profile. Live, finished speaker labels and summaries offer
+**Off**. Final transcription requires a provider. **Use the summary model**
+restores translation inheritance. Change the buffer, speaker limit and draft
+visibility under **Live transcription settings** for the active Live profile.
+
+Apply uses the displayed registry revision and waits for the effective
+profile from the server. After a conflict or an uncertain result,
 refresh before confirming again. Next can create, edit and test drafts for
 external Live STT, OpenAI-compatible final STT, Mycelia diarization, summary and
 translation. It can list models for final STT, summary and translation. The

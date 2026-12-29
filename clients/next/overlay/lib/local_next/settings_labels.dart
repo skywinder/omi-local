@@ -34,3 +34,10 @@ String processingStageLabel(BuildContext context, NextProcessingStage stage) {
     NextProcessingStage.translation => pairedSettingsLabel(context, 'liveTranslation'),
   };
 }
+
+String processingProbeLabel(BuildContext context, NextProbeState state) => pairedSettingsLabel(context, switch (state) {
+  NextProbeState.ready => 'processingReady',
+  NextProbeState.available => 'processingResponded',
+  NextProbeState.misconfigured => 'providerMisconfigured',
+  NextProbeState.unavailable => 'providerUnavailable',
+});

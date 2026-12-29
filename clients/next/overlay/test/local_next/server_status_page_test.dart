@@ -18,6 +18,7 @@ class _StatusPair extends PairedLibrary {
     'revision': 1,
     'profiles': [
       {'id': 'stt', 'stage': 'stt', 'name': 'Profile', 'kind': 'openai-compatible'},
+      {'id': 'other', 'stage': 'stt', 'name': 'Another model', 'kind': 'openai-compatible'},
       {'id': 'summary', 'stage': 'summary', 'name': 'Summary', 'kind': 'openai-compatible'},
     ],
     'effective': {
@@ -26,6 +27,7 @@ class _StatusPair extends PairedLibrary {
         'stage': 'stt',
         'name': 'Profile',
         'kind': 'openai-compatible',
+        'configuration_revision': 4,
         'settings': {'model': 'speech-model'},
       },
       'summary': {
@@ -94,8 +96,7 @@ void main() {
     library.pending.single.complete(_active);
     await tester.pumpAndSettle();
     expect(find.text('Test server'), findsOneWidget);
-    expect(find.text('12 seconds'), findsNothing);
-    expect(find.byTooltip('12 seconds'), findsOneWidget);
+    expect(find.text('12 seconds'), findsOneWidget);
     expect(find.text('Segments with speaker labels: 3'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const ValueKey('next-server-stage-stt'))).data, 'speech-model');
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, Icons.help_outline);
@@ -114,7 +115,7 @@ void main() {
     expect(library.pending, hasLength(3));
     library.pending[2].complete(_idle);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('No active audio stream'), findsOneWidget);
+    expect(find.text('No active audio stream'), findsOneWidget);
     expect(find.text('Segments with speaker labels: 0'), findsOneWidget);
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-summary'))).icon, Icons.error);
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-translation'))).icon, Icons.help_outline);
@@ -150,7 +151,7 @@ void main() {
     expect(library.pending, hasLength(2));
     library.pending.last.complete(_idle);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('No active audio stream'), findsOneWidget);
+    expect(find.text('No active audio stream'), findsOneWidget);
   });
   for (final inherited in [true, false]) {
     testWidgets('translation displays the applicable model and provider status (inherited: $inherited)', (
@@ -187,6 +188,40 @@ void main() {
     });
   }
 
+  testWidgets('a different profile or earlier revision cannot make the current model look ready', (tester) async {
+    final library = _StatusPair();
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    for (final (name, revision, state, icon) in [
+      ('Previous', 4, LocalStageState.ready, Icons.help_outline),
+      ('Profile', 3, LocalStageState.ready, Icons.help_outline),
+      ('Profile', 4, LocalStageState.available, Icons.info_outline),
+      ('Profile', 4, LocalStageState.ready, Icons.check_circle),
+    ]) {
+      library.pending.last.complete(
+        LocalRuntimeStatus(
+          captureState: LocalCaptureState.idle,
+          audioSeconds: 0,
+          framesReceived: 0,
+          liveTranscriptState: LocalLiveTranscriptState.ready,
+          transcriptUpdates: 0,
+          stagesCheckedAt: DateTime.now(),
+          stages: {'stt': LocalStageStatus(state: state, name: name, configurationRevision: revision)},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Provider check'), findsOneWidget);
+      expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, icon);
+      await tester.pump(const Duration(seconds: 5));
+    }
+  });
+
   testWidgets('tapping a service opens its own processing settings', (tester) async {
     final library = _StatusPair();
     addTearDown(library.close);
@@ -203,5 +238,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('next-stt-active')), findsOneWidget);
     expect(find.byKey(const ValueKey('next-summary-active')), findsNothing);
+    final busy = ValueNotifier(false);
+    addTearDown(busy.dispose);
+    library.ownerChange.attachCapture(() => busy.value, changes: busy);
+    await tester.tap(find.text('Another model'));
+    await tester.pumpAndSettle();
+    final apply = find.byKey(const ValueKey('next-stt-confirm'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    busy.value = true;
+    await tester.pump();
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    busy.value = false;
+    await tester.pump();
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(library.pending, hasLength(2));
   });
 }
