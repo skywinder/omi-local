@@ -231,7 +231,13 @@ class _PairingState extends State<_Pairing> {
   @override
   Widget build(BuildContext context) {
     final active = session.active;
-    if (active == null) return NextServersPage(session: session, openWatch: _watch == null ? null : _openWatch);
+    if (active == null) {
+      final watch = _watch;
+      return NextServersPage(
+        session: session,
+        watchShortcut: watch == null ? null : WatchRecordingsShortcut(inbox: watch, onPressed: _openWatch),
+      );
+    }
     final named = session.servers.where((entry) => entry.id == session.activeId).firstOrNull;
     return LocalNextLibraryPage(
       key: ObjectKey(active),

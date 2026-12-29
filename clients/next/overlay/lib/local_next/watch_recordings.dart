@@ -114,6 +114,16 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   final MethodChannel channel;
   PairedLibrary? _library;
   PairedLibrary? get library => _library;
+  bool get canAssign {
+    final active = _library;
+    return active != null &&
+        active.verified &&
+        active.watchRecordings &&
+        active.ownerChange.permitsCapture &&
+        active.connection.value != NextServerConnection.rejected &&
+        active.connection.value != NextServerConnection.invalid;
+  }
+
   VoidCallback? onArchived;
   List<WatchRecording> items = const [];
   String? autoOwner;
@@ -129,7 +139,11 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   int _rotation = 0, _delay = 15;
 
   Future<void> bind(PairedLibrary? library) {
+    _library?.connection.removeListener(_changed);
+    _library?.ownerChange.removeListener(_changed);
     _library = library;
+    library?.connection.addListener(_changed);
+    library?.ownerChange.addListener(_changed);
     issues.clear();
     return refresh();
   }
@@ -160,11 +174,7 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> configure({required String? automatic, required bool returnText}) async {
-    if (automatic != null &&
-        automatic != autoOwner &&
-        (automatic != _library?.audioOwnerId ||
-            _library?.watchRecordings != true ||
-            _library?.ownerChange.permitsCapture != true)) {
+    if (automatic != null && automatic != autoOwner && (automatic != _library?.audioOwnerId || !canAssign)) {
       return;
     }
     await _change('configure', {'owner': automatic, 'sendText': returnText});
@@ -172,12 +182,7 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> send(WatchRecording row) async {
     final active = _library;
-    if (active == null ||
-        !active.ownerChange.permitsCapture ||
-        (active.verified && !active.watchRecordings) ||
-        row.owner != null) {
-      return;
-    }
+    if (active == null || !canAssign || row.owner != null) return;
     await _change('bind', {'id': row.id, 'owner': active.audioOwnerId});
   }
 
@@ -205,6 +210,20 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> refresh() {
     _delay = 15;
     return _schedule();
+  }
+
+  // Pull-to-refresh can discover an updated server before there is an outbox
+  // entry. Never bind a file just to discover the server's capabilities.
+  Future<void> recheck() async {
+    final active = _library;
+    if (active != null && !canAssign && !items.any((row) => row.owner == active.audioOwnerId && row.result == null)) {
+      try {
+        await active.verify();
+      } catch (_) {
+        // The connection notifier carries the failure. Keep the inbox usable offline.
+      }
+    }
+    await refresh();
   }
 
   Future<void> _schedule() {
@@ -376,6 +395,8 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _disposed = true;
+    _library?.connection.removeListener(_changed);
+    _library?.ownerChange.removeListener(_changed);
     _retry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     channel.setMethodCallHandler(null);

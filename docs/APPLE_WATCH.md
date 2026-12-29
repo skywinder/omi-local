@@ -24,7 +24,7 @@ system language. The iPhone app has its own interface language setting.
 3. Tap the latest recording or open **History**. The watch can play the
    recording locally. **Waiting for iPhone** means the watch still needs a
    receipt. Keep the original until you see **On iPhone**.
-4. Open **Apple Watch** on iPhone from the watch icon on the server selection
+4. Open **Apple Watch** on iPhone from the card on the server selection
    screen, the conversations menu, or recording settings. Tap the recording
    to play it or choose **Share WAV**. Use Files, AirDrop or any compatible
    destination in the system share sheet.
@@ -44,6 +44,11 @@ iPhone can receive files in the background, but forwarding and fetching text
 depend on the app running and the original server being selected. Switching
 servers leaves queued files bound to their original pairing. Turn off automatic
 delivery and finish pending uploads before replacing that pairing.
+
+Both manual and automatic delivery require a server that has confirmed
+support for watch recordings. After a server upgrade, pull down to refresh
+the iPhone inbox. If you switch servers, the recording shows which pairing to
+select to finish an upload or check for text.
 
 ## Transcription, export and recovery
 

@@ -24,11 +24,15 @@ String _date(BuildContext context, WatchRecording row) {
 String _size(int bytes) =>
     bytes < 1000000 ? '${(bytes / 1000).ceil()} KB' : '${(bytes / 1000000).toStringAsFixed(1)} MB';
 
-String _status(BuildContext context, WatchRecordings inbox, WatchRecording row) {
+String _status(BuildContext context, WatchRecordings inbox, WatchRecording row, Map<String, String> servers) {
   String label(String key) => pairedSettingsLabel(context, key);
   if (row.owner == null) return label('watchLocal');
   if (row.result != null) return label('watchText');
-  if (row.owner != inbox.library?.audioOwnerId) return label('watchOther');
+  if (row.owner != inbox.library?.audioOwnerId) {
+    return label(
+      row.stored ? 'watchStoredOther' : 'watchOther',
+    ).replaceAll('{server}', servers[row.owner] ?? label('watchOriginal'));
+  }
   if (inbox.uploading == row.id) {
     return inbox.confirmed >= row.parts
         ? label('watchFinish')
@@ -45,6 +49,27 @@ String _status(BuildContext context, WatchRecordings inbox, WatchRecording row) 
   };
 }
 
+class WatchRecordingsShortcut extends StatelessWidget {
+  const WatchRecordingsShortcut({super.key, required this.inbox, required this.onPressed});
+
+  final WatchRecordings inbox;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => NextPanel(
+    child: ListenableBuilder(
+      listenable: inbox,
+      builder: (context, _) => ListTile(
+        onTap: onPressed,
+        leading: Icon(Icons.watch_outlined, color: NextAccent.teal.of(context)),
+        title: Text(inbox.items.isEmpty ? 'Apple Watch' : 'Apple Watch · ${inbox.items.length}'),
+        subtitle: Text(pairedSettingsLabel(context, 'watchOffline')),
+        trailing: const Icon(Icons.chevron_right),
+      ),
+    ),
+  );
+}
+
 class WatchRecordingsPage extends StatelessWidget {
   const WatchRecordingsPage({super.key, required this.inbox, required this.servers});
 
@@ -58,7 +83,7 @@ class WatchRecordingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Apple Watch'),
-        actions: [IconButton(onPressed: inbox.refresh, icon: const Icon(Icons.refresh), tooltip: l.refresh)],
+        actions: [IconButton(onPressed: inbox.recheck, icon: const Icon(Icons.refresh), tooltip: l.refresh)],
       ),
       body: SafeArea(
         child: ListenableBuilder(
@@ -71,16 +96,17 @@ class WatchRecordingsPage extends StatelessWidget {
             final other = target != null && target != active;
             final server = servers[active] ?? library?.origin.authority ?? '';
             final autoHint = other
-                ? label('watchOwner').replaceAll('{server}', servers[target] ?? label('watchOther'))
+                ? label('watchOwner').replaceAll('{server}', servers[target] ?? label('watchOriginal'))
                 : library == null
                 ? label('watchConnect')
                 : library.verified && !library.watchRecordings
                 ? label('watchUpdate')
+                : !inbox.canAssign
+                ? label('watchVerify').replaceAll('{server}', server)
                 : label('watchAutoHelp').replaceAll('{server}', server);
-            final canEnable = library != null && library.watchRecordings && library.ownerChange.permitsCapture;
             final total = inbox.items.fold<int>(0, (n, row) => n + row.bytes);
             return RefreshIndicator(
-              onRefresh: inbox.refresh,
+              onRefresh: inbox.recheck,
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -111,7 +137,7 @@ class WatchRecordingsPage extends StatelessWidget {
                                 title: Text(label('watchAutomatic')),
                                 subtitle: Text(autoHint),
                                 value: target != null,
-                                onChanged: inbox.editing || target == null && !canEnable
+                                onChanged: inbox.editing || target == null && !inbox.canAssign
                                     ? null
                                     : (value) =>
                                           inbox.configure(automatic: value ? active : null, returnText: inbox.sendText),
@@ -180,13 +206,13 @@ class WatchRecordingsPage extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text('${OmiDuration.offset(row.seconds)} · ${_size(row.bytes)}'),
-                            Text(_status(context, inbox, row), style: TextStyle(color: color)),
+                            Text(_status(context, inbox, row, servers), style: TextStyle(color: color)),
                           ],
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => _WatchDetail(inbox: inbox, id: row.id, serverName: server),
+                            builder: (_) => _WatchDetail(inbox: inbox, id: row.id, servers: servers),
                           ),
                         ),
                       ),
@@ -203,10 +229,10 @@ class WatchRecordingsPage extends StatelessWidget {
 }
 
 class _WatchDetail extends StatefulWidget {
-  const _WatchDetail({required this.inbox, required this.id, required this.serverName});
+  const _WatchDetail({required this.inbox, required this.id, required this.servers});
   final WatchRecordings inbox;
   final String id;
-  final String serverName;
+  final Map<String, String> servers;
 
   @override
   State<_WatchDetail> createState() => _WatchDetailState();
@@ -308,7 +334,7 @@ class _WatchDetailState extends State<_WatchDetail> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Apple Watch'),
-        actions: [IconButton(onPressed: inbox.refresh, icon: const Icon(Icons.refresh), tooltip: l.refresh)],
+        actions: [IconButton(onPressed: inbox.recheck, icon: const Icon(Icons.refresh), tooltip: l.refresh)],
       ),
       body: SafeArea(
         child: ListenableBuilder(
@@ -317,6 +343,7 @@ class _WatchDetailState extends State<_WatchDetail> {
             final row = inbox.items.where((item) => item.id == widget.id).firstOrNull;
             if (row == null) return const SizedBox.shrink();
             final library = inbox.library;
+            final server = widget.servers[library?.audioOwnerId] ?? library?.origin.authority ?? '';
             final own = library != null && library.audioOwnerId == row.owner;
             final busy = inbox.uploading == row.id;
             return ListView(
@@ -357,7 +384,7 @@ class _WatchDetailState extends State<_WatchDetail> {
                       ),
                       const Divider(height: 24),
                       Text(
-                        _status(context, inbox, row),
+                        _status(context, inbox, row, widget.servers),
                         style: TextStyle(
                           color: (inbox.issues.containsKey(row.id) ? NextAccent.amber : NextAccent.teal).of(context),
                         ),
@@ -371,11 +398,13 @@ class _WatchDetailState extends State<_WatchDetail> {
                         const SizedBox(height: 8),
                         if (library.verified && !library.watchRecordings)
                           Text(label('watchUpdate'))
+                        else if (!inbox.canAssign)
+                          Text(label('watchVerify').replaceAll('{server}', server))
                         else
                           FilledButton.icon(
                             onPressed: inbox.editing ? null : () => inbox.send(row),
                             icon: const Icon(Icons.cloud_upload_outlined),
-                            label: Text(label('watchUpload').replaceAll('{server}', widget.serverName)),
+                            label: Text(label('watchUpload').replaceAll('{server}', server)),
                           ),
                       ] else if (own && row.stored)
                         TextButton.icon(
@@ -398,7 +427,7 @@ class _WatchDetailState extends State<_WatchDetail> {
                         )
                       else if (own && !busy)
                         TextButton.icon(onPressed: inbox.refresh, icon: const Icon(Icons.sync), label: Text(l.retry))
-                      else if (library == null)
+                      else if (row.owner == null)
                         Text(label('watchConnect')),
                       if (inbox.storageIssue)
                         Text(label('watchStorage'), style: TextStyle(color: NextAccent.red.of(context))),

@@ -8,7 +8,7 @@ Keychain. The existing app owns its pending phone recordings.
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
 The iOS build includes [Omi Next for Apple Watch](../../docs/APPLE_WATCH.md).
-Record on the watch without a nearby phone. On iPhone, use the watch icon before pairing or
+Record on the watch without a nearby phone. On iPhone, use the Apple Watch card before pairing or
 **Conversations → More options → Apple Watch** to play, export or upload recordings.
 
 On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending

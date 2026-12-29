@@ -218,6 +218,60 @@ void main() {
     }, _Loopback()),
   );
 
+  test(
+    'manual and automatic delivery wait for a compatible profile before binding local audio',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final library = PairedLibrary('http://127.0.0.1:${server.port}', _key);
+      addTearDown(library.close);
+      final inbox = WatchRecordings();
+      addTearDown(inbox.dispose);
+      var updated = false;
+      server.listen((request) async {
+        expect(request.uri.path, '/v1/users/profile');
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'uid': 'alice',
+            'local_audio_delivery_version': 2,
+            'local_conversation_group_version': 1,
+            if (updated) 'local_watch_recording_version': 1,
+          }),
+        );
+        await request.response.close();
+      });
+      final writes = <String>[];
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        if (call.method == 'snapshot') {
+          return {
+            'items': [_row()],
+          };
+        }
+        expect((call.arguments as Map)['owner'], library.audioOwnerId);
+        writes.add(call.method);
+        return null;
+      });
+      Future<void> tryBoth() async {
+        await inbox.configure(automatic: library.audioOwnerId, returnText: true);
+        await inbox.send(inbox.items.single);
+      }
+
+      await inbox.bind(library);
+      await tryBoth();
+      expect(writes, isEmpty);
+      await inbox.recheck();
+      expect(library.verified, isTrue);
+      await tryBoth();
+      expect(writes, isEmpty);
+      updated = true;
+      await inbox.recheck();
+      await tryBoth();
+      expect(writes, ['configure', 'bind']);
+      await inbox.refresh();
+    }, _Loopback()),
+  );
+
   for (final language in ['en', 'ru']) {
     testWidgets('$language local watch inbox and WAV export are available without a server', (tester) async {
       final ru = language == 'ru';
@@ -225,11 +279,12 @@ void main() {
       tester.view.physicalSize = Size(ru ? 320 : 390, 780);
       addTearDown(tester.view.reset);
       final inbox = WatchRecordings();
+      final row = _row();
       addTearDown(inbox.dispose);
       messenger.setMockMethodCallHandler(_channel, (call) async {
         expect(call.method, 'snapshot');
         return {
-          'items': [_row()],
+          'items': [row],
           'paired': true,
           'installed': true,
           'sendText': true,
@@ -246,9 +301,24 @@ void main() {
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(ru ? 2 : 1)),
             child: child!,
           ),
-          home: WatchRecordingsPage(inbox: inbox, servers: const {}),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: WatchRecordingsShortcut(
+                inbox: inbox,
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => WatchRecordingsPage(inbox: inbox, servers: const {'other': 'Studio'}),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       );
+      await tester.pumpAndSettle();
+      expect(find.textContaining(ru ? 'без сервера' : 'without a server'), findsOneWidget);
+      await tester.tap(find.text('Apple Watch · 1'));
       await tester.pumpAndSettle();
       final card = find.byKey(const ValueKey(_id));
       await tester.scrollUntilVisible(card, 300);
@@ -278,6 +348,13 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(card, findsOneWidget);
+      row.addAll({'owner': 'other', 'nextPart': 3});
+      await inbox.refresh();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(card, 200);
+      expect(find.textContaining('Studio'), findsOneWidget);
+      expect(find.textContaining(ru ? 'Аудио сохранено' : 'Audio saved'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   }
 }

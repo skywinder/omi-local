@@ -31,8 +31,8 @@ String pairingFailureText(BuildContext context, Object? failure) => switch (fail
 enum _ServerAction { edit, reconnect, disconnect }
 
 class NextServersPage extends StatefulWidget {
-  const NextServersPage({super.key, required this.session, this.manager = false, this.openWatch});
-  final VoidCallback? openWatch;
+  const NextServersPage({super.key, required this.session, this.manager = false, this.watchShortcut});
+  final Widget? watchShortcut;
   final NextServerSession session;
   final bool manager;
   @override
@@ -153,8 +153,6 @@ class _ServersPageState extends State<NextServersPage> {
       appBar: AppBar(
         title: Text(widget.manager ? title : nextAppName),
         actions: [
-          if (widget.openWatch != null)
-            IconButton(onPressed: widget.openWatch, icon: const Icon(Icons.watch_outlined), tooltip: 'Apple Watch'),
           PopupMenuButton<Locale>(
             tooltip: l.appLanguage,
             icon: const Icon(Icons.language),
@@ -175,6 +173,11 @@ class _ServersPageState extends State<NextServersPage> {
               padding: const EdgeInsets.all(16),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
+                if (widget.watchShortcut case final shortcut?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                    child: shortcut,
+                  ),
                 if (active != null && activeEntry != null)
                   Card(
                     color: OmiColors.surface1,
