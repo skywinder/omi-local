@@ -87,6 +87,13 @@ enum WatchStoreTests {
     let receipt = try restart.receipt(final, peer: peer)
     let full = try String(contentsOf: restart.text(final), encoding: .utf8)
     precondition(full == text && receipt.shortened && receipt.text == String(text.prefix(4000)))
+    let joined = String(repeating: "👩🏽‍💻", count: 2000)
+    var preview = MemoReceipt(memo, stored: true, transcript: joined)
+    let visible = preview.text!
+    precondition(preview.shortened && visible.utf8.count <= 16000 && joined.hasPrefix(visible))
+    precondition(visible.count == 16000 / "👩🏽‍💻".utf8.count)
+    preview.text = String(repeating: "a", count: 4001)
+    expectFailure { try watch.apply(preview) }
     _ = try watch.apply(receipt)
     let after = try watch.apply(ack)
     precondition(after.receipt == receipt)

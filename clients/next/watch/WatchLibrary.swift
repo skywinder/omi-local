@@ -77,9 +77,11 @@ struct WatchLibrary {
 
   func apply(_ receipt: MemoReceipt) throws -> Entry {
     var current = try entry(receipt.id)
-    guard receipt.matches(current.memo), current.requested,
-          receipt.text == nil || (receipt.stored && (receipt.text?.utf8.count ?? 0) <= 16_004)
-    else { throw MemoError.conflict }
+    guard receipt.matches(current.memo), current.requested else { throw MemoError.conflict }
+    if let text = receipt.text {
+      guard receipt.stored, !text.isEmpty, text.utf8.count <= MemoReceipt.maxBytes,
+            text.count <= MemoReceipt.maxCharacters else { throw MemoError.conflict }
+    }
     if let previous = current.receipt {
       if previous.stored && !receipt.stored { return current }
       if previous.text != nil && receipt.text == nil { return current }

@@ -100,6 +100,8 @@ struct WatchMemo: Codable, Equatable {
 }
 
 struct MemoReceipt: Codable, Equatable {
+  static let maxCharacters = 4000
+  static let maxBytes = 16000
   let id: UUID
   let sha256: String
   let stored: Bool
@@ -111,9 +113,18 @@ struct MemoReceipt: Codable, Equatable {
     sha256 = memo.sha256
     self.stored = stored
     if stored, let transcript, !transcript.isEmpty {
-      let prefix = String(transcript.prefix(4000))
-      text = String(decoding: prefix.utf8.prefix(16000), as: UTF8.self)
-      shortened = text != transcript
+      // Stop at a grapheme boundary even for joined emoji or combining marks.
+      var end = transcript.startIndex
+      var bytes = 0
+      for _ in 0..<Self.maxCharacters {
+        guard end < transcript.endIndex else { break }
+        let next = transcript.index(after: end)
+        bytes += transcript[end..<next].utf8.count
+        guard bytes <= Self.maxBytes else { break }
+        end = next
+      }
+      if end != transcript.startIndex { text = String(transcript[..<end]) }
+      shortened = end != transcript.endIndex
     }
   }
 
