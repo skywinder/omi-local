@@ -17,6 +17,7 @@ from models.conversation import Conversation
 from models.structured import Structured
 from utils.env_loader import is_offline_runtime
 from utils.local_transport_auth import load_pairing, local_tunnel_enabled
+from utils.offline_audio_capture import INPUT_CODECS_BY_SOURCE
 from utils.other.local_storage import local_storage_root_from_env
 
 _FAILURE_STAGES = frozenset({'prepare', 'stt', 'diarization', 'summary', 'import'})
@@ -142,7 +143,7 @@ def _group_projection(folder, row_id, *, include_closed=False):
         duration = row['duration_seconds'] if waiting else progress['next_sample'] / 16_000
         if started.tzinfo is None or type(duration) not in (float, int) or not math.isfinite(duration) or duration < 0:
             return None
-        if row['source'] not in {'omi', 'phone'}:
+        if row['source'] not in INPUT_CODECS_BY_SOURCE:
             return None
         status = 'waiting_for_parts' if waiting else 'processing' if progress.get('completed') is True else 'receiving'
         return Conversation(
@@ -288,7 +289,7 @@ def local_recording_rows(uid: str, origins=None, *, retry_targets=None, resoluti
             duration = metadata.get('duration_seconds')
             if type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0:
                 continue
-            if metadata.get('session_id') != capture_id or metadata.get('source') not in {'omi', 'phone'}:
+            if metadata.get('session_id') != capture_id or metadata.get('source') not in INPUT_CODECS_BY_SOURCE:
                 continue
             started_at = metadata.get('started_at')
             if not isinstance(started_at, str):

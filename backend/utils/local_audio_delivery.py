@@ -17,6 +17,7 @@ from typing import Callable
 from utils import local_conversation_groups as groups
 from utils.offline_audio_capture import (
     CAPTURE_DIRECTORY,
+    INPUT_CODECS_BY_SOURCE,
     METADATA_NAME,
     OUTPUT_SAMPLE_RATE,
     OUTPUT_SAMPLE_WIDTH_BYTES,
@@ -88,8 +89,11 @@ def parse_part(body: bytes) -> tuple[dict, list[bytes]]:
         raise ValueError('Invalid audio part order')
     if not isinstance(header.get('server_id'), str) or not re.fullmatch('[0-9a-f]{64}', header['server_id']):
         raise ValueError('Invalid audio part server binding')
-    if (header.get('source'), header.get('codec')) not in {('omi', 'opus'), ('omi', 'opus_fs320'), ('phone', 'pcm16')}:
+    source, codec = header.get('source'), header.get('codec')
+    if not isinstance(source, str) or not isinstance(codec, str) or codec not in INPUT_CODECS_BY_SOURCE.get(source, ()):
         raise ValueError('Unsupported audio part format')
+    if source == 'apple_watch' and (header['version'] != 3 or header.get('silence_seconds') != 0):
+        raise ValueError('Watch recordings require one unsplit group')
     if not isinstance(header.get('started_at'), str) or len(header['started_at']) > 40:
         raise ValueError('Invalid audio part time')
     started = datetime.fromisoformat(header['started_at'].replace('Z', '+00:00'))

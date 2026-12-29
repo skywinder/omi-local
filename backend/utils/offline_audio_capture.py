@@ -24,7 +24,11 @@ SCHEMA_VERSION = 1
 OUTPUT_SAMPLE_RATE = 16000
 OUTPUT_CHANNELS = 1
 OUTPUT_SAMPLE_WIDTH_BYTES = 2
-INPUT_CODECS_BY_SOURCE = {'omi': frozenset({'opus', 'opus_fs320'}), 'phone': frozenset({'pcm16'})}
+INPUT_CODECS_BY_SOURCE = {
+    'omi': frozenset({'opus', 'opus_fs320'}),
+    'phone': frozenset({'pcm16'}),
+    'apple_watch': frozenset({'pcm16'}),
+}
 RECORDING_ORIGIN_HEADER = 'x-omi-local-recording-origin'
 
 
@@ -253,7 +257,8 @@ def create_offline_audio_capture(
 
     if not is_offline_runtime():
         return None
-    if source not in INPUT_CODECS_BY_SOURCE:
+    # Watch recordings arrive as complete, grouped files through the paired outbox only.
+    if source not in ('omi', 'phone'):
         return None
     if sample_rate != OUTPUT_SAMPLE_RATE or channels != OUTPUT_CHANNELS:
         raise RuntimeError('offline capture requires mono 16 kHz audio')

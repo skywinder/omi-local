@@ -237,6 +237,7 @@ def test_note_actions_resolve_an_opaque_token_and_leave_playback_available(libra
 @pytest.mark.parametrize(('source', 'origin', 'expected_source', 'expected_phone'), [
     ('phone', {'phone_platform': 'android', 'phone_model': 'Test Pixel'}, 'Phone microphone', 'Android · Test Pixel'),
     ('phone', {}, 'Phone microphone', ''),
+    ('apple_watch', {'phone_platform': 'ios'}, 'Apple Watch', 'iPhone'),
     ('omi', {'phone_platform': 'ios', 'phone_model': 'iPhone Test', 'wearable_name': 'Upstairs'}, 'Omi · Upstairs', 'iPhone Test'),
 ])
 def test_catalogue_and_detail_include_recording_origin(library, source, origin, expected_source, expected_phone):

@@ -58,7 +58,9 @@ then acknowledge `finished` only after provider EOF. Keep disconnect cleanup
 and durable part receipts independent of this handshake.
 See `docs/RECORDING_DURABILITY.md` for capability and recovery boundaries.
 Creation and recovery share the same source/codec constraint: CV1 uses Opus,
-phone uses PCM16. Invalid recovery metadata must leave the original parts intact.
+phone and Apple Watch use PCM16. Watch imports require the paired
+`local_watch_recording_version=1` capability and a single unsplit v3 group.
+Keep the listen socket limited to its existing sources. Invalid recovery metadata must leave the original parts intact.
 Offline capture rotates at decoded packet boundaries after five minutes without
 closing the listen socket. Saved audio is projected read-only into the paired
 owner's Conversations list/detail until import succeeds; never expose capture

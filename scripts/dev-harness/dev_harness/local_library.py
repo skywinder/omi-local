@@ -199,7 +199,7 @@ def recording_origin_labels(metadata):
     platform = {'android': 'Android', 'ios': 'iPhone'}.get(str(origin.get('phone_platform')), '')
     model = display_label('phone_model')
     phone = model if model and model.startswith(platform) else ' · '.join(filter(None, (platform, model)))
-    source = 'Phone microphone'
+    source = 'Apple Watch' if metadata.get('source') == 'apple_watch' else 'Phone microphone'
     if metadata.get('source') == 'omi':
         wearable = display_label('wearable_name')
         source = f'Omi · {wearable}' if wearable else 'Omi CV1'
@@ -373,7 +373,7 @@ class Library:
                 row = progress['waiting_row']
                 started = datetime.fromisoformat(row['started_at'])
                 duration = row['duration_seconds']
-                if (started.tzinfo is None or row['source'] not in {'phone', 'omi'}
+                if (started.tzinfo is None or row['source'] not in {'phone', 'omi', 'apple_watch'}
                         or type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
                     continue
                 yield {'id': 'waiting-' + hashlib.sha256(path.parent.name.encode()).hexdigest(),

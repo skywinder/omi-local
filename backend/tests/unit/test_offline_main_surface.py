@@ -71,6 +71,7 @@ assert profile['local_recording_archive_version'] == 1
 assert profile['local_recording_categories_version'] == 1
 assert profile['local_category_backfill_version'] == 1
 assert profile['local_conversation_group_version'] == 1
+assert main.users.UserProfileResponse.model_validate(profile).model_dump()['local_watch_recording_version'] == 1
 assert profile['local_task_reminders_version'] == 1
 assert profile['local_folders_version'] == 2
 assert profile['local_speaker_labels_version'] == 1
@@ -396,6 +397,40 @@ assert client.get(group_url + resolve, headers=archive_headers).status_code == 4
 main.app.dependency_overrides[archive_auth] = lambda: 'different-owner'
 assert client.get(group_url + choices, headers=archive_headers).status_code == 404
 main.app.dependency_overrides[archive_auth] = lambda: 'fixture-owner'
+# Exercise the paired watch wire path, including the stable group alias before
+# and after the transcription worker publishes its import receipt.
+import struct
+from utils.local_audio_delivery import MAGIC
+watch = uuid.uuid4()
+watch_group = str(uuid.uuid5(watch, 'waiting-for-parts'))
+watch_url = '/v1/conversations/' + watch_group + choices
+main.app.dependency_overrides[archive_auth] = lambda: 'alice'
+for index, kind in enumerate(('audio', 'finish')):
+    fields = dict(version=3, group_version=1, kind=kind, recording_id=str(watch), index=index,
+                  id=str(watch if index else uuid.uuid5(watch, 'watch-pcm-v1-0')), source='apple_watch',
+                  started_at=start, group_started_at=start, codec='pcm16', silence_seconds=0,
+                  preroll_frames=0, server_id='a' * 64)
+    if not index:
+        fields['first_sample'] = 0
+    header = json.dumps(fields).encode()
+    packet = MAGIC + struct.pack('>I', len(header)) + header
+    if not index:
+        packet += (struct.pack('>I', 4000) + bytes(4000)) * 8
+    ack = client.post('/v1/local/audio/parts', content=packet, headers={**archive_headers, 'X-App-Platform': 'ios'})
+    assert ack.status_code == 200, ack.text
+    assert ack.json() == dict(id=fields['id'], stored=True, sha256=hashlib.sha256(packet).hexdigest())
+main.app.dependency_overrides[archive_auth] = lambda: 'fixture-owner'
+watch_pending = client.get(watch_url, headers=archive_headers).json()
+assert watch_pending['source'] == 'apple_watch'
+watch_card, = watch_pending['external_data']['local_recording']['results']
+assert watch_card['source'] == 'apple_watch' and watch_card['status'] == 'processing'
+watch_child = str(uuid.uuid5(watch, 'conversation:0'))
+watch_id = add_result('2' * 64, watch_child, 'Watch dictation')
+fixture_details[watch_id]['source'] = 'apple_watch'
+watch_result = client.get(watch_url, headers=archive_headers).json()
+watch_card, = watch_result['external_data']['local_recording']['results']
+assert (watch_card['id'], watch_card['source'], watch_card['status']) == (watch_id, 'apple_watch', 'completed')
+assert related_result(watch_id) == watch_group
 main.conversations._get_valid_conversation_by_id = original_detail
 main.conversations.conversations_db.get_conversations_by_id_without_photos = original_choices
 del main.app.dependency_overrides[archive_auth]
