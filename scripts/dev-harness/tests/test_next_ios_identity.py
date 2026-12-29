@@ -32,7 +32,7 @@ def package(tmp_path, bundle):
     (app / 'Info.plist').write_bytes(plistlib.dumps({
         'CFBundleIdentifier': bundle, 'CFBundleName': iphone.NAME, 'CFBundleDisplayName': iphone.NAME,
         'CFBundleExecutable': 'Runner', 'CFBundleVersion': '1', 'CFBundlePackageType': 'APPL',
-        'CFBundleSupportedPlatforms': ['iPhoneSimulator'],
+        'CFBundleSupportedPlatforms': ['iPhoneSimulator'], 'CFBundleShortVersionString': '1.0',
     }))
     return app
 
@@ -232,12 +232,24 @@ def test_signed_simulator_artifact_and_sealed_content(tmp_path):
                     decoder, '-o', framework / 'OpusKit'], check=True, capture_output=True)
     subprocess.run(['xcrun', 'clang', main, framework / 'OpusKit', '-o', app / 'Runner'],
                    check=True, capture_output=True)
-    asset = app / 'Note.txt'
+    watch = app / 'Watch' / (iphone.WATCH_TARGET + '.app')
+    watch.mkdir(parents=True)
+    shutil.copyfile(app / 'Runner', watch / iphone.WATCH_TARGET)
+    (watch / 'Info.plist').write_bytes(plistlib.dumps({
+        'CFBundleIdentifier': iphone.WATCH_BUNDLE, 'CFBundleDisplayName': iphone.NAME,
+        'WKApplication': True, 'WKCompanionAppBundleIdentifier': iphone.BUNDLE,
+        'CFBundleExecutable': iphone.WATCH_TARGET, 'CFBundleVersion': '1', 'CFBundlePackageType': 'APPL',
+        'CFBundleShortVersionString': '1.0', 'CFBundleSupportedPlatforms': ['WatchSimulator'],
+        'NSMicrophoneUsageDescription': 'Record a note', 'UIBackgroundModes': ['audio'],
+    }))
+    asset = watch / 'Note.txt'
     asset.write_text('fixture')
+    subprocess.run(['codesign', '--force', '--sign', '-', watch], check=True, capture_output=True)
     subprocess.run(['codesign', '--force', '--deep', '--sign', '-', app], check=True, capture_output=True)
     proof = iphone.attest(app, simulator=True)
     assert proof['bundle'] == 'org.omilocal.next'
     assert proof['signature'] == 'passed'
+    assert proof['watch']['signature'] == 'passed' and proof['watch']['bundle'] == iphone.WATCH_BUNDLE
     asset.write_text('modified')
     with pytest.raises(ValueError, match='codesign'):
         iphone.attest(app, simulator=True)
@@ -387,3 +399,13 @@ precondition(bridge.peer == nil && bridge.scheduled == nil)
     subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), NEXT / 'ios/CV1Protocol.swift',
                     main, '-o', binary], check=True, timeout=60)
     subprocess.run([binary], check=True, timeout=10)
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='Apple Foundation and CryptoKit')
+def test_watch_recovery_and_iphone_custody(tmp_path):
+    program = tmp_path / 'watch-store'
+    subprocess.run([
+        'xcrun', 'swiftc', NEXT / 'ios/WatchMemo.swift', NEXT / 'ios/WatchInbox.swift',
+        NEXT / 'watch/WatchLibrary.swift', NEXT / 'tests/WatchStoreTests.swift', '-o', program,
+    ], check=True)
+    subprocess.run([program], check=True)

@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from build_info import next_build_number, prepare_build_info
-from ios_prepare import BUNDLE, NAME
+from ios_prepare import BUNDLE, NAME, WATCH_BUNDLE, WATCH_TARGET
 from prepare import HERE, PIN, ROOT
 
 sys.path.insert(0, str(ROOT / 'scripts/dev-harness'))
@@ -51,21 +51,10 @@ def hash_files(files, root):
     return digest.hexdigest()
 
 
-def attest(app, simulator, phone=None):
-    info = plistlib.loads((app / 'Info.plist').read_bytes())
-    platform = 'iPhoneSimulator' if simulator else 'iPhoneOS'
-    if (info.get('CFBundleIdentifier'), info.get('CFBundleDisplayName')) != (BUNDLE, NAME):
-        raise ValueError('Unexpected application identity')
-    if platform not in info.get('CFBundleSupportedPlatforms', []):
-        raise ValueError('Artifact platform mismatch')
-    if info.get('CFBundleURLTypes') or (app / 'Watch').exists() or (app / 'PlugIns').exists():
-        raise ValueError('Unexpected URL registration or embedded companion')
+def attest_bundle(app, info, bundle, simulator, phone=None):
     executable = app / info['CFBundleExecutable']
     if executable.parent != app or executable.is_symlink():
         raise ValueError('Invalid app executable')
-    opus = app / 'Frameworks/OpusKit.framework/OpusKit'
-    if not opus.is_file() or b'OpusKit.framework/OpusKit' not in output(['otool', '-L', executable]):
-        raise ValueError('iOS app is missing the linked CV1 calibration decoder')
     output(['codesign', '--verify', '--deep', '--strict', app])
     raw = output(['codesign', '-d', '--entitlements', ':-', app])
     rights = plistlib.loads(raw) if raw.strip() else {}
@@ -74,7 +63,7 @@ def attest(app, simulator, phone=None):
     if rights.keys() - allowed:
         raise ValueError('Unexpected signing entitlements')
     team = rights.get('com.apple.developer.team-identifier')
-    expected = team + '.' + BUNDLE if team else None
+    expected = team + '.' + bundle if team else None
     if set(rights.get('keychain-access-groups', ())) - ({expected} if expected else set()):
         raise ValueError('Unexpected shared keychain')
     if not simulator:
@@ -87,25 +76,59 @@ def attest(app, simulator, phone=None):
                 profile['ExpirationDate'].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) or
                 (phone and phone['hardwareProperties']['udid'] not in profile.get('ProvisionedDevices', []))):
             raise ValueError('Incorrect or expired development provisioning')
-    return {'bundle': BUNDLE, 'build_number': info['CFBundleVersion'], 'signature': 'passed', 'entitlements': sorted(rights),
+    return team, {'bundle': bundle, 'build_number': info['CFBundleVersion'], 'signature': 'passed', 'entitlements': sorted(rights),
             'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest(),
             'artifact_sha256': hash_files(app.rglob('*'), app), 'artifact': str(app)}
 
 
-def boot_simulator():
+def attest(app, simulator, phone=None):
+    info = plistlib.loads((app / 'Info.plist').read_bytes())
+    platform = 'iPhoneSimulator' if simulator else 'iPhoneOS'
+    if (info.get('CFBundleIdentifier'), info.get('CFBundleDisplayName')) != (BUNDLE, NAME):
+        raise ValueError('Unexpected application identity')
+    if platform not in info.get('CFBundleSupportedPlatforms', []):
+        raise ValueError('Artifact platform mismatch')
+    if info.get('CFBundleURLTypes') or (app / 'PlugIns').exists():
+        raise ValueError('Unexpected URL registration or plugin')
+    team, proof = attest_bundle(app, info, BUNDLE, simulator, phone)
+    executable = app / info['CFBundleExecutable']
+    opus = app / 'Frameworks/OpusKit.framework/OpusKit'
+    if not opus.is_file() or b'OpusKit.framework/OpusKit' not in output(['otool', '-L', executable]):
+        raise ValueError('iOS app is missing the linked CV1 calibration decoder')
+    folder = app / 'Watch'
+    watch = folder / (WATCH_TARGET + '.app')
+    if (folder.is_symlink() or not folder.is_dir() or list(folder.iterdir()) != [watch]
+            or watch.is_symlink() or not watch.is_dir() or (watch / 'PlugIns').exists()):
+        raise ValueError('Expected exactly the Omi Next watch companion')
+    companion = plistlib.loads((watch / 'Info.plist').read_bytes())
+    target = 'WatchSimulator' if simulator else 'WatchOS'
+    if (companion.get('CFBundleIdentifier') != WATCH_BUNDLE or companion.get('WKCompanionAppBundleIdentifier') != BUNDLE
+            or companion.get('CFBundleExecutable') != WATCH_TARGET or companion.get('CFBundleDisplayName') != NAME
+            or companion.get('WKApplication') is not True or target not in companion.get('CFBundleSupportedPlatforms', [])
+            or companion.get('CFBundleVersion') != info['CFBundleVersion']
+            or companion.get('CFBundleShortVersionString') != info['CFBundleShortVersionString']
+            or companion.get('CFBundleURLTypes') or not companion.get('NSMicrophoneUsageDescription')
+            or companion.get('UIBackgroundModes') != ['audio']):
+        raise ValueError('Unexpected watch identity, version or capabilities')
+    watch_team, proof['watch'] = attest_bundle(watch, companion, WATCH_BUNDLE, simulator)
+    if team != watch_team:
+        raise ValueError('Watch signing team mismatch')
+    return proof
+
+
+def select_simulator():
     devices = json.loads(output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
     candidates = [d for runtime, items in devices.items() if '.iOS-' in runtime for d in items
                   if d.get('deviceTypeIdentifier', '').split('.')[-1].startswith('iPhone-')]
     if not candidates:
         raise ValueError('No available iPhone simulator')
     device = next((d for d in candidates if d['state'] == 'Booted'), candidates[0])
-    identifier = device['udid']
-    output(['xcrun', 'simctl', 'bootstatus', identifier, '-b'], timeout=180)
-    return identifier
+    return device['udid']
 
 
 def install(app, simulator, device, *, with_presets=False, preset_file=None, default_server=None):
     if simulator:
+        output(['xcrun', 'simctl', 'bootstatus', device, '-b'], timeout=180)
         output(['xcrun', 'simctl', 'install', device, app])
         output(['xcrun', 'simctl', 'launch', device, BUNDLE])
         return
@@ -179,18 +202,15 @@ def run(args):
     env = dict(os.environ)
     sim = args.simulator
     config = 'Debug-dev' if sim else 'Profile-dev'
-    device = None
-    if args.install:
-        if sim:
-            device = boot_simulator()
-        else:
-            device = select_usb_iphone() if args.usb else select_iphone()
+    device = select_simulator() if sim else None
+    if args.install and not sim:
+        device = select_usb_iphone() if args.usb else select_iphone()
     app = Path(output([sys.executable, str(HERE / 'prepare.py'), args.repository]).decode().strip())
     version = json.loads(output(['flutter', '--version', '--machine'], env=env))
     if version['frameworkVersion'] != PIN['flutter']:
         raise ValueError('Use Flutter ' + PIN['flutter'])
     subprocess.run(['flutter', 'pub', 'get', '--enforce-lockfile'], cwd=app, env=env, check=True)
-    roots = [app / 'lib', app / 'assets', app / 'ios' / 'Runner']
+    roots = [app / 'lib', app / 'assets', app / 'ios' / 'Runner', app / 'ios' / WATCH_TARGET]
     files = [f for root in roots for f in root.rglob('*') if f.is_file()]
     files += [app / f for f in ('pubspec.yaml', 'pubspec.lock', 'ios/Podfile')]
     # Native inputs originate from the pinned git archive plus this build overlay.
@@ -211,7 +231,7 @@ def run(args):
         prepare_build_info(ROOT, app, build_number)
         command = ['flutter', 'build', 'ios', '--no-pub', '--flavor', 'dev', '--target', 'lib/main_local_next.dart',
                    '--build-number', build_number]
-        command += ['--simulator', '--debug'] if sim else ['--profile']
+        command += ['--simulator', '--debug', '-d', device] if sim else ['--profile']
         subprocess.run(command, cwd=app, env=env, check=True)
     proof = attest(product, sim, device if not sim else None)
     if not reuse and proof['build_number'] != build_number:

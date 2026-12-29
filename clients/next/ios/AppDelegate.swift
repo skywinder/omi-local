@@ -47,6 +47,7 @@ import shared_preferences_foundation
 
   override func application(_ application: UIApplication,
                             didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    NextWatch.shared.activate()
     if let restored = launchOptions?[.bluetoothCentrals] as? [String], restored.contains(NextCV1.restorationID) {
       NextCV1.shared.resumeSavedLink()
     }
@@ -55,6 +56,9 @@ import shared_preferences_foundation
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     let registry = engineBridge.pluginRegistry
+    if let registrar = registry.registrar(forPlugin: "OmiLocalNextWatch") {
+      NextWatch.shared.attach(registrar.messenger())
+    }
     if let registrar = registry.registrar(forPlugin: "OmiLocalNextTaskReminders") {
       reminders.attach(registrar.messenger())
     }
