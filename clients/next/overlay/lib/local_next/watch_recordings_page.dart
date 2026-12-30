@@ -383,10 +383,14 @@ class _WatchDetailState extends State<_WatchDetail> {
                         ),
                       ),
                       const Divider(height: 24),
-                      Text(
-                        _status(context, inbox, row, widget.servers),
-                        style: TextStyle(
-                          color: (inbox.issues.containsKey(row.id) ? NextAccent.amber : NextAccent.teal).of(context),
+                      Semantics(
+                        container: true,
+                        liveRegion: row.stored || inbox.issues.containsKey(row.id),
+                        child: Text(
+                          _status(context, inbox, row, widget.servers),
+                          style: TextStyle(
+                            color: (inbox.issues.containsKey(row.id) ? NextAccent.amber : NextAccent.teal).of(context),
+                          ),
                         ),
                       ),
                       if (busy)

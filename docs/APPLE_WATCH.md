@@ -29,6 +29,10 @@ system language. The iPhone app has its own interface language setting.
    to play it or choose **Share WAV**. Use Files, AirDrop or any compatible
    destination in the system share sheet.
 
+With VoiceOver, swipe up or down on **Playback position** to seek. The player
+reads elapsed and total time together. After **Transcript ready**, the same
+detail page offers **Share WAV**, **Share TXT** and **Share audio and text**.
+
 ## Choose where new recordings go
 
 | Setting | Default | Effect |

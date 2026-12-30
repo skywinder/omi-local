@@ -3,11 +3,14 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSlider;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/local_next/paired_library.dart';
+import 'package:omi/local_next/recording_player_bar.dart';
 import 'package:omi/local_next/watch_recordings.dart';
 import 'package:omi/local_next/watch_recordings_page.dart';
 import 'package:omi/services/capture/local_audio_journal.dart';
@@ -272,6 +275,45 @@ void main() {
     }, _Loopback()),
   );
 
+  testWidgets('iOS playback exposes one adjustable time and commits VoiceOver, tap and drag seeks', (tester) async {
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: RecordingPlayerBar(
+            duration: const Duration(seconds: 60),
+            position: const Duration(seconds: 30),
+            playing: false,
+            speed: 1,
+            onToggle: () {},
+            onSpeed: null,
+            onSeek: seeks.add,
+          ),
+        ),
+      ),
+    );
+    final slider = find.byType(CupertinoSlider);
+    expect(slider, findsOneWidget);
+    final position = find.semantics.byLabel('Playback position');
+    final data = position.evaluate().single.getSemanticsData();
+    expect(data.value, '0:30 / 1:00');
+    expect(data.increasedValue, '0:36 / 1:00');
+    expect(data.decreasedValue, '0:24 / 1:00');
+    tester.semantics.increase(position);
+    tester.semantics.decrease(position);
+    expect(seeks, [const Duration(seconds: 36), const Duration(seconds: 24)]);
+    await tester.tapAt(tester.getTopRight(slider) + const Offset(-3, 20));
+    await tester.pump();
+    expect(seeks.last, const Duration(minutes: 1));
+    await tester.drag(slider, const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(seeks, hasLength(4));
+    expect(seeks.last.inSeconds, inInclusiveRange(1, 29));
+  });
+
   for (final language in ['en', 'ru']) {
     testWidgets('$language local watch inbox and WAV export are available without a server', (tester) async {
       final ru = language == 'ru';
@@ -296,7 +338,7 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: Locale(language),
-          theme: ru ? ThemeData.light() : ThemeData.dark(),
+          theme: (ru ? ThemeData.light() : ThemeData.dark()).copyWith(platform: TargetPlatform.iOS),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(ru ? 2 : 1)),
             child: child!,
@@ -354,6 +396,37 @@ void main() {
       await tester.scrollUntilVisible(card, 200);
       expect(find.textContaining('Studio'), findsOneWidget);
       expect(find.textContaining(ru ? 'Аудио сохранено' : 'Audio saved'), findsOneWidget);
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(find.semantics.byLabel(ru ? 'Позиция воспроизведения' : 'Playback position'), findsOne);
+      final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('watch-export')))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final text = File('${dir.path}/memo.txt');
+      await tester.runAsync(() => text.writeAsString('Watch memo'));
+      row.addAll({'result': _result, 'textPath': text.path});
+      await inbox.refresh();
+      // Export controls must be usable even while the transcript file is loading.
+      await tester.pump();
+      final ready = find.text(ru ? 'Текст готов' : 'Transcript ready');
+      await tester.ensureVisible(ready);
+      await tester.pump();
+      expect(tester.getSemantics(ready).getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+      final txt = find.text(ru ? 'Поделиться TXT' : 'Share TXT');
+      final both = find.text(ru ? 'Поделиться аудио и текстом' : 'Share audio and text');
+      for (final action in [share, txt, both]) {
+        await tester.scrollUntilVisible(action, 90);
+        await tester.ensureVisible(action);
+        await tester.pump();
+        final data = tester.getSemantics(action).getSemanticsData();
+        expect(data.label, isNotEmpty);
+        expect(data.hasAction(SemanticsAction.tap), isTrue);
+      }
+      await tester.tap(both);
+      await tester.pump();
+      expect(payload?['paths'], ['audio.wav', text.path]);
+      expect(payload?['mimeTypes'], ['audio/wav', 'text/plain']);
       expect(tester.takeException(), isNull);
     });
   }
