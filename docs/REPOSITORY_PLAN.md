@@ -1,11 +1,9 @@
 # Repository improvement plan
 
-Reviewed on 2026-11-26 against committed Next `667be72`, Local `sky-dev`
-`69284ad`, and the original Omi checkout and Next pin `782a793765`.
-This is a source review, not a fresh server or device acceptance run. The
-original repository was not fetched during this review. Existing device evidence
-is recorded in the [feature inventory](../clients/next/FEATURES.md) and
-[migration ledger](../clients/next/README.md#migration-ledger).
+The December 30, 2026 source review covers Watch recording, provider checks
+and the audio queue in `sky-dev`. See the [feature inventory](../clients/next/FEATURES.md)
+and [migration ledger](../clients/next/README.md#migration-ledger) for previous
+device checks. Physical acceptance of the combined client is still open.
 
 ## Direction
 
@@ -27,6 +25,8 @@ it does not mean every feature runs without a server or on the phone.
 | Area | Current source behavior | Remaining boundary |
 | --- | --- | --- |
 | Capture and delivery | Phone/CV1 recording, shared durable phone journal, exact server receipts, Finish without stopping listening, reconnect and retry status | Long locked-screen runs, iOS call interruption and system termination need their own acceptance |
+| Apple Watch | Offline WAV, iPhone inbox, optional server delivery, export, controls, translated Live | Verify microphone, interruptions, pairing changes, file receipts and battery on a [real pair](APPLE_WATCH.md) |
+| Provider profiles | Check a saved service independently, apply a profile and guard capture during publication | Exercise real inference separately from metadata and availability checks |
 | Live | Draft/final text, translation, silence boundaries, capture timer and controls | Verify language corrections and recovery on the selected iPhone artifact |
 | CV1 archive | Oldest fragment, bounded series and full sync; checkpoints, overlap checks and resume after Bluetooth reconnect | Legacy firmware can release data before phone persistence; full-sync code is not proof of lossless recovery |
 | Archive | Playback and transcript seek, edits, categories, favorites, archive/restore, folders, manual speaker names | Enrolled voices can be recognized in Live and across recordings with a compatible paired server |
@@ -43,7 +43,7 @@ checkout into this integration branch. The donor checkout is unchanged. Their
 transaction tests and Next widget flow pass, including conflicts, retries and
 older-server capability handling. Physical iPhone acceptance remains open.
 
-## Integration progress, 2026-11-27
+## Integration history, 2026-11-27
 
 The integration branch now contains both committed Local build identity and
 Next full-sync changes. Web summary controls and goal lifecycle are integrated
@@ -84,17 +84,16 @@ not measured delivery dates.
 | Connection remains | Read-only archive MCP implemented | Omi MCP contracts and Local paired authorization/search | SDK session and scoped authorization pass; select assistant and explicitly grant live archive access | Medium |
 | Deferred by owner (2026-11-26) | Add one selected external task or calendar integration | Omi adapter for the chosen service; existing Local task IDs | Explicit external connection, stable local/external mapping, retries without duplicate tasks and visible failures | Medium |
 
-P2.2 can precede memory if using the archive from other assistants is the more
-valuable next workflow. A full integration marketplace is not a prerequisite.
-The browser's existing `list_recordings` and `open_recording` tools are not a
-standalone MCP server.
+[Claim review](../clients/next/plugins/claim_review/README.md) is an optional
+source plugin. The standard app does not process statements for comparison.
+Enabling the plugin in a build still requires the user to opt in at runtime.
 
 ## Larger Omi features: defer until their foundation exists
 
 | Feature | Decision and dependency |
 | --- | --- |
 | Memory graph and full Review | Build on accepted, source-linked memory and deletion semantics; start with review of proposed facts before graph visualization |
-| Episodes and merged recordings | First define recorded-time grouping, source audio ownership and citation offsets; a logical collection is a smaller first slice than destructive audio merging |
+| Grouped conversations | Upstream [retired Episodes](https://github.com/BasedHardware/omi/pull/26721). Start with a logical collection that preserves source audio, recording IDs and citation offsets. |
 | Dream and autonomous goal progress | Require trustworthy memory, review, bounded local jobs and visible evidence; never silently turn model suggestions into facts or progress |
 | Full upstream Home v3 | Reuse selected components only after paired APIs express active capture, queued uploads and pending finish; a visual replacement alone adds no local capability |
 | Phone-only STT | Separate offline-compute project with model storage, language, battery and device measurements; server-backed offline delivery already exists |
@@ -103,11 +102,23 @@ standalone MCP server.
 
 ## Synchronization and verification
 
-At review time the committed branches diverged by one `sky-dev` commit and four
-Next commits. Neither branch was a complete replacement for the other. The
-original checkout already matched the Next pin; that does not establish that
-GitHub has no newer commits. Before the next pin update, fetch and inspect the
-actual delta using [the Next update procedure](../clients/next/README.md#updating-the-original).
+On December 30 the [pinned Omi revision](../clients/next/upstream.json)
+and [upstream main](https://github.com/BasedHardware/omi/commit/1de8b8eb4dcf978a13f5b2fe602b8be5dbdb3bd1)
+differed on 3,759 paths under `app/`. Of 35 upstream files imported or
+exported directly by `clients/next/overlay/lib` through `package:omi/`, 27
+changed. Both Flutter pins are 3.44.5. Keep the current source pin until a
+separate [update check](../clients/next/README.md#updating-the-original)
+covers the changed models, generated localizations and presentation.
+
+### Proposed upstream ports
+
+| Order | Source | Local adaptation and acceptance |
+| --- | --- | --- |
+| 1 | [Legacy CV1 read recovery](https://github.com/BasedHardware/omi/pull/27401) and [retry backoff](https://github.com/BasedHardware/omi/pull/27953) | Keep Next's bounded reads and overlap hashes. Test lost and repeated BLE packets, validate Opus before storage and pause automatic retries after repeated short disconnects. Report gaps. Firmware 3.0.21 can advance its cursor before phone persistence. |
+| 2 | [iOS background relaunch](https://github.com/BasedHardware/omi/pull/29569) | Test a Bluetooth wake before the first Flutter frame and recovery after a missed wake. Require the original verified pairing and preserve Stop, Mute and phone input ownership. |
+| 3 | [Archive freshness](https://github.com/BasedHardware/omi/pull/31587) | Save the last successful refresh time with each pairing's cached cards. Show it on failed or slow refresh, clear the notice on success and keep downloaded playback available. |
+
+### Development and releases
 
 Use `sky-dev` for new development of Omi Local Next and the shared local server.
 Start feature branches from the current `sky-dev`. Open a release pull request
