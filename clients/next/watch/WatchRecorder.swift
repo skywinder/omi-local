@@ -5,13 +5,26 @@ import WatchKit
 
 final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
   enum Phase { case idle, requesting, recording, paused, saving }
-  @Published private(set) var phase = Phase.idle
+  @Published private(set) var phase = Phase.idle {
+    didSet {
+      scheduleMeter()
+      link?.recorderChanged()
+    }
+  }
   @Published private(set) var elapsed = 0
   @Published private(set) var levels = Array(repeating: 0.0, count: 23)
   @Published private(set) var playing: UUID?
   @Published var notice: String?
 
-  private var draft: WatchLibrary.Draft?
+  private(set) var draft: WatchLibrary.Draft?
+  private var stats: WatchSessionStats?
+  private var display = WatchDisplayTime()
+  private(set) var visible = false
+  var seconds: Double { recorder?.currentTime ?? 0 }
+  var recordedSamples: Int { max(0, Int(seconds * Double(WatchMemo.rate))) }
+  var activeFile: URL? { recorder?.url }
+  var dimmedSeconds: Int { display.seconds(at: seconds) }
+  var startCharge: Int? { stats?.startCharge }
   private var recorder: AVAudioRecorder?
   private var player: AVAudioPlayer?
   private var timer: Timer?
@@ -31,10 +44,10 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
   func start(link: WatchLink, autoSend: Bool) {
     guard phase == .idle, link.ready else { return }
     stopPlaying()
+    self.link = link
     phase = .requesting
     let request = UUID()
     permissionRequest = request
-    self.link = link
     notice = nil
     AVAudioApplication.requestRecordPermission { [weak self] granted in
       DispatchQueue.main.async {
@@ -65,16 +78,18 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
       ]
       let recorder = try AVAudioRecorder(url: library.audio(draft.id), settings: settings)
       recorder.delegate = self
-      recorder.isMeteringEnabled = true
+      recorder.isMeteringEnabled = visible
       guard recorder.prepareToRecord(), recorder.record(forDuration: Double(WatchMemo.maxSeconds)) else {
         throw MemoError.notSaved
       }
       self.recorder = recorder
+      stats = WatchSessionStats(startCharge: WatchLink.battery, charged: WatchLink.charging)
+      display = WatchDisplayTime()
+      display.update(visible: visible, at: 0)
       elapsed = 0
       storageCheck = 15
       levels = Array(repeating: 0, count: 23)
       phase = .recording
-      timer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in self?.meter() }
     } catch {
       if let draft, let library = try? WatchLink.library() {
         // Only an empty failed start is safe to discard.
@@ -92,18 +107,44 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
     }
   }
 
+  func setDisplay(visible: Bool) {
+    guard visible != self.visible else { return }
+    self.visible = visible
+    if let recorder {
+      display.update(visible: visible, at: recorder.currentTime)
+      recorder.isMeteringEnabled = visible
+      elapsed = Int(recorder.currentTime)
+      scheduleMeter()
+    }
+  }
+
+  // A dimmed screen needs the storage guard but no animated audio meter.
+  private func scheduleMeter() {
+    timer?.invalidate()
+    timer = nil
+    guard phase == .recording else { return }
+    let timer = Timer.scheduledTimer(withTimeInterval: visible ? 0.16 : 2, repeats: true) { [weak self] _ in
+      self?.meter()
+    }
+    timer.tolerance = visible ? 0.03 : 0.4
+    self.timer = timer
+  }
+
   private func meter() {
     guard phase == .recording, let recorder else { return }
     if !recorder.isRecording { stop(interrupted: true); return }
-    elapsed = Int(recorder.currentTime)
-    if elapsed >= storageCheck {
-      storageCheck = elapsed + 15
+    let current = Int(recorder.currentTime)
+    if elapsed != current { elapsed = current }
+    if current >= storageCheck {
+      storageCheck = current + 15
+      if WatchLink.charging { stats?.charged = true }
       if let free = try? recorder.url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
          free < 4 * 1024 * 1024 {
         stop(interrupted: true, message: String(localized: "Recording stopped. Free up watch storage."))
         return
       }
     }
+    guard visible else { return }
     recorder.updateMeters()
     let db = Double(recorder.averagePower(forChannel: 0))
     levels = Array(levels.dropFirst()) + [min(1, max(0, (db + 55) / 50))]
@@ -125,15 +166,18 @@ final class WatchRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate, 
   func stop(interrupted: Bool = false, message: String? = nil) {
     if phase == .requesting { permissionRequest = nil; phase = .idle; return }
     guard let draft, let recorder, let link, phase == .recording || phase == .paused else { return }
+    var summary = stats
+    summary?.endCharge = WatchLink.battery
+    if WatchLink.charging { summary?.charged = true }
+    summary?.dimmedSeconds = dimmedSeconds
+    stats = nil
     phase = .saving
-    timer?.invalidate()
-    timer = nil
     self.recorder = nil
     self.draft = nil
     recorder.delegate = nil
     recorder.stop()
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
-    link.seal(draft, interrupted: interrupted) { [weak self] in
+    link.seal(draft, interrupted: interrupted, stats: summary) { [weak self] in
       self?.phase = .idle
       if interrupted {
         self?.notice = message ?? String(localized: "Recording stopped after an interruption. Check History.")

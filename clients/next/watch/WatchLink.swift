@@ -9,7 +9,19 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
   @Published private(set) var damaged = 0
   @Published private(set) var sending = Set<UUID>()
   @Published private(set) var companion = false
+  @Published var startRequested = false {
+    didSet { if startRequested != oldValue { recorderChanged() } }
+  }
+  @Published private(set) var live = false
   @Published var warning: String?
+
+  weak var recorder: WatchRecorder?
+  private var stream: WatchPreviewStream?
+  static var battery: Int? {
+    let level = WKInterfaceDevice.current().batteryLevel
+    return (0...1).contains(level) ? Int((level * 100).rounded()) : nil
+  }
+  static var charging: Bool { WKInterfaceDevice.current().batteryState == .charging }
 
   private let disk = DispatchQueue(label: "org.omilocal.next.watch-library", qos: .utility)
   private var tasks = Set<WKWatchConnectivityRefreshBackgroundTask>()
@@ -20,6 +32,7 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
   static func library() throws -> WatchLibrary { WatchLibrary(root: try MemoFiles.root()) }
 
   func applicationDidFinishLaunching() {
+    WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
     reload()
     guard WCSession.isSupported() else { return }
     let session = WCSession.default
@@ -43,6 +56,7 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
           self.loading = false
           self.ready = true
           self.sync()
+          self.recorderChanged()
         }
       } catch {
         DispatchQueue.main.async {
@@ -53,10 +67,10 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
     }
   }
 
-  func seal(_ draft: WatchLibrary.Draft, interrupted: Bool, completion: @escaping () -> Void) {
+  func seal(_ draft: WatchLibrary.Draft, interrupted: Bool, stats: WatchSessionStats?, completion: @escaping () -> Void) {
     disk.async {
       do {
-        let entry = try Self.library().seal(draft, interrupted: interrupted)
+        let entry = try Self.library().seal(draft, interrupted: interrupted, stats: stats)
         DispatchQueue.main.async {
           self.put(entry)
           self.sync()
@@ -73,6 +87,7 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
   }
 
   private func put(_ entry: WatchLibrary.Entry) {
+    defer { recorderChanged() }
     if let index = entries.firstIndex(where: { $0.id == entry.id }) {
       entries[index] = entry
     } else {
@@ -84,7 +99,10 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
     disk.async {
       do {
         try Self.library().removeLocalCopy(id)
-        DispatchQueue.main.async { self.entries.removeAll { $0.id == id } }
+        DispatchQueue.main.async {
+          self.entries.removeAll { $0.id == id }
+          self.recorderChanged()
+        }
       } catch { self.reportFailure() }
     }
   }
@@ -160,12 +178,93 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
                error: Error?) {
     DispatchQueue.main.async {
       self.sync()
+      self.recorderChanged()
       self.completeTasks()
     }
   }
 
   func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
-    DispatchQueue.main.async { self.sync() }
+    DispatchQueue.main.async {
+      self.endPreview()
+      self.sync()
+      self.recorderChanged()
+    }
+  }
+
+  private func status() -> [String: Any] {
+    var state: [String: Any] = [
+      "version": 1, "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
+      "files": entries.count, "pending": entries.filter(\.pending).count,
+      "bytes": entries.reduce(Int64(0)) { $0 + Int64($1.memo.bytes) },
+      "charging": Self.charging, "phase": "idle", "canStart": false, "requestPending": startRequested
+    ]
+    state["battery"] = Self.battery
+    guard let recorder else { return state }
+    state["canStart"] = ready && recorder.visible && recorder.phase == .idle
+    switch recorder.phase {
+    case .recording, .paused:
+      state["phase"] = recorder.phase == .recording ? "recording" : "paused"
+      state["id"] = recorder.draft?.id.uuidString.lowercased()
+      state["samples"] = recorder.recordedSamples
+      state["allowLive"] = recorder.draft?.autoSend == true
+      state["startBattery"] = recorder.startCharge
+      state["dimmed"] = recorder.dimmedSeconds
+    case .requesting: state["phase"] = "requesting"
+    case .saving: state["phase"] = "saving"
+    case .idle: break
+    }
+    return state
+  }
+
+  func recorderChanged() {
+    if recorder?.phase != .recording { endPreview() }
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+          WCSession.default.isCompanionAppInstalled else { return }
+    // Only a replaceable snapshot travels in the context. Never queue live audio.
+    try? WCSession.default.updateApplicationContext(["watchState": status()])
+  }
+
+  private func endPreview() {
+    stream?.cancel()
+    stream = nil
+    if live { live = false }
+  }
+
+  private func control(_ message: [String: Any]) -> Bool {
+    guard let recorder, let operation = WatchCommand(message, draft: recorder.draft) else { return false }
+    switch operation {
+    case .status: return true
+    case .requestStart:
+      guard ready, recorder.visible, recorder.phase == .idle, !startRequested else { return false }
+      startRequested = true
+    case .pause where recorder.phase == .recording, .resume where recorder.phase == .paused:
+      recorder.togglePause()
+    case .stop where recorder.phase == .paused || recorder.phase == .recording:
+      recorder.stop()
+    case .live(let token):
+      guard let draft = recorder.draft, recorder.phase == .recording, let file = recorder.activeFile else { return false }
+      if stream?.token != token {
+        endPreview()
+        let sender = WatchPreviewStream(recorder: recorder, id: draft.id, file: file, token: token)
+        stream = sender
+        sender.begin { [weak self, weak sender] connected in
+          guard let self, let sender, self.stream === sender else { return }
+          if connected { self.live = true } else { self.endPreview() }
+        }
+      }
+    case .leave(let token) where stream?.token == token:
+      endPreview()
+    default: return false
+    }
+    return true
+  }
+
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+               replyHandler: @escaping ([String: Any]) -> Void) {
+    DispatchQueue.main.async {
+      let accepted = self.control(message)
+      replyHandler(["accepted": accepted, "watchState": self.status()])
+    }
   }
 
   func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {

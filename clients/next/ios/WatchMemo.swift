@@ -27,15 +27,9 @@ struct WatchMemo: Codable, Equatable {
     else { throw MemoError.invalid }
   }
 
-  // Bound memory independently of the duration. AVAudioRecorder can insert JUNK,
-  // FLLR and other chunks before the samples. Never assume a 44-byte header.
-  static func inspect(_ file: URL, id: UUID, startedMS: Int64,
-                      interrupted: Bool, recover: Bool = false) throws -> WatchMemo {
-    let input = try recover ? FileHandle(forUpdating: file) : FileHandle(forReadingFrom: file)
-    defer { try? input.close() }
-    let size = try input.seekToEnd()
-    guard startedMS > 0, startedMS < 4_102_444_800_000, size > 44,
-          size <= UInt64(rate * 2 * (maxSeconds + 1) + 65536) else { throw MemoError.invalid }
+  // AVAudioRecorder can insert JUNK, FLLR and other chunks before the samples.
+  // Lengths are provisional until Stop. Live reads never repair the file.
+  static func layout(_ input: FileHandle) throws -> (offset: Int, length: Int, riffSize: Int) {
     try input.seek(toOffset: 0)
     let header = try input.read(upToCount: 65536) ?? Data()
     func word(_ pos: Int, _ length: Int = 4) -> Int {
@@ -62,10 +56,22 @@ struct WatchMemo: Codable, Equatable {
       pos += count + count % 2
     }
     guard formatOK, offset > 0 else { throw MemoError.invalid }
+    return (offset, length, word(4))
+  }
+
+  static func inspect(_ file: URL, id: UUID, startedMS: Int64,
+                      interrupted: Bool, recover: Bool = false) throws -> WatchMemo {
+    let input = try recover ? FileHandle(forUpdating: file) : FileHandle(forReadingFrom: file)
+    defer { try? input.close() }
+    let size = try input.seekToEnd()
+    guard startedMS > 0, startedMS < 4_102_444_800_000, size > 44,
+          size <= UInt64(rate * 2 * (maxSeconds + 1) + 65536) else { throw MemoError.invalid }
+    let (offset, declaredLength, riffSize) = try layout(input)
+    var length = declaredLength
     var bytes = Int(size)
     // Only a local interrupted draft may have stale RIFF lengths. A received
     // file must match the watch's immutable layout and checksum exactly.
-    if recover && (length == 0 || word(4) != bytes - 8 || length > bytes - offset) {
+    if recover && (length == 0 || riffSize != bytes - 8 || length > bytes - offset) {
       length = (bytes - offset) & ~1
       guard length > 0 else { throw MemoError.invalid }
       bytes = offset + length
@@ -75,7 +81,7 @@ struct WatchMemo: Codable, Equatable {
         try input.write(contentsOf: withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) })
       }
       try input.synchronize()
-    } else if word(4) != bytes - 8 {
+    } else if riffSize != bytes - 8 {
       throw MemoError.invalid
     }
     guard length > 0, length % 2 == 0, length <= bytes - offset else { throw MemoError.invalid }

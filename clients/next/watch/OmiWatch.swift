@@ -51,64 +51,19 @@ struct OmiWatchApp: App {
 private struct RecorderHome: View {
   @EnvironmentObject var link: WatchLink
   @EnvironmentObject var recorder: WatchRecorder
+  @Environment(\.scenePhase) private var scene
+  @Environment(\.isLuminanceReduced) private var dim
   @AppStorage("autoSend") private var autoSend = true
+  @State private var path = [LibraryRoute]()
+  private var roomy: Bool { WKInterfaceDevice.current().screenBounds.width >= 190 }
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       ScrollView {
-        VStack(spacing: 6) {
+        VStack(spacing: roomy ? 8 : 6) {
+          heading
           switch recorder.phase {
-          case .idle:
-            HStack(spacing: 4) {
-              Image(systemName: "waveform").foregroundStyle(accent)
-              Text("Omi Next").fontWeight(.semibold)
-            }
-            .font(.caption).lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: 84, minHeight: 24, alignment: .leading)
-            .padding(.leading, 14).frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-              recorder.start(link: link, autoSend: autoSend)
-            } label: {
-              VStack(spacing: 1) {
-                Label("Record", systemImage: "mic.fill").font(.headline)
-                if !autoSend { Text("Watch only").font(.caption2) }
-              }.frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
-            .disabled(!link.ready)
-            if let last = link.entries.first {
-              NavigationLink(value: LibraryRoute.memo(last.id)) {
-                VStack(alignment: .leading, spacing: 4) {
-                  HStack {
-                    Text(last.memo.date, style: .time)
-                    Spacer()
-                    Text(last.memo.time).monospacedDigit()
-                  }.font(.caption).foregroundStyle(.white)
-                  DeliveryLabel(entry: last)
-                }.padding(.horizontal, 3).frame(maxWidth: .infinity, alignment: .leading)
-              }.tint(Color(white: 0.65)).accessibilityIdentifier("latest-memo")
-              HStack(spacing: 6) {
-                NavigationLink(value: LibraryRoute.history) {
-                  Text("History").lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
-                }
-                NavigationLink(value: LibraryRoute.settings) {
-                  Image(systemName: "gearshape").frame(width: 28)
-                }.buttonBorderShape(.circle).frame(width: 44).accessibilityLabel(Text("Settings"))
-              }.padding(.horizontal, 10)
-            } else {
-              NavigationLink(value: LibraryRoute.history) {
-                Label("History", systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading)
-              }
-              NavigationLink(value: LibraryRoute.settings) {
-                Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading)
-              }
-            }
-            if link.damaged > 0 || !link.ready {
-              if link.damaged > 0 {
-                Text("A draft needs recovery. Its files are still here.").font(.footnote).foregroundStyle(.orange)
-              }
-              Button("Reload") { link.reload() }
-            }
+          case .idle: actions
           case .requesting:
             ProgressView()
             Button("Cancel") { recorder.stop() }
@@ -118,12 +73,13 @@ private struct RecorderHome: View {
             ProgressView("Saving…")
           }
         }
+        .padding(.horizontal, roomy ? 6 : 4)
       }
       .contentMargins(.top, 0, for: .scrollContent)
-      .ignoresSafeArea(.container, edges: recorder.phase == .idle ? .top : [])
+      .ignoresSafeArea(.container, edges: .top)
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar(recorder.phase == .idle ? .hidden : .visible, for: .navigationBar)
+      .toolbar(.hidden, for: .navigationBar)
       .navigationDestination(for: LibraryRoute.self) { route in
         switch route {
         case .history: History()
@@ -131,6 +87,19 @@ private struct RecorderHome: View {
         case .memo(let id): MemoDetail(id: id)
         }
       }
+    }
+    .onChange(of: scene == .active && !dim, initial: true) { _, visible in
+      link.recorder = recorder
+      recorder.setDisplay(visible: visible)
+      if !visible { link.startRequested = false }
+      link.recorderChanged()
+    }
+    .confirmationDialog("Start recording on this watch?", isPresented: $link.startRequested, titleVisibility: .visible) {
+      Button("Record") {
+        path = []
+        recorder.start(link: link, autoSend: autoSend)
+      }
+      Button("Cancel", role: .cancel) {}
     }
   }
 
@@ -141,15 +110,116 @@ private struct RecorderHome: View {
     default: "Omi Next"
     }
   }
+
+  private var heading: some View {
+    HStack(spacing: 5) {
+      if recorder.phase == .recording || recorder.phase == .paused {
+        Circle().fill(recorder.phase == .paused ? Color.secondary : stopColor).frame(width: 8, height: 8)
+      } else {
+        Image(systemName: "waveform").foregroundStyle(accent)
+      }
+      Text(title).lineLimit(1).minimumScaleFactor(0.8)
+      Spacer(minLength: 0)
+    }
+    .font(.caption.weight(.semibold))
+    .padding(.leading, roomy ? 8 : 6)
+    .padding(.trailing, roomy ? 54 : 44)
+    .frame(maxWidth: .infinity, minHeight: roomy ? 40 : 26)
+    .padding(.top, roomy ? 8 : 2)
+  }
+
+  @ViewBuilder private var actions: some View {
+    Button {
+      recorder.start(link: link, autoSend: autoSend)
+    } label: {
+      VStack(spacing: 1) {
+        Label("Record", systemImage: "mic.fill").font(.headline)
+        if !autoSend { Text("Watch only").font(.caption2) }
+      }.frame(maxWidth: .infinity, minHeight: roomy ? 56 : 46)
+        .background(accent, in: Capsule())
+    }
+    .buttonStyle(.plain).foregroundStyle(.black)
+    .disabled(!link.ready)
+    if let last = link.entries.first {
+      NavigationLink(value: LibraryRoute.memo(last.id)) {
+        VStack(alignment: .leading, spacing: 4) {
+          MemoTimes(memo: last.memo)
+          DeliveryLabel(entry: last)
+        }
+        .padding(.horizontal, 10).padding(.vertical, roomy ? 11 : 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 16))
+      }.buttonStyle(.plain).accessibilityIdentifier("latest-memo")
+      HStack(spacing: 8) {
+        NavigationLink(value: LibraryRoute.history) {
+          HStack(spacing: 5) {
+            if roomy { Image(systemName: "clock.arrow.circlepath") }
+            Text("History").lineLimit(1).minimumScaleFactor(0.8)
+          }.frame(maxWidth: .infinity, minHeight: 44)
+            .background(accent.opacity(0.18), in: Capsule())
+        }
+        NavigationLink(value: LibraryRoute.settings) {
+          Image(systemName: "gearshape").frame(width: 44, height: 44)
+            .background(accent.opacity(0.18), in: Circle())
+        }.accessibilityLabel(Text("Settings"))
+      }.buttonStyle(.plain).foregroundStyle(accent)
+    } else {
+      destination(.history, "History", "clock.arrow.circlepath")
+      destination(.settings, "Settings", "gearshape")
+    }
+    if link.damaged > 0 || !link.ready {
+      if link.damaged > 0 {
+        Text("A draft needs recovery. Its files are still here.").font(.footnote).foregroundStyle(.orange)
+      }
+      Button("Reload") { link.reload() }
+    }
+  }
+
+  private func destination(_ route: LibraryRoute, _ title: LocalizedStringKey, _ icon: String) -> some View {
+    NavigationLink(value: route) {
+      HStack(spacing: 8) {
+        Image(systemName: icon).frame(width: 20)
+        Text(title).fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: roomy ? 52 : 44)
+        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 16))
+    }.buttonStyle(.plain).foregroundStyle(accent)
+  }
+}
+
+private struct MemoTimes: View {
+  let memo: WatchMemo
+  var dated = false
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        date.fixedSize()
+        Spacer(minLength: 0)
+        Text(memo.time).fixedSize()
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        date
+        Text(memo.time)
+      }
+    }.font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.white)
+  }
+
+  @ViewBuilder private var date: some View {
+    if dated { Text(memo.stamp) } else { Text(memo.date, style: .time) }
+  }
 }
 
 private struct RecordingControls: View {
   @EnvironmentObject var recorder: WatchRecorder
+  @EnvironmentObject var link: WatchLink
   private var paused: Bool { recorder.phase == .paused }
+  private var buttonHeight: CGFloat { WKInterfaceDevice.current().screenBounds.width >= 190 ? 52 : 44 }
 
   var body: some View {
     VStack(spacing: 8) {
-      Text(duration(recorder.elapsed)).font(.system(.title, design: .rounded, weight: .semibold))
+      Text(duration(recorder.elapsed)).font(.system(.largeTitle, design: .rounded, weight: .semibold))
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
       HStack(spacing: 3) {
         ForEach(recorder.levels.indices, id: \.self) { index in
@@ -157,16 +227,32 @@ private struct RecordingControls: View {
             .frame(maxWidth: 4).frame(height: 3 + recorder.levels[index] * 20)
         }
       }.frame(height: 24).accessibilityHidden(true)
+      // Keep the buttons under the same fingers if Live pauses or the link drops.
+      Group {
+        if link.live {
+          Label("Live on iPhone", systemImage: "iphone")
+        } else if recorder.draft?.autoSend == true {
+          Label("Send after Stop", systemImage: "iphone")
+        } else {
+          Label("Watch only", systemImage: "applewatch")
+        }
+      }
+      .font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+      .foregroundStyle(link.live ? accent : Color.secondary)
+      .frame(minHeight: 18)
       HStack(spacing: 8) {
         Button { recorder.togglePause() } label: {
-          Image(systemName: paused ? "play.fill" : "pause.fill").frame(width: 30, height: 34)
+          Image(systemName: paused ? "play.fill" : "pause.fill")
+            .frame(width: buttonHeight, height: buttonHeight)
+            .foregroundStyle(accent).background(accent.opacity(0.2), in: Circle())
         }
         .accessibilityLabel(paused ? Text("Resume") : Text("Pause"))
-        .buttonBorderShape(.circle)
         Button { recorder.stop() } label: {
-          Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 34)
-        }.buttonStyle(.borderedProminent).tint(stopColor).foregroundStyle(.black)
-      }
+          Label("Stop", systemImage: "stop.fill").lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: buttonHeight)
+            .foregroundStyle(.black).background(stopColor, in: Capsule())
+        }
+      }.buttonStyle(.plain).font(.headline)
     }
   }
 }
@@ -185,9 +271,12 @@ private struct DeliveryLabel: View {
   }
 
   var body: some View {
-    Label(status.0, systemImage: status.1)
-      .font(.footnote).foregroundStyle(entry.receipt != nil ? accent : Color.secondary)
-      .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+    HStack(alignment: .firstTextBaseline, spacing: 5) {
+      Image(systemName: status.1).frame(width: 15).accessibilityHidden(true)
+      Text(status.0)
+    }
+    .font(.footnote).foregroundStyle(entry.receipt != nil ? accent : Color.secondary)
+    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -199,8 +288,7 @@ private struct History: View {
       ForEach(link.entries) { entry in
         NavigationLink(value: LibraryRoute.memo(entry.id)) {
           VStack(alignment: .leading, spacing: 4) {
-            Text(entry.memo.stamp).font(.headline)
-            Text(entry.memo.time).monospacedDigit().font(.caption)
+            MemoTimes(memo: entry.memo, dated: true)
             DeliveryLabel(entry: entry)
           }
         }
@@ -254,6 +342,18 @@ private struct MemoDetail: View {
               else { Text("Send to iPhone") }
             }.disabled(link.sending.contains(id))
           }
+          if let stats = entry.stats {
+            Divider()
+            Group {
+              if let start = stats.startCharge, let end = stats.endCharge {
+                Text("Battery").foregroundStyle(.secondary)
+                Text(verbatim: "\(start)% → \(end)%").monospacedDigit()
+                if stats.charged { Text("Charged during recording").foregroundStyle(.secondary) }
+              }
+              Text("Screen dimmed or inactive").foregroundStyle(.secondary)
+              Text(duration(stats.dimmedSeconds)).monospacedDigit()
+            }.font(.footnote)
+          }
           if entry.receipt != nil {
             Button("Remove from watch", role: .destructive) { removing = true }.tint(.red)
               .confirmationDialog("Remove this watch copy? The iPhone or server copy stays.", isPresented: $removing,
@@ -279,7 +379,7 @@ private struct SettingsView: View {
       Section {
         Toggle("Send to iPhone", isOn: $autoSend).tint(accent)
       } footer: {
-        Text("New recordings transfer after Stop. Turn off to send each one from History.")
+        Text("Send after Stop and allow Live when you open it on iPhone. Turn off to keep audio on the watch until you send it from History.")
       }
       Section("Watch storage") {
         Text(ByteCountFormatter.string(fromByteCount: link.entries.reduce(Int64(0)) { $0 + Int64($1.memo.bytes) },

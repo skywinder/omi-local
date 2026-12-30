@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import UIKit
 import WatchConnectivity
 
 final class NextWatch: NSObject, WCSessionDelegate {
@@ -7,6 +8,8 @@ final class NextWatch: NSObject, WCSessionDelegate {
   private let queue = DispatchQueue(label: "org.omilocal.next.watch-inbox", qos: .utility)
   private var channel: FlutterMethodChannel?
   private var receiveIssue = false
+  // Main queue only. Never persist the viewer token, PCM or an open control.
+  private var viewer: (id: String, token: String)?
 
   func activate() {
     guard WCSession.isSupported() else { return }
@@ -20,6 +23,10 @@ final class NextWatch: NSObject, WCSessionDelegate {
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self else { return reply(FlutterMethodNotImplemented) }
+      if call.method == "watchControl" {
+        self.control(call.arguments as? [String: Any] ?? [:], reply: reply)
+        return
+      }
       self.queue.async {
         do {
           let result = try self.perform(call.method, call.arguments as? [String: Any] ?? [:])
@@ -38,6 +45,79 @@ final class NextWatch: NSObject, WCSessionDelegate {
   private var active: WCSession? {
     guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return nil }
     return WCSession.default
+  }
+
+  private func control(_ args: [String: Any], reply: @escaping FlutterResult) {
+    let failure = FlutterError(code: "watch_link", message: nil, details: nil)
+    guard let op = args["op"] as? String,
+          ["status", "requestStart", "pause", "resume", "stop", "live", "leave"].contains(op)
+    else { return reply(failure) }
+    var request: [String: Any] = ["op": op]
+    if op != "status" && op != "requestStart" {
+      guard let id = args["id"] as? String, UUID(uuidString: id) != nil else { return reply(failure) }
+      request["id"] = id
+    }
+    if op == "leave" {
+      guard let token = args["token"] as? String, viewer?.token == token else { return reply(nil) }
+      viewer = nil
+      request["token"] = token
+    }
+    guard let session = active, session.isPaired, session.isWatchAppInstalled, session.isReachable,
+          UIApplication.shared.applicationState == .active else { return reply(failure) }
+    if op == "live" {
+      guard let id = request["id"] as? String, let token = args["token"] as? String,
+            UUID(uuidString: token) != nil else { return reply(failure) }
+      request["token"] = token
+      viewer = (id, token)
+    }
+    var pending = true
+    func finish(_ result: [String: Any]?) {
+      guard pending else { return }
+      pending = false
+      guard let result, session.activationState == .activated else {
+        if op == "live", self.viewer?.token == request["token"] as? String { self.viewer = nil }
+        reply(failure)
+        return
+      }
+      reply(result)
+    }
+    session.sendMessage(request, replyHandler: { result in
+      DispatchQueue.main.async { finish(result) }
+    }, errorHandler: { _ in
+      DispatchQueue.main.async { finish(nil) }
+    })
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish(nil) }
+  }
+
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+               replyHandler: @escaping ([String: Any]) -> Void) {
+    DispatchQueue.main.async {
+      guard let channel = self.channel, session.activationState == .activated, session.isPaired,
+            session.isWatchAppInstalled, UIApplication.shared.applicationState == .active,
+            let viewer = self.viewer, viewer.token == message["preview"] as? String,
+            viewer.id == message["id"] as? String,
+            let first = message["first"] as? Int, (0..<(WatchMemo.rate * WatchMemo.maxSeconds)).contains(first),
+            let pcm = message["pcm"] as? Data, (2...32000).contains(pcm.count), pcm.count.isMultiple(of: 2)
+      else { return replyHandler(["accepted": false]) }
+      channel.invokeMethod("watchFrame", arguments: [
+        "token": viewer.token, "id": viewer.id, "first": first, "pcm": FlutterStandardTypedData(bytes: pcm)
+      ]) { result in
+        replyHandler(["accepted": self.viewer?.token == viewer.token && result as? Bool == true])
+      }
+    }
+  }
+
+  func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+    guard let state = applicationContext["watchState"] as? [String: Any] else { return }
+    DispatchQueue.main.async {
+      if session.activationState == .activated { self.channel?.invokeMethod("watchState", arguments: state) }
+    }
+  }
+
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    DispatchQueue.main.async {
+      self.channel?.invokeMethod("watchReachable", arguments: session.activationState == .activated && session.isReachable)
+    }
   }
 
   // iOS provides a different directory for every paired watch. Keep this
@@ -83,8 +163,10 @@ final class NextWatch: NSObject, WCSessionDelegate {
       }
       var result: [String: Any] = [
         "paired": session?.isPaired == true, "installed": session?.isWatchAppInstalled == true,
+        "reachable": session?.isReachable == true,
         "sendText": settings.sendText, "issue": receiveIssue, "damaged": scan.damaged, "items": rows
       ]
+      result["watchState"] = session?.receivedApplicationContext["watchState"]
       result["autoOwner"] = settings.autoOwner
       return result
     case "configure":
@@ -162,7 +244,15 @@ final class NextWatch: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
                error: Error?) { changed() }
-  func sessionWatchStateDidChange(_ session: WCSession) { changed() }
-  func sessionDidBecomeInactive(_ session: WCSession) { changed() }
+  private func resetViewer() {
+    DispatchQueue.main.async {
+      self.viewer = nil
+      self.channel?.invokeMethod("watchReset", arguments: nil)
+      self.changed()
+    }
+  }
+
+  func sessionWatchStateDidChange(_ session: WCSession) { resetViewer() }
+  func sessionDidBecomeInactive(_ session: WCSession) { resetViewer() }
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 }

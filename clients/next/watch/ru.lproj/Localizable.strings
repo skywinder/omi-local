@@ -32,7 +32,13 @@
 "Remove from watch" = "Удалить с часов";
 "Remove this watch copy? The iPhone or server copy stays." = "Удалить с часов? На iPhone или сервере копия останется.";
 "Remove" = "Удалить";
-"New recordings transfer after Stop. Turn off to send each one from History." = "Новые записи отправляются после остановки. Выключите, чтобы отправлять их вручную из истории.";
+"Send after Stop and allow Live when you open it on iPhone. Turn off to keep audio on the watch until you send it from History." = "Записи передаются после остановки. Для живого текста откройте Live на iPhone. Выключите, чтобы хранить звук только на часах и отправлять вручную из истории.";
+"Start recording on this watch?" = "Начать запись на часах по запросу iPhone?";
+"Live on iPhone" = "Live на iPhone";
+"Send after Stop" = "На iPhone после записи";
+"Battery" = "Заряд";
+"Charged during recording" = "Часы заряжались";
+"Screen dimmed or inactive" = "Экран затемнён или выключен";
 "Watch storage" = "На часах";
 "WAV · 16 kHz · 115 MB/h" = "WAV · 16 кГц · 115 МБ/ч";
 "Up to 12 hours per recording, subject to battery and free space." = "Одна запись длится до 12 часов, если хватит заряда и памяти.";

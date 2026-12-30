@@ -33,7 +33,36 @@ enum WatchStoreTests {
     let b = String(repeating: "b", count: 64)
     let pcm = Data(repeating: 7, count: WatchMemo.partSamples * 2 + 2)
     let draft = try watch.begin(autoSend: false)
+    let shared = WatchLibrary.Draft(id: draft.id, startedMS: draft.startedMS, autoSend: true)
+    let key = draft.id.uuidString.lowercased(), token = UUID().uuidString
+    let live = ["op": "live", "id": key, "token": token]
+    precondition(WatchCommand(live, draft: draft) == nil && WatchCommand(live, draft: shared) == .live(token))
+    precondition(WatchCommand(["op": "live", "id": key], draft: shared) == nil)
+    precondition(WatchCommand(["op": "stop", "id": key], draft: draft) == .stop)
+    precondition(WatchCommand(["op": "stop", "id": UUID().uuidString.lowercased()], draft: shared) == nil)
+    precondition(WatchCommand(["op": "requestStart"], draft: nil) == .requestStart)
+    precondition(WatchCommand(["op": "start"], draft: nil) == nil)
     try (wav(pcm, interrupted: true) + Data([99])).write(to: watch.audio(draft.id))
+    var display = WatchDisplayTime()
+    display.update(visible: false, at: 2.5)
+    display.update(visible: false, at: 5)
+    display.update(visible: true, at: 10)
+    display.update(visible: false, at: 14)
+    precondition(display.seconds(at: 15) == 8)
+    // Live reads skip audio from before the user opened Live. Chunk padding,
+    // stale RIFF sizes and an odd trailing byte must never be transmitted.
+    let draftURL = watch.audio(draft.id)
+    let original = try Data(contentsOf: draftURL)
+    var reader = WatchPreviewReader(startingAt: 1000)
+    let first = try reader.read(draftURL, recorded: 16500)
+    precondition(first?.first == 1000 && first?.pcm == pcm.subdata(in: 2000..<33000))
+    let unchanged = try reader.read(draftURL, recorded: 16500)
+    precondition(unchanged == nil)
+    let tail = try reader.read(draftURL, recorded: WatchMemo.partSamples + 10)
+    precondition(tail?.first == pcm.count / 2 - 32000 && tail?.pcm.count == 32000)
+    _ = try reader.read(draftURL, recorded: WatchMemo.partSamples + 10)
+    let unmodified = try Data(contentsOf: draftURL)
+    precondition(reader.next == pcm.count / 2 && unmodified == original)
     let beforeSeal = try watch.load(skipping: draft.id)
     precondition(beforeSeal.entries.isEmpty)
     let recovered = try watch.load()
@@ -110,7 +139,12 @@ enum WatchStoreTests {
     try watch.removeLocalCopy(memo.id)
     let second = try watch.begin(autoSend: true)
     try repaired.write(to: watch.audio(second.id))
-    let normal = try watch.seal(second, interrupted: false)
+    let stats = WatchSessionStats(startCharge: 80, endCharge: 78, dimmedSeconds: 41)
+    let normal = try watch.seal(second, interrupted: false, stats: stats)
+    let reRead = try watch.entry(second.id)
+    precondition(reRead.stats == stats && entry.stats == nil)
+    let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(normal.memo)) as! [String: Any]
+    precondition(wire["stats"] == nil && wire["startCharge"] == nil)
     precondition(normal.pending)
     expectFailure { try watch.apply(ack) }
     try repaired.write(to: file)
@@ -137,11 +171,14 @@ enum WatchStoreTests {
                                    commonFormat: .pcmFormatInt16, interleaved: true)
       let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000)!
       buffer.frameLength = buffer.frameCapacity
-      buffer.int16ChannelData![0].update(repeating: 0, count: Int(buffer.frameLength))
-      try output.write(from: buffer)
+      buffer.int16ChannelData![0].update(repeating: 0x0707, count: Int(buffer.frameLength))
+      for _ in 0..<3 { try output.write(from: buffer) }
+      var live = WatchPreviewReader(startingAt: 16000)
+      let audio = try live.read(watch.audio(native.id), recorded: Int(output.length))
+      precondition(audio?.first == 16000 && audio?.pcm == Data(repeating: 7, count: 32000))
     }
     let sealed = try watch.seal(native, interrupted: false)
-    precondition(sealed.memo.samples == 16000)
+    precondition(sealed.memo.samples == 48000)
     try sealed.memo.verify(watch.audio(native.id))
   }
 }

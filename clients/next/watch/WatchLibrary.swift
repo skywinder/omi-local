@@ -1,5 +1,79 @@
 import Foundation
 
+// Measured on the recorder's own audio timeline, so pauses and wall clock
+// adjustments do not count. This stays on the watch, outside WatchMemo.
+struct WatchSessionStats: Codable, Equatable {
+  let startCharge: Int?
+  var endCharge: Int?
+  var charged = false
+  var dimmedSeconds = 0
+}
+
+struct WatchDisplayTime {
+  private var completed = 0.0
+  private var since: Double?
+
+  mutating func update(visible: Bool, at sampleTime: Double) {
+    if !visible {
+      if since == nil { since = sampleTime }
+    } else if let since {
+      completed += max(0, sampleTime - since)
+      self.since = nil
+    }
+  }
+
+  func seconds(at sampleTime: Double) -> Int {
+    Int(completed + max(0, sampleTime - (since ?? sampleTime)))
+  }
+}
+
+// Parse against the draft on the watch at execution time. Commands can arrive
+// after a different recording has started, or after a watch-only start.
+enum WatchCommand: Equatable {
+  case status, requestStart, pause, resume, stop, live(String), leave(String)
+
+  init?(_ message: [String: Any], draft: WatchLibrary.Draft?) {
+    guard let op = message["op"] as? String else { return nil }
+    if op == "status" { self = .status; return }
+    if op == "requestStart" { self = .requestStart; return }
+    guard let draft, draft.id.uuidString.lowercased() == message["id"] as? String else { return nil }
+    switch op {
+    case "pause": self = .pause
+    case "resume": self = .resume
+    case "stop": self = .stop
+    case "live", "leave":
+      guard draft.autoSend, let token = message["token"] as? String, UUID(uuidString: token) != nil else { return nil }
+      self = op == "live" ? .live(token) : .leave(token)
+    default: return nil
+    }
+  }
+}
+
+// Read only PCM already written to the current draft. Never tail an old file
+// or send the backlog after a slow link. The complete WAV follows separately.
+struct WatchPreviewReader {
+  private(set) var next: Int
+  private var offset: Int?
+
+  init(startingAt sample: Int) { next = sample }
+
+  mutating func read(_ file: URL, recorded: Int) throws -> (first: Int, pcm: Data)? {
+    guard recorded > next, next >= 0, recorded <= WatchMemo.maxSeconds * WatchMemo.rate else { return nil }
+    let input = try FileHandle(forReadingFrom: file)
+    defer { try? input.close() }
+    if offset == nil { offset = try WatchMemo.layout(input).offset }
+    guard let offset else { return nil }
+    let end = min(recorded, (Int(try input.seekToEnd()) - offset) / 2)
+    let first = max(next, end - WatchMemo.rate * 2)
+    guard end > first else { return nil }
+    try input.seek(toOffset: UInt64(offset + first * 2))
+    let bytes = min(end - first, WatchMemo.rate) * 2
+    guard let pcm = try input.read(upToCount: bytes), pcm.count == bytes else { return nil }
+    next = first + bytes / 2
+    return (first, pcm)
+  }
+}
+
 struct WatchLibrary {
   struct Draft: Codable {
     let id: UUID
@@ -11,6 +85,7 @@ struct WatchLibrary {
     let memo: WatchMemo
     var requested: Bool
     var receipt: MemoReceipt?
+    var stats: WatchSessionStats?
     var id: UUID { memo.id }
     var pending: Bool { requested && receipt == nil }
   }
@@ -38,12 +113,12 @@ struct WatchLibrary {
     return current
   }
 
-  func seal(_ draft: Draft, interrupted: Bool) throws -> Entry {
+  func seal(_ draft: Draft, interrupted: Bool, stats: WatchSessionStats? = nil) throws -> Entry {
     let file = audio(draft.id)
     try MemoFiles.sync(file)
     let memo = try WatchMemo.inspect(file, id: draft.id, startedMS: draft.startedMS,
                                      interrupted: interrupted, recover: interrupted)
-    let value = Entry(memo: memo, requested: draft.autoSend)
+    let value = Entry(memo: memo, requested: draft.autoSend, stats: stats)
     try MemoFiles.write(value, to: manifest(draft.id))
     try? MemoFiles.files.removeItem(at: draftPath(draft.id))
     return value
