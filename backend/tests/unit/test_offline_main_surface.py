@@ -72,6 +72,7 @@ assert profile['local_recording_categories_version'] == 1
 assert profile['local_category_backfill_version'] == 1
 assert profile['local_conversation_group_version'] == 1
 assert main.users.UserProfileResponse.model_validate(profile).model_dump()['local_watch_recording_version'] == 1
+assert main.users.UserProfileResponse.model_validate(profile).model_dump()['local_watch_live_version'] == 1
 assert profile['local_task_reminders_version'] == 1
 assert profile['local_folders_version'] == 2
 assert profile['local_speaker_labels_version'] == 1

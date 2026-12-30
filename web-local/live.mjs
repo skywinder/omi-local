@@ -19,7 +19,8 @@ export function audioActivity(current, previous, now, lastProgress) {
 }
 
 export function liveSourceLabel(session) {
-  const input = session.source === 'omi' ? 'Omi CV1' : session.source === 'phone' ? 'Built-in microphone' : 'Other input';
+  const input = session.source === 'apple_watch' ? 'Apple Watch'
+    : session.source === 'omi' ? 'Omi CV1' : session.source === 'phone' ? 'Built-in microphone' : 'Other input';
   const platform = {ios: 'iPhone', android: 'Android'}[session.origin?.phone_platform];
   const phone = session.origin?.phone_model || platform;
   return [phone, t(input)].filter(Boolean).join(' · ');

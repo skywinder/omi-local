@@ -156,11 +156,12 @@ test('diarization distinguishes service readiness, labels, degradation and lost 
   assert.doesNotMatch(ui.root.textContent, /Labels received|Service ready/);
 });
 
-test('live source distinguishes two internal microphones and an attached CV1', async () => {
+test('live source distinguishes internal microphones, CV1 and Apple Watch', async () => {
   const {liveSourceLabel} = await import('./live.mjs');
   assert.equal(liveSourceLabel({source: 'phone', origin: {phone_platform: 'ios'}}), 'iPhone · Built-in microphone');
   assert.equal(liveSourceLabel({source: 'phone', origin: {phone_model: 'Pixel 5a'}}), 'Pixel 5a · Built-in microphone');
   assert.equal(liveSourceLabel({source: 'omi', origin: {phone_model: 'iPhone Air'}}), 'iPhone Air · Omi CV1');
+  assert.equal(liveSourceLabel({source: 'apple_watch', origin: {phone_platform: 'ios'}}), 'iPhone · Apple Watch');
   assert.equal(liveSourceLabel({source: 'phone'}), 'Built-in microphone');
 });
 

@@ -318,7 +318,7 @@ class ListenSessionRuntime:
 
         self.group_silence_boundary = (
             LiveSilenceBoundary.from_headers(getattr(self.request.websocket, 'headers', {}))
-            if self.outbox_preview_only else None
+            if self.outbox_preview_only and self.request.source != 'apple_watch' else None
         )
 
     def capture_outbound_stt(self, audio: bytes) -> None:

@@ -806,7 +806,7 @@ async def test_library_draft_is_owner_scoped_and_disappears_after_stop(monkeypat
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('source,codec', [('phone', 'pcm16'), ('omi', 'opus'), ('omi', 'opus_fs320')])
+@pytest.mark.parametrize('source,codec', [('phone', 'pcm16'), ('omi', 'opus'), ('omi', 'opus_fs320'), ('apple_watch', 'pcm16')])
 async def test_outbox_owned_library_draft_uses_preview_without_server_wav(monkeypatch, source, codec):
     from utils.local_audio_delivery import initialize_local_capture
 

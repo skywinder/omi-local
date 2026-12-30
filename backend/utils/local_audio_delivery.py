@@ -43,10 +43,14 @@ def initialize_local_capture(
     preview_only = (
         offline
         and headers.get('x-omi-local-audio-outbox') == '1'
-        and (source, codec) in {('omi', 'opus'), ('omi', 'opus_fs320'), ('phone', 'pcm16')}
+        and (source, codec) in {('omi', 'opus'), ('omi', 'opus_fs320'), ('phone', 'pcm16'), ('apple_watch', 'pcm16')}
         and sample_rate == 16000
         and channels == 1
     )
+    # A live watch stream can have gaps. Only the verified, complete phone
+    # import owns the archive, even if the socket loses its outbox header.
+    if offline and source == 'apple_watch' and not preview_only:
+        raise ValueError('Apple Watch requires an outbox preview with mono 16 kHz PCM16')
     sink = (
         None
         if preview_only

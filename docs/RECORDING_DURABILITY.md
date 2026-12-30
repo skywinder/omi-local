@@ -7,6 +7,10 @@ When the user opts into server delivery, the iPhone reads one minute at a time
 from that WAV. It advances the saved cursor only after matching each immutable
 v3 part receipt and the final finish receipt. The server publishes one unsplit
 recording. Removing a confirmed local copy is manual on both devices.
+Servers advertising `local_watch_live_version=1` also accept a transient
+`apple_watch` outbox preview. Only mono 16 kHz PCM16 is valid. Gaps or an
+interrupted preview cannot create a second WAV, split the recording, advance
+the file cursor or acknowledge delivery.
 The streaming journal below describes phone and CV1 capture.
 
 The updated local iPhone application keeps a private audio outbox on the phone.
