@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import AsyncExitStack
+import fcntl
 import io
 import json
 import os
@@ -604,6 +607,82 @@ def test_paired_non_live_switch_rechecks_idle_after_preparation_before_publicati
         assert phone_request(cfg, '/activate', payload=change)[0] == 409
     assert registry.read() == saved
     assert phone_request(cfg, '/activate', payload=change)[0] == 200
+
+
+@pytest.mark.parametrize('transport,stage', [('tailscale', 'summary'), ('ngrok', 'live')])
+def test_capture_registration_after_idle_snapshot_prevents_publication(cfg, monkeypatch, transport, stage):
+    from dev_harness import local_provider_probe, local_provider_relay, local_stt_services
+    from routers.listen import registry as listen
+
+    cfg.local_transport = transport
+    cfg.provider_mode = 'offline'
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', transport)
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(cfg.layout.state_root))
+    (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    assert registry.snapshot('live') is None
+    change = {'revision': saved['revision'], 'stage': stage,
+              'id': saved['profiles'][-1]['id'] if stage == 'summary' else None}
+    monkeypatch.setattr(local_provider_probe, 'probe', lambda *a, **kw: {'state': 'ready'})
+    monkeypatch.setattr(local_stt_services, 'start_provider_relay', lambda cfg: None)
+    monkeypatch.setattr(local_stt_services, 'start_configured', lambda *a, **kw: None)
+    idle = {'capture': {'state': 'idle'}, 'live_transcript': {'configurable': True}}
+
+    class Session:
+        offline_runtime = True
+        request = SimpleNamespace(uid='synthetic-owner')
+
+    async def race():
+        loop = asyncio.get_running_loop()
+        session = Session()
+        calls = []
+
+        def status(_cfg):
+            calls.append('idle')
+            if len(calls) == (2 if stage == 'live' else 1):
+                # The backend has already sampled idle. A /listen session starts
+                # before Apply sees that response. Live Off needs no open relay.
+                enter = capture.enter_async_context(listen.registered(session))
+                assert asyncio.run_coroutine_threadsafe(enter, loop).result(timeout=10)
+            return idle
+
+        monkeypatch.setattr(local_stt_services, '_capture_status', status)
+        async with AsyncExitStack() as capture:
+            request, path = ((phone_request, '/activate') if stage == 'summary'
+                             else (http_request, '/api/settings/activate'))
+            response = await asyncio.to_thread(request, cfg, path, payload=change)
+            assert listen._sessions_for(session.request.uid) == [session]
+            assert response[0] == 409
+            assert registry.read() == saved
+            with local_provider_relay.session_gate(cfg, exclusive=True):
+                pass  # No relay session could have prevented this publication.
+        assert not listen._sessions_for(session.request.uid)
+
+    asyncio.run(race())
+    monkeypatch.setattr(local_stt_services, '_capture_status', lambda _: idle)
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+
+
+def test_paired_activation_pins_publication_and_rollback_but_not_preparation(cfg):
+    cfg.local_transport = 'tailscale'
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    change = {'revision': saved['revision'], 'stage': 'summary', 'id': saved['profiles'][-1]['id']}
+
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def prepare(_profile, publish):
+            fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(capture, fcntl.LOCK_UN)
+            publish()
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            raise RuntimeError('synthetic startup failure')
+
+        with pytest.raises(RuntimeError, match='startup failure'):
+            registry.activate(change, prepare=prepare)
+        fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        assert registry.read() == saved
 
 
 def test_saved_network_probe_uses_only_the_revisioned_card_and_never_activates(cfg, monkeypatch):

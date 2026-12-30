@@ -5,7 +5,7 @@ Legacy engine files are imported once, when the first explicit edit is saved.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import fcntl
 import json
@@ -303,15 +303,14 @@ class Registry:
         return state
 
     @contextmanager
-    def _locked(self):
+    def _locked(self, name='.providers.lock', busy='Settings are being applied. Try again later.'):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock_path = self.root / '.providers.lock'
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.root / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, 'w') as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise SettingsError('Settings are being applied. Try again later.', status=409) from None
+                raise SettingsError(busy, status=409) from None
             yield
 
     @contextmanager
@@ -540,10 +539,11 @@ class Registry:
         return self.read()
 
     def activate(self, body, *, prepare=None):
+        from .config import PAIRED_TRANSPORTS
         stage = body.get('stage')
         if stage not in STAGES or (stage == 'stt' and body.get('id') is None):
             raise SettingsError('Select a transcription provider.')
-        with self._edit(body.get('revision')) as state:
+        with self._edit(body.get('revision')) as state, ExitStack() as publication:
             selected = next((p for p in state['profiles'] if p['id'] == body.get('id') and p['stage'] == stage), None)
             if body.get('id') is not None and selected is None:
                 raise SettingsError('Provider not found.', status=404)
@@ -560,8 +560,15 @@ class Registry:
                     next_diarization['settings']['speaker_model']
                     if next_diarization and next_diarization.get('embedded') else 'none')
             original = deepcopy(state)
-            existed = self.exists
+            published = False
+
             def publish():
+                nonlocal published
+                # /v4/listen pins this file even with Live off. Allow new recordings
+                # during probes, then exclude registration through commit or rollback.
+                if getattr(self.cfg, 'local_transport', None) in PAIRED_TRANSPORTS:
+                    publication.enter_context(self._locked(
+                        'provider-capture.lock', 'Stop recording before changing providers.'))
                 state['effective'][stage] = selected
                 if stage in {'stt', 'diarization'} and state['effective'].get('stt'):
                     state['effective']['stt']['settings']['diarization_model'] = (
@@ -574,12 +581,20 @@ class Registry:
                     from .local_provider_health import invalidate_live
                     invalidate_live(self.cfg)
                 atomic_json(self.path, state)
+                published = True
+
+            def rollback():
+                nonlocal published
+                if published:
+                    atomic_json(self.path, original)
+                    published = False
+
             try:
                 if prepare:
                     prepare(selected, publish)
                 elif stage == 'live':
                     from .local_stt_services import activate
-                    activate(self.cfg, selected, publish=publish, rollback=lambda: atomic_json(self.path, original))
+                    activate(self.cfg, selected, publish=publish, rollback=rollback)
                 else:
                     from .local_provider_probe import probe
                     if selected:
@@ -590,8 +605,7 @@ class Registry:
             except Exception:
                 # Preparation can publish before verifying the backend bootstrap.
                 # Restore the effective selection while preserving the saved draft.
-                if existed or self.exists:
-                    atomic_json(self.path, original)
+                rollback()
                 raise
         return self.read()
 

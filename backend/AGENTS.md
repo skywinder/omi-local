@@ -30,6 +30,10 @@ Authenticated `/v1/local/status` is paired-transport/offline-only. Its capture c
 from the caller's active listen sessions; live-ASR health is separate from WAV
 capture. An absent live-preview URL means disabled, including during active recording;
 only invalid configuration or a failing configured provider reports a preview error.
+Paired offline listen sessions hold a shared `provider-capture.lock` in
+`OMI_HARNESS_STATE_ROOT` from before registration through finalization.
+The harness takes it exclusively to publish a provider selection or roll it
+back. Keep this interlock independent of relay lifetime and preview settings.
 The status response also carries content-free `diarization` evidence: readiness
 from bounded selected-worker health and labels only from this owner's active previews.
 Worker health's optional boolean `busy` includes shared inference contention.

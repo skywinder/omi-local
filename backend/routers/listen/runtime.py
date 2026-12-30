@@ -80,7 +80,7 @@ from .conversations import LiveConversationController
 from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
 from .receiver import ListenReceiver
-from .registry import register as register_listen_session
+from .registry import registered as registered_listen_session
 from .registry import unregister as unregister_listen_session
 from .speakers import SpeakerMatcher
 from .transcripts import TranscriptProcessor
@@ -761,99 +761,101 @@ class ListenSessionRuntime:
     async def run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
             return
-        register_listen_session(self)
-        try:
-            self.receiver.initialize_decoders()
-        except Exception as error:
-            logger.error('Codec decoder initialization failed type=%s', type(error).__name__)
-            reason = 'LC3 codec is not available' if self.request.codec == 'lc3' else 'unsupported_audio_format'
-            await self.request.websocket.close(code=self.state.close_code, reason=reason)
-            unregister_listen_session(self)
-            return
-        self.send_event(
-            MessageServiceStatusEvent(event_type='service_status', status='initiating', status_text='Service Starting')
-        )
-        await self.conversations.send_last_conversation()
-        self.send_event(
-            MessageServiceStatusEvent(
-                status='in_progress_conversations_processing', status_text='Processing Conversations'
-            )
-        )
-        timed_out = await self.conversations.prepare()
-        background: List[asyncio.Task[Any]] = []
-        try:
+        async with registered_listen_session(self) as admitted:
+            if not admitted:
+                await self.request.websocket.close(code=1013, reason='capture_temporarily_unavailable')
+                return
             try:
-                self._initialize_local_audio_capture()
+                self.receiver.initialize_decoders()
             except Exception as error:
-                logger.error('Offline audio capture initialization failed type=%s', type(error).__name__)
-                await self.request.websocket.close(code=1011, reason='offline_capture_initialization_failed')
+                logger.error('Codec decoder initialization failed type=%s', type(error).__name__)
+                reason = 'LC3 codec is not available' if self.request.codec == 'lc3' else 'unsupported_audio_format'
+                await self.request.websocket.close(code=self.state.close_code, reason=reason)
                 return
-            self.task_supervisor.start_session()
-            if self.capture_sink is not None or self.outbox_preview_only:
-                # Capture admits only PCM16 mono 16 kHz sources. Preview never
-                # enters TranscriptProcessor or persisted conversation state.
-                self.local_preview = LocalLivePreview.from_environment(
-                    self.request.websocket.send_json, translation_language=self.live_translation_language,
-                    translation_other_language=self.live_translation_other_language,
-                    translation_revision=self.live_translation_revision, voice_uid=self.request.uid,
-                    outbox_preview_only=self.outbox_preview_only,
+            self.send_event(
+                MessageServiceStatusEvent(event_type='service_status', status='initiating', status_text='Service Starting')
+            )
+            await self.conversations.send_last_conversation()
+            self.send_event(
+                MessageServiceStatusEvent(
+                    status='in_progress_conversations_processing', status_text='Processing Conversations'
                 )
-            await self.asend_event(
-                MessageServiceStatusEvent(status='stt_initiating', status_text='STT Service Starting')
             )
-            if not await self.receiver.initialize_stt():
-                return
-            await self._start_pusher()
-            receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
-            background.extend(
-                [
-                    self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),
-                    self.task_supervisor.create_lifetime_task(
-                        self.transcripts.process_loop(), name='stream_transcript'
-                    ),
-                    self.task_supervisor.create_lifetime_task(self._record_usage_periodically(), name='record_usage'),
-                    *self.pusher_tasks,
-                ]
-            )
-            if self.is_multi_channel:
-                self.state.speaker_id_done.set()
-            else:
+            timed_out = await self.conversations.prepare()
+            background: List[asyncio.Task[Any]] = []
+            try:
+                try:
+                    self._initialize_local_audio_capture()
+                except Exception as error:
+                    logger.error('Offline audio capture initialization failed type=%s', type(error).__name__)
+                    await self.request.websocket.close(code=1011, reason='offline_capture_initialization_failed')
+                    return
+                self.task_supervisor.start_session()
+                if self.capture_sink is not None or self.outbox_preview_only:
+                    # Capture admits only PCM16 mono 16 kHz sources. Preview never
+                    # enters TranscriptProcessor or persisted conversation state.
+                    self.local_preview = LocalLivePreview.from_environment(
+                        self.request.websocket.send_json, translation_language=self.live_translation_language,
+                        translation_other_language=self.live_translation_other_language,
+                        translation_revision=self.live_translation_revision, voice_uid=self.request.uid,
+                        outbox_preview_only=self.outbox_preview_only,
+                    )
+                await self.asend_event(
+                    MessageServiceStatusEvent(status='stt_initiating', status_text='STT Service Starting')
+                )
+                if not await self.receiver.initialize_stt():
+                    return
+                await self._start_pusher()
+                receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
                 background.extend(
                     [
+                        self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),
                         self.task_supervisor.create_lifetime_task(
-                            self.conversations.lifecycle_loop(), name='lifecycle'
+                            self.transcripts.process_loop(), name='stream_transcript'
                         ),
-                        self.task_supervisor.create_finite_task(
-                            self.conversations.process_pending(timed_out), name='pending_convos'
-                        ),
-                        self.task_supervisor.create_finite_task(self.speakers.load_and_run(), name='speaker_id'),
+                        self.task_supervisor.create_lifetime_task(self._record_usage_periodically(), name='record_usage'),
+                        *self.pusher_tasks,
                     ]
                 )
-            self.send_event(self._ready_event())
-            result = await self.task_supervisor.supervise(receive_task=receive_task)
-            logger.info('Listen supervisor exited reason=%s', result.reason)
-            if result.reason in {'crash', 'lifetime_done'}:
+                if self.is_multi_channel:
+                    self.state.speaker_id_done.set()
+                else:
+                    background.extend(
+                        [
+                            self.task_supervisor.create_lifetime_task(
+                                self.conversations.lifecycle_loop(), name='lifecycle'
+                            ),
+                            self.task_supervisor.create_finite_task(
+                                self.conversations.process_pending(timed_out), name='pending_convos'
+                            ),
+                            self.task_supervisor.create_finite_task(self.speakers.load_and_run(), name='speaker_id'),
+                        ]
+                    )
+                self.send_event(self._ready_event())
+                result = await self.task_supervisor.supervise(receive_task=receive_task)
+                logger.info('Listen supervisor exited reason=%s', result.reason)
+                if result.reason in {'crash', 'lifetime_done'}:
+                    self.state.live_transcription_failed = True
+                if receive_task.done() and not receive_task.cancelled():
+                    receive_error = receive_task.exception()
+                    if receive_error is not None:
+                        raise receive_error
+                if not receive_task.done():
+                    self.state.active = False
+                    receive_task.cancel()
+                    try:
+                        await receive_task
+                    except asyncio.CancelledError:
+                        pass
+                if self.local_preview is not None:
+                    self.local_preview.end_input()
+                self.state.shutdown_event.set()
+                await self.task_supervisor.drain_monitored(timeout=self.limits.bg_drain_timeout, cancel=False)
+            except Exception as error:
+                logger.error('Listen WebSocket operation failed type=%s', type(error).__name__)
                 self.state.live_transcription_failed = True
-            if receive_task.done() and not receive_task.cancelled():
-                receive_error = receive_task.exception()
-                if receive_error is not None:
-                    raise receive_error
-            if not receive_task.done():
-                self.state.active = False
-                receive_task.cancel()
-                try:
-                    await receive_task
-                except asyncio.CancelledError:
-                    pass
-            if self.local_preview is not None:
-                self.local_preview.end_input()
-            self.state.shutdown_event.set()
-            await self.task_supervisor.drain_monitored(timeout=self.limits.bg_drain_timeout, cancel=False)
-        except Exception as error:
-            logger.error('Listen WebSocket operation failed type=%s', type(error).__name__)
-            self.state.live_transcription_failed = True
-        finally:
-            await self._teardown()
+            finally:
+                await self._teardown()
 
     async def _teardown(self) -> None:
         try:

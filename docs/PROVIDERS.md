@@ -213,9 +213,15 @@ or when a newer matching observation arrives. If a new STT service conflicts
 with built-in diarization, switch to separate speaker labeling or turn it off
 before applying STT again.
 
-For non-Live profile changes on paired transports, the harness rechecks
-backend capture after preparation and excludes active relay sessions during
-publication. A phone can still record offline without a server connection.
+On paired transports the backend holds a shared capture lock from before
+listen registration through finalization, including silence detection with
+Live off. Profile preparation leaves that lock free. Apply takes it
+exclusively at publication, including any backend bootstrap or rollback.
+If capture starts first, Apply returns a conflict and keeps the current
+profile. If publication starts first, registration waits up to five seconds
+before asking the client to retry. The relay separately protects stream drain.
+Update the backend and harness together for this interlock.
+A phone can still record offline without a server connection.
 After losing an Apply response, refresh the active choice before retrying.
 
 ## Summarization
