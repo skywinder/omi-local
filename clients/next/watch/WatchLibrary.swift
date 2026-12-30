@@ -75,6 +75,8 @@ struct WatchPreviewReader {
 }
 
 struct WatchLibrary {
+  enum Request { case send, retry, status }
+
   struct Draft: Codable {
     let id: UUID
     let startedMS: Int64
@@ -89,6 +91,10 @@ struct WatchLibrary {
     var stats: WatchSessionStats?
     var id: UUID { memo.id }
     var pending: Bool { requested && receipt == nil }
+    var primaryRequest: Request {
+      if receipt != nil { return .status }
+      return pending ? .retry : .send
+    }
 
     var statusRequest: [String: String] {
       var request = ["request": memo.key, "sha256": memo.sha256]
@@ -156,11 +162,12 @@ struct WatchLibrary {
     return (entries.sorted { $0.memo.startedMS > $1.memo.startedMS }, damaged)
   }
 
-  func request(_ id: UUID, retryTransfer: Bool = false) throws -> Entry {
+  func request(_ id: UUID, action: Request) throws -> Entry {
     var current = try entry(id)
-    // Persist the challenge before queuing the file. A status reply issued
-    // before repair may still be in transit, even across a watch restart.
-    if current.pending || (retryTransfer && current.receipt?.stored == false) {
+    if action == .status || current.receipt?.stored == true { return current }
+    // A phone receipt can be saved between rendering the button and handling
+    // the tap. Persist a fresh challenge for the retry the user chose.
+    if action == .retry {
       current.receipt = nil
       current.retryID = UUID()
     }

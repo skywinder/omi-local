@@ -336,13 +336,16 @@ private struct MemoDetail: View {
             } else if !link.companion {
               Text("Install Omi Next on the paired iPhone.").font(.footnote)
             }
-            Button { link.request(id) } label: {
-              if entry.receipt != nil { Text("Check for text") }
-              else if entry.pending { Text("Retry transfer") }
-              else { Text("Send to iPhone") }
+            let action = entry.primaryRequest
+            Button { link.request(id, action: action) } label: {
+              switch action {
+              case .status: Text("Check for text")
+              case .retry: Text("Retry transfer")
+              case .send: Text("Send to iPhone")
+              }
             }.disabled(link.sending.contains(id))
             if entry.receipt?.stored == false {
-              Button("Retry transfer") { link.request(id, retryTransfer: true) }
+              Button("Retry transfer") { link.request(id, action: .retry) }
                 .disabled(link.sending.contains(id))
             }
           }

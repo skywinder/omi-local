@@ -79,7 +79,8 @@ enum WatchStoreTests {
     precondition(repaired == wav(pcm, interrupted: false))
     expectFailure { try watch.removeLocalCopy(memo.id) }
     expectFailure { try watch.apply(MemoReceipt(memo, stored: true)) }
-    let firstRequest = try watch.request(memo.id)
+    precondition(entry.primaryRequest == .send)
+    let firstRequest = try watch.request(memo.id, action: entry.primaryRequest)
     let originalMetadata = try firstRequest.transferMetadata()
     precondition(firstRequest.statusRequest["retry"] == nil && originalMetadata["retry"] == nil)
     let file = root.appendingPathComponent("file")
@@ -97,7 +98,19 @@ enum WatchStoreTests {
                  phone.audio(item).lastPathComponent.hasSuffix("Z.wav"))
     let ack = try phone.receipt(item, peer: peer)
     precondition(!ack.stored && ack.matches(memo))
-    _ = try watch.apply(ack)
+    // The pending button is still on screen when a receipt reaches disk.
+    let displayed = firstRequest.primaryRequest
+    precondition(displayed == .retry)
+    let acknowledged = try watch.apply(ack)
+    precondition(acknowledged.primaryRequest == .status)
+    let retried = try watch.request(memo.id, action: displayed)
+    precondition(retried.pending && retried.retryID != nil)
+    expectFailure { try watch.apply(ack) }
+    expectFailure { try watch.removeLocalCopy(memo.id) }
+    let fresh = try phone.receipt(item, peer: peer, retryID: retried.retryID)
+    _ = try watch.apply(fresh)
+    let checked = try watch.request(memo.id, action: acknowledged.primaryRequest)
+    precondition(checked.receipt == fresh && !checked.pending)
     expectFailure { try phone.removeLocalCopy(memo.id) }
     expectFailure { try phone.receipt(item, peer: UUID()) }
     try phone.configure(autoOwner: b, sendText: true)
@@ -112,14 +125,14 @@ enum WatchStoreTests {
     let pending = try restart.retains(a)
     let progress = try restart.item(memo.id)
     precondition(pending && progress.nextPart == 1)
-    var delayed = ack
+    var delayed = fresh
     // A status request can arrive long after the initial WCSession transfer.
     // A matching manifest alone must never authorize deleting the original.
     for missing in [false, true] {
       let url = restart.audio(progress)
       if missing { try files.removeItem(at: url) } else { try bad.write(to: url) }
       expectFailure { try restart.receipt(restart.item(memo.id), peer: peer) }
-      let retry = try watch.request(memo.id, retryTransfer: true)
+      let retry = try watch.request(memo.id, action: .retry)
       precondition(retry.pending)
       let reopened = WatchLibrary(root: watch.root)
       let waiting = try reopened.entry(memo.id)
@@ -164,13 +177,13 @@ enum WatchStoreTests {
     precondition(visible.count == 16000 / "👩🏽‍💻".utf8.count)
     preview.text = String(repeating: "a", count: 4001)
     expectFailure { try watch.apply(preview) }
-    let awaitingRepair = try watch.request(memo.id, retryTransfer: true)
+    let awaitingRepair = try watch.request(memo.id, action: .retry)
     precondition(awaitingRepair.pending)
-    let anotherRetry = try watch.request(memo.id)
+    let anotherRetry = try watch.request(memo.id, action: awaitingRepair.primaryRequest)
     precondition(anotherRetry.pending && anotherRetry.retryID != awaitingRepair.retryID)
     expectFailure { try watch.apply(MemoReceipt(memo, stored: false, retryID: awaitingRepair.retryID)) }
     _ = try watch.apply(receipt)
-    let savedRetry = try watch.request(memo.id, retryTransfer: true)
+    let savedRetry = try watch.request(memo.id, action: anotherRetry.primaryRequest)
     precondition(savedRetry.receipt == receipt && !savedRetry.pending)
     let after = try watch.apply(ack)
     precondition(after.receipt == receipt)

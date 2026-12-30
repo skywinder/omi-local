@@ -109,13 +109,13 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
     }
   }
 
-  func request(_ id: UUID, retryTransfer: Bool = false) {
+  func request(_ id: UUID, action: WatchLibrary.Request) {
     disk.async {
       do {
-        let entry = try Self.library().request(id, retryTransfer: retryTransfer)
+        let entry = try Self.library().request(id, action: action)
         DispatchQueue.main.async {
           self.put(entry)
-          if entry.receipt != nil { self.askForStatus(entry) } else { self.sync(force: id) }
+          if action == .status || entry.receipt != nil { self.askForStatus(entry) } else { self.sync(force: id) }
         }
       } catch { self.reportFailure() }
     }
