@@ -578,10 +578,10 @@ class Registry:
                     if next_diarization and next_diarization.get('embedded') else 'none')
             original = deepcopy(state)
             published = False
-            restore_health = None
+            health_recovery = ExitStack()
 
             def commit():
-                nonlocal published, restore_health
+                nonlocal published
                 state['effective'][stage] = selected
                 if stage in {'stt', 'diarization'} and state['effective'].get('stt'):
                     state['effective']['stt']['settings']['diarization_model'] = (
@@ -592,7 +592,7 @@ class Registry:
                 state['applied_revision'] = state['revision']
                 if stage == 'live':
                     from .local_provider_health import invalidate_live
-                    restore_health = invalidate_live(self.cfg)
+                    invalidate_live(self.cfg, health_recovery)
                 atomic_json(self.path, state)
                 published = True
 
@@ -601,13 +601,11 @@ class Registry:
                 commit()
 
             def rollback():
-                nonlocal published, restore_health
+                nonlocal published
                 if published:
                     atomic_json(self.path, original)
                     published = False
-                if restore_health is not None:
-                    restore_health()
-                    restore_health = None
+                health_recovery.close()
 
             try:
                 if prepare:

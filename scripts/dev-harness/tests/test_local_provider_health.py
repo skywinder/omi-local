@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,7 +165,7 @@ def test_live_report_survives_draft_but_cannot_replace_newer_result_after_off_an
     assert json.loads(health.path(cfg).read_text()) == current
 
 
-@pytest.mark.parametrize('failure', ['read', 'commit', 'rollback'])
+@pytest.mark.parametrize('failure', ['read', 'directory_sync', 'commit', 'rollback'])
 def test_failed_live_change_preserves_the_previous_selection_and_health(cfg, monkeypatch, failure):
     from dev_harness import local_providers
     from utils.local_transcription_status import provider_stages
@@ -188,6 +189,17 @@ def test_failed_live_change_preserves_the_previous_selection_and_health(cfg, mon
             return read_text(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, 'read_text', fail_once)
+    if failure == 'directory_sync':
+        fsync = os.fsync
+
+        def fail_after_replace(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                monkeypatch.setattr(os, 'fsync', fsync)
+                assert 'live' not in provider_stages(now=100)
+                raise OSError('directory sync failed')
+            return fsync(fd)
+
+        monkeypatch.setattr(os, 'fsync', fail_after_replace)
     if failure == 'commit':
         def fail_commit(path, state):
             assert path == registry.path

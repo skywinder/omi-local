@@ -84,7 +84,7 @@ def write(cfg, report):
     return Registry(cfg).publish_health(report.get('applied_revision'), lambda: atomic_json(path(cfg), report))
 
 
-def invalidate_live(cfg):
+def invalidate_live(cfg, recovery):
     """Hide the old observation before publication. Undo on failure under the same lock."""
     try:
         report = read_json(path(cfg))
@@ -93,8 +93,9 @@ def invalidate_live(cfg):
     stages = report.get('stages') if isinstance(report, dict) else None
     if isinstance(stages, dict) and 'live' in stages:
         remaining = {name: entry for name, entry in stages.items() if name != 'live'}
+        # Directory fsync can fail after atomic_json has replaced the file.
+        recovery.callback(atomic_json, path(cfg), report)
         atomic_json(path(cfg), {**report, 'stages': remaining})
-        return lambda: atomic_json(path(cfg), report)
 
 
 class Monitor:
