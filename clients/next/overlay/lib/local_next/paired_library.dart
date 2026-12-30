@@ -57,18 +57,19 @@ typedef PairedArchivePage = ({List<ServerConversation> rows, int consumed, bool 
 class NextOwnerChangeGate extends ChangeNotifier {
   bool _held = false;
   bool _closed = false;
-  bool Function()? _captureBusy;
-  Listenable? _changes;
+  // The phone/CV1 panel and Watch Live have independent lifetimes. Attaching
+  // either one must not replace the other source's activation guard.
+  final _sources = <bool Function(), Listenable?>{};
   bool _lastBusy = false;
 
   bool get permitsCapture => !_held && !_closed;
-  bool get captureBusy => _captureBusy?.call() == true;
+  bool get captureBusy => _sources.keys.any((busy) => busy());
 
   void attachCapture(bool Function() busy, {Listenable? changes}) {
-    _changes?.removeListener(_captureChanged);
-    _captureBusy = busy;
-    _changes = changes;
-    _changes?.addListener(_captureChanged);
+    if (_closed) return;
+    _sources[busy]?.removeListener(_captureChanged);
+    _sources[busy] = changes;
+    changes?.addListener(_captureChanged);
     _captureChanged();
   }
 
@@ -80,10 +81,8 @@ class NextOwnerChangeGate extends ChangeNotifier {
   }
 
   void detachCapture(bool Function() busy) {
-    if (_captureBusy != busy) return;
-    _changes?.removeListener(_captureChanged);
-    _changes = null;
-    _captureBusy = null;
+    _sources.remove(busy)?.removeListener(_captureChanged);
+    _captureChanged();
   }
 
   bool tryHold() {
@@ -101,9 +100,10 @@ class NextOwnerChangeGate extends ChangeNotifier {
 
   void _close() {
     _closed = true;
-    _changes?.removeListener(_captureChanged);
-    _changes = null;
-    _captureBusy = null;
+    for (final source in _sources.values) {
+      source?.removeListener(_captureChanged);
+    }
+    _sources.clear();
   }
 }
 

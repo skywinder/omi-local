@@ -1082,11 +1082,11 @@ class LocalNextCaptureControls extends StatelessWidget {
                             LocalNextProcessingPage(
                               client: library.processingClient(
                                 permitsActivation: () =>
-                                    !inputs.hasCaptureInProgress && library.ownerChange.permitsCapture,
+                                    !library.ownerChange.captureBusy && library.ownerChange.permitsCapture,
                               ),
                               serverLabel: serverLabel,
                               capture: capture,
-                              isRecording: () => inputs.hasCaptureInProgress,
+                              isRecording: () => library.ownerChange.captureBusy,
                             ),
                           ),
                         ),

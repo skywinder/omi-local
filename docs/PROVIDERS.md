@@ -29,6 +29,11 @@ queue, keep existing summaries, and survive a server restart. Recordings need a
 saved transcript. If automatic transcription succeeds while the summary model is
 unavailable, the transcript is still published and can be backfilled later.
 
+While iPhone streams Apple Watch Live, Next blocks provider changes just as
+it does during phone and CV1 capture. Close the viewer or pause the watch
+before applying another profile. Recording on the watch alone leaves the
+paired server available.
+
 ## Choose local or remote processing
 
 | Where | What to do |

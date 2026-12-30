@@ -98,11 +98,17 @@ class WatchDevice extends ChangeNotifier {
         server.connection.value != NextServerConnection.invalid;
   }
 
+  // A standalone watch memo stays on the watch. Only an active viewer
+  // sends frames through this pairing and needs to pin its provider.
+  bool _streaming() => viewing && state?.phase == WatchPhase.recording;
+
   void bind(PairedLibrary? server) {
     if (identical(server, _server)) return;
     leave();
+    _server?.ownerChange.detachCapture(_streaming);
     preview?.dispose();
     _server = server;
+    server?.ownerChange.attachCapture(_streaming, changes: this);
     preview = server == null ? null : NextLivePreview(server.audioOwnerId, server.connectPreview);
   }
 
@@ -331,6 +337,7 @@ class WatchDevice extends ChangeNotifier {
     _generation++;
     _heartbeat?.cancel();
     leave();
+    _server?.ownerChange.detachCapture(_streaming);
     preview?.dispose();
     super.dispose();
   }
