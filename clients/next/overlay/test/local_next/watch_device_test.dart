@@ -28,12 +28,16 @@ class _Companion {
   String pairing = 'installed';
   int reconnects = 0;
   int revision = 100, samples = 16000 * 62;
+  String? session;
+  int sequence = 0;
   bool pending = false, allowLive = true, reachable = true, refuse = false;
   final commands = <Map>[];
 
   Map<String, Object> get state => {
     'version': 1,
     'timestamp': ++revision,
+    if (session != null) 'session': session!,
+    if (session != null) 'sequence': ++sequence,
     'phase': phase,
     if (phase == 'recording' || phase == 'paused') 'id': id,
     'requestPending': pending,
@@ -170,6 +174,10 @@ void main() {
       {'pending': 4},
       {'battery': 101},
       {'phase': 'other'},
+      {'session': _id},
+      {'sequence': 1},
+      {'session': _id, 'sequence': 0},
+      {'session': 'invalid', 'sequence': 1},
     ]) {
       expect(WatchState.parse({...watch.state, ...changes}), isNull);
     }
@@ -204,6 +212,36 @@ void main() {
     await _event('watchReset', false);
     expect(device.ready, isFalse);
     expect(device.state, isNull);
+  });
+
+  test('watch controls survive clock rollback and ignore delayed context across restarts', () async {
+    watch.session = _id;
+    final device = inbox.device;
+    await inbox.refresh();
+    await _until(device, () => device.ready);
+    final before = watch.state;
+    watch.revision = 50;
+    await device.control('pause', recording: _id);
+    expect(device.state!.paused, isTrue);
+    device.update(before);
+    expect(device.state!.paused, isTrue);
+    watch.revision = 40;
+    await device.control('stop', recording: _id);
+    expect(device.state!.phase, WatchPhase.idle);
+    watch.revision = 30;
+    await device.refresh();
+    expect(device.state!.timestamp, 31);
+    final oldSession = watch.state;
+    watch
+      ..session = _other
+      ..sequence = 0
+      ..revision = 10
+      ..phase = 'recording';
+    await device.refresh();
+    device.update(oldSession);
+    expect(device.ready, isTrue);
+    expect(device.state!.recording, isTrue);
+    expect(device.state!.timestamp, 11);
   });
 
   test('a direct refresh resolves a failed control without retrying it', () async {
@@ -356,6 +394,7 @@ void main() {
       final line = preview.visibleLines.single;
       expect((line.start, line.end, line.text, line.translations['ru']), (62.0, 63.0, 'A test', 'Проверка'));
       expect(inbox.items, isEmpty);
+      watch.revision = 10;
       await device.control('pause', recording: _id);
       expect(preview.phase, NextPreviewPhase.idle);
       expect(await _event('watchFrame', {...frame, 'first': 16000 * 63}), isFalse);

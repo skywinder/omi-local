@@ -28,6 +28,8 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
   private var observer: NSKeyValueObservation?
   private var retry: DispatchWorkItem?
   private var loading = false
+  private let statusSession = UUID().uuidString
+  private var statusSequence = 0
 
   static func library() throws -> WatchLibrary { WatchLibrary(root: try MemoFiles.root()) }
 
@@ -192,8 +194,11 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
   }
 
   private func status() -> [String: Any] {
+    // Context and direct replies share the main queue. Wall time is for display.
+    statusSequence += 1
     var state: [String: Any] = [
       "version": 1, "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
+      "session": statusSession, "sequence": statusSequence,
       "files": entries.count, "pending": entries.filter(\.pending).count,
       "bytes": entries.reduce(Int64(0)) { $0 + Int64($1.memo.bytes) },
       "charging": Self.charging, "phase": "idle", "canStart": false, "requestPending": startRequested

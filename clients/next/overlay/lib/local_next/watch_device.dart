@@ -17,6 +17,8 @@ class WatchState {
   WatchState._(Map data)
     : phase = WatchPhase.values.byName(data['phase'] as String),
       timestamp = data['timestamp'] as int,
+      session = data['session'] as String?,
+      sequence = data['sequence'] as int?,
       id = data['id'] as String?,
       samples = data['samples'] as int? ?? 0,
       battery = data['battery'] as int?,
@@ -31,7 +33,8 @@ class WatchState {
       allowLive = data['allowLive'] == true;
 
   final WatchPhase phase;
-  final String? id;
+  final String? id, session;
+  final int? sequence;
   final int timestamp, samples, files, pending, bytes, dimmed;
   final int? battery, startBattery;
   final bool charging, canStart, requestPending, allowLive;
@@ -45,6 +48,9 @@ class WatchState {
       final value = WatchState._(data);
       if (value.timestamp <= 0 ||
           value.timestamp >= 4102444800000 ||
+          (value.session == null) != (value.sequence == null) ||
+          value.sequence != null && value.sequence! <= 0 ||
+          value.session != null && !UuidValidation.isValidUUID(fromString: value.session!) ||
           value.files < 0 ||
           value.bytes < 0 ||
           value.pending < 0 ||
@@ -162,7 +168,22 @@ class WatchDevice extends ChangeNotifier {
 
   void update(Object? raw, {bool direct = false}) {
     final next = WatchState.parse(raw);
-    if (next == null || next.timestamp < (state?.timestamp ?? 0)) return;
+    if (next != null) _apply(next, direct: direct);
+  }
+
+  void _apply(WatchState next, {required bool direct}) {
+    final previous = state;
+    if (previous != null) {
+      // Only a direct reply can establish a new watch session. Older v1
+      // companions have no sequence, so use wall time only for cached context.
+      if (next.session != previous.session) {
+        if (!direct) return;
+      } else if (next.sequence != null) {
+        if (next.sequence! <= previous.sequence!) return;
+      } else if (!direct && next.timestamp < previous.timestamp) {
+        return;
+      }
+    }
     if (direct) {
       confirmed = true;
       linkIssue = false;
@@ -197,7 +218,7 @@ class WatchDevice extends ChangeNotifier {
       if (_closed || generation != _generation || op == 'leave') return false;
       final snapshot = WatchState.parse(result?['watchState']);
       if (snapshot == null) throw const FormatException('Invalid watch reply');
-      update(result?['watchState'], direct: true);
+      _apply(snapshot, direct: true);
       return result?['accepted'] == true;
     } catch (_) {
       if (!_closed && generation == _generation && op != 'leave') {
