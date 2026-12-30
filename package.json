@@ -37,7 +37,7 @@
     "hono": "~4.13.14",
     "brace-expansion": "~5.0.12",
     "@xmldom/xmldom": "^0.9.12",
-    "tar": "~8.1.2",
+    "tar": "~8.2.3",
     "postcss": "~8.5.18",
     "shell-quote": "^1.11.0",
     "uuid": ">=11.1.1",
