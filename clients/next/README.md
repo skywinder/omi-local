@@ -291,7 +291,8 @@ reported configuration leaves readiness unknown. Once a Live card has a
 configuration revision, only an observation of that revision confirms its status.
 Older servers can still show unversioned observations for unversioned Live cards.
 An automatic summary needs a matching revision to identify its loaded model.
-If lookup of the active profiles fails, fresh observations remain visible with a warning. A dedicated
+If lookup of the active profiles fails, an idle Live provider remains unconfirmed.
+Other stages keep their fresh observations with a warning. A dedicated
 translator needs a server that reports its status. Inherited translation can
 use the summary status on older servers.
 

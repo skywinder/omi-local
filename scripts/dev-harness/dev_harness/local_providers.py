@@ -44,6 +44,10 @@ class SettingsError(ValueError):
         self.diagnostic_code = code
 
 
+class MalformedSettings(SettingsError):
+    """The file was readable, but did not contain valid JSON."""
+
+
 def summary_templates(state):
     return state.get('summary_templates', {
         'default_template_id': DEFAULT_SUMMARY_TEMPLATE['id'],
@@ -76,8 +80,10 @@ def read_json(path, default=None):
         raise SettingsError('Settings file unavailable.', status=503)
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except OSError:
         raise SettingsError('Could not read settings.', status=503) from None
+    except ValueError:
+        raise MalformedSettings('Could not read settings.', status=503) from None
 
 
 def atomic_json(path, value):
@@ -561,9 +567,10 @@ class Registry:
                     if next_diarization and next_diarization.get('embedded') else 'none')
             original = deepcopy(state)
             published = False
+            restore_health = None
 
             def publish():
-                nonlocal published
+                nonlocal published, restore_health
                 # /v4/listen pins this file even with Live off. Allow new recordings
                 # during probes, then exclude registration through commit or rollback.
                 if getattr(self.cfg, 'local_transport', None) in PAIRED_TRANSPORTS:
@@ -579,15 +586,18 @@ class Registry:
                 state['applied_revision'] = state['revision']
                 if stage == 'live':
                     from .local_provider_health import invalidate_live
-                    invalidate_live(self.cfg)
+                    restore_health = invalidate_live(self.cfg)
                 atomic_json(self.path, state)
                 published = True
 
             def rollback():
-                nonlocal published
+                nonlocal published, restore_health
                 if published:
                     atomic_json(self.path, original)
                     published = False
+                if restore_health is not None:
+                    restore_health()
+                    restore_health = None
 
             try:
                 if prepare:

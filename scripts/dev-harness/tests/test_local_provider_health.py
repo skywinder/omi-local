@@ -164,6 +164,59 @@ def test_live_report_survives_draft_but_cannot_replace_newer_result_after_off_an
     assert json.loads(health.path(cfg).read_text()) == current
 
 
+@pytest.mark.parametrize('failure', ['read', 'commit', 'rollback'])
+def test_failed_live_change_preserves_the_previous_selection_and_health(cfg, monkeypatch, failure):
+    from dev_harness import local_providers
+    from utils.local_transcription_status import provider_stages
+
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(cfg.layout.state_root))
+    registry = Registry(cfg)
+    activate(registry, {'stage': 'live', 'kind': 'external', 'name': 'Live',
+                        'settings': {'url': 'wss://first.example/asr'}})
+    saved = registry.read()
+    report = health.collect(cfg, now=100, probe=lambda *a, **kw: {'state': 'ready'})
+    health.write(cfg, report)
+    expected = provider_stages(now=100)
+    assert expected['live']['status'] == 'ready'
+    if failure == 'read':
+        read_text = Path.read_text
+
+        def fail_once(path, *args, **kwargs):
+            if path == health.path(cfg):
+                monkeypatch.setattr(Path, 'read_text', read_text)
+                raise OSError('interrupted')
+            return read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'read_text', fail_once)
+    if failure == 'commit':
+        def fail_commit(path, state):
+            assert path == registry.path
+            raise OSError('write failed')
+
+        monkeypatch.setattr(local_providers, 'atomic_json', fail_commit)
+
+    def prepare(_profile, publish):
+        publish()
+        if failure == 'rollback':
+            raise OSError('aborted after publication')
+
+    with pytest.raises((OSError, SettingsError)):
+        registry.activate({'stage': 'live', 'revision': saved['revision'], 'id': None}, prepare=prepare)
+    assert registry.read() == saved
+    assert provider_stages(now=100) == expected
+    assert json.loads(health.path(cfg).read_text()) == report
+
+
+def test_malformed_health_cache_does_not_block_live_and_is_replaced_on_next_check(cfg):
+    registry = Registry(cfg)
+    health.path(cfg).write_text('{')
+    activate(registry, {'stage': 'live', 'kind': 'external', 'name': 'Live',
+                        'settings': {'url': 'wss://first.example/asr'}})
+    report = health.collect(cfg, probe=lambda *a, **kw: {'state': 'ready'})
+    assert health.write(cfg, report)
+    assert json.loads(health.path(cfg).read_text())['stages']['live']['status'] == 'ready'
+
+
 def test_health_publication_and_activation_use_the_same_registry_lock(cfg, monkeypatch):
     registry = Registry(cfg)
     live = activate(registry, {'stage': 'live', 'kind': 'external', 'name': 'Live',

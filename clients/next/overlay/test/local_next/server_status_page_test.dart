@@ -340,6 +340,36 @@ void main() {
     expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-stt'))).icon, Icons.error);
   });
 
+  testWidgets('an idle Live report cannot confirm the provider while the registry is unavailable', (tester) async {
+    final library = _StatusPair()..registryOffline = true;
+    addTearDown(library.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NextServerStatusPage(library: library, serverName: 'Test server'),
+      ),
+    );
+    for (final (revision, icon) in [(null, Icons.help_outline), (2, Icons.help_outline), (2, Icons.check_circle)]) {
+      library.pending.last.complete(
+        LocalRuntimeStatus(
+          captureState: LocalCaptureState.idle,
+          audioSeconds: 0,
+          framesReceived: 0,
+          liveTranscriptState: LocalLiveTranscriptState.ready,
+          transcriptUpdates: 0,
+          stages: {
+            'live': LocalStageStatus(state: LocalStageState.ready, name: 'Remote', configurationRevision: revision),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(find.byKey(const ValueKey('next-server-status-live'))).icon, icon);
+      if (revision != null) library.registryOffline = false;
+      await tester.pump(const Duration(seconds: 5));
+    }
+  });
+
   testWidgets('a different profile or earlier revision cannot make the current model look ready', (tester) async {
     final library = _StatusPair();
     addTearDown(library.close);

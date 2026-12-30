@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 
 from .local_provider_probe import probe as default_probe
-from .local_providers import Registry, SettingsError, read_json
+from .local_providers import MalformedSettings, Registry, SettingsError, read_json
 from .local_stt import atomic_json
 
 FILE_NAME = 'provider-health.json'
@@ -85,15 +85,16 @@ def write(cfg, report):
 
 
 def invalidate_live(cfg):
-    """Called under the registry lock before publishing a new Live selection."""
+    """Hide the old observation before publication. Undo on failure under the same lock."""
     try:
         report = read_json(path(cfg))
-    except SettingsError:
-        return  # A malformed cache is already unusable.
+    except MalformedSettings:
+        return  # A malformed cache is already unusable. I/O failures must abort Apply.
     stages = report.get('stages') if isinstance(report, dict) else None
     if isinstance(stages, dict) and 'live' in stages:
-        del stages['live']
-        atomic_json(path(cfg), report)
+        remaining = {name: entry for name, entry in stages.items() if name != 'live'}
+        atomic_json(path(cfg), {**report, 'stages': remaining})
+        return lambda: atomic_json(path(cfg), report)
 
 
 class Monitor:

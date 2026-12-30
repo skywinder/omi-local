@@ -204,7 +204,9 @@ configuration revision when available. The worker probes a single applied
 selection outside the registry lock. It checks the applied revision again
 under the lock before replacing the report. Draft saves keep the current
 selection. Applying a Live profile or turning Live off clears its previous
-observation. A superseded probe is retried on the next worker tick.
+observation. An I/O error reading the previous report stops Apply. If the
+switch fails, rollback restores the previous observation. A superseded probe
+is retried on the next worker tick.
 A probe reporting `available` confirms
 a response only. `ready` requires positive evidence such as a matching model
 catalogue entry. Reports older than three minutes are stale. Manual checks

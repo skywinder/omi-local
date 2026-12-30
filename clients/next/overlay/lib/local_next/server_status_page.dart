@@ -157,7 +157,10 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     final status = _status;
     final active = _settings?.active(stage);
     if (status == null || status.stagesStale) return null;
-    if (_settings == null) return status.stages[stage.name];
+    if (_settings == null) {
+      // A delayed idle report cannot identify which Live endpoint is now serving new sessions.
+      return stage == NextProcessingStage.live ? null : status.stages[stage.name];
+    }
     if (active == null) return null;
     final inherited = active.inheritedFrom == NextProcessingStage.summary;
     final entry = status.stages[stage.name] ?? (inherited ? status.stages['summary'] : null);
