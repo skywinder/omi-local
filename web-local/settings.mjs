@@ -111,11 +111,10 @@ function button(text, action, className = 'settings-button') {
   node.addEventListener('click', action);
   return node;
 }
-function fingerprint(profile) { return JSON.stringify(canonical(draftPayload(profile))); }
 function profileLabel(profile) { return profile ? `${profile.name || t(kinds[profile.stage]?.[profile.kind]) || profile.kind}${profile.settings?.model || profile.settings?.speaker_model ? ` · ${profile.settings.model || profile.settings.speaker_model}` : ''}` : 'Off'; }
 
 export function mountSettings(root, {request = settingsRequest, openTemplates} = {}) {
-  const state = {data: null, draft: null, busy: false, models: [], checks: new Map(), loaded: false, generation: 0};
+  const state = {data: null, draft: null, busy: false, models: [], checkTimers: new Set(), loaded: false, generation: 0};
   const unavailableUntil = new Map();
   let availability, updateAvailabilityRows = [];
   let backfill, updateBackfill;
@@ -284,7 +283,6 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       const payload = currentPayload();
       operation(async () => {
         state.data = await request('/save', {revision: state.data.revision, ...payload});
-        state.checks.delete(fingerprint(payload.profile));
         state.draft = null; render();
       }, 'Profile saved. Choose Use provider to activate it.', 'Saving profile…');
     });
@@ -296,10 +294,9 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     const valid = editor.reportValidity();
     if (model) model.required = required;
     if (!valid) return;
-    const payload = currentPayload(), key = fingerprint(payload.profile);
+    const payload = currentPayload();
     await operation(async () => {
       const result = await request(path, payload);
-      if (!payload.api_key && !payload.clear_key) state.checks.set(key, result);
       if (Array.isArray(result.models)) {
         state.models = result.models.filter(model => typeof model === 'string');
         const list = editor.querySelector('datalist');
@@ -345,8 +342,14 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     if (availability?.stale !== false || !Number.isFinite(availability.checked_at)
         || availability.checked_at <= (unavailableUntil.get(profile.stage) ?? -1)) return '';
     const report = availability[profile.stage];
-    const matches = report?.name === profile.name || (profile.stage === 'summary' && report?.name === profile.settings.model);
-    if (!report || report.kind !== profile.kind || !matches) return '';
+    if (!report || report.kind !== profile.kind) return '';
+    const versioned = report.configuration_revision != null;
+    if (versioned && report.configuration_revision !== profile.configuration_revision) return '';
+    if (profile.stage === 'live' && !versioned && profile.configuration_revision != null) return '';
+    const summary = profile.stage === 'summary';
+    const automatic = summary && !profile.settings.model;
+    if (automatic && !versioned) return '';
+    if (!automatic && report.name !== profile.name && !(summary && report.name === profile.settings.model)) return '';
     return report.status;
   }
 
@@ -453,16 +456,23 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
       const endpoint = profile.settings.base_url || profile.settings.provider_url || profile.settings.url;
       if (endpoint) details.append(el('p', 'provider-endpoint', () => endpoint));
 
-      const key = fingerprint(profile);
+      // A manual probe belongs only to this rendered version of the saved card.
+      let checked, checkedAfter, expiry;
+      function clearCheck() {
+        checked = undefined;
+        clearTimeout(expiry);
+        state.checkTimers.delete(expiry);
+      }
       const health = el('div', 'provider-health');
+      health.setAttribute('role', 'status');
       const label = el('span', 'connection-label');
       const hint = el('p', 'connection-help');
       function updateHealth() {
-        const checked = state.checks.get(key);
         const observed = active ? observedStatus(profile) : '';
+        if (checked && observed && availability.checked_at > checkedAfter) clearCheck();
         const status = checked?.state || observed;
         setLabel(label, checked ? resultLabels[status] || 'Test complete'
-          : ({ready: 'Available', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested'));
+          : ({ready: 'Available', available: 'Server responded', unavailable: 'Unavailable', misconfigured: 'Check settings'}[observed] || 'Connection not tested'));
         health.dataset.tone = !status ? 'muted' : ['ready', 'available'].includes(status) ? 'ready' : 'attention';
         setLabel(hint, health.dataset.tone === 'attention' ? checked?.message || '' : '');
         hint.hidden = !hint.textContent;
@@ -473,10 +483,15 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
 
       const actions = el('div', 'provider-actions');
       const test = button('Test connection', () => operation(async () => {
-        const result = await request('/probe', draftPayload(profile));
-        state.checks.set(key, result);
+        clearCheck();
         updateHealth();
-        message(resultLabels[result.state] || 'Test complete', ['ready', 'available'].includes(result.state) ? 'success' : 'error');
+        checkedAfter = availability?.checked_at ?? -1;
+        checked = await request('/probe', draftPayload(profile));
+        expiry = setTimeout(() => { clearCheck(); updateHealth(); }, 180000);
+        expiry.unref?.();
+        state.checkTimers.add(expiry);
+        updateHealth();
+        message();
       }, '', 'Testing connection…'), 'settings-button provider-test');
       actions.append(test, button('Edit', () => choose(stageId, profile), 'settings-button provider-edit'));
       if (!active && (!summary || effective || profiles.length > 1)) {
@@ -519,6 +534,8 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     feedback.setAttribute('role', 'status');
     feedback.hidden = true;
     fragment.append(feedback);
+    for (const timer of state.checkTimers) clearTimeout(timer);
+    state.checkTimers.clear();
     updateAvailabilityRows = [];
     updateBackfill = undefined;
     if (state.data) {

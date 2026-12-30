@@ -155,7 +155,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     for (const {id, item, status} of stages) {
       const stage = report?.stale === false ? report[id] : null;
       const state = stage?.status ?? 'unknown';
-      const label = {ready: 'Available', disabled: 'Disabled', unavailable: 'Unavailable',
+      const label = {ready: 'Available', available: 'Server responded', disabled: 'Disabled', unavailable: 'Unavailable',
         misconfigured: 'Check configuration'}[state] || 'Unknown';
       item.dataset.state = state;
       setLabel(status, () => stage?.name ? `${t(label)} · ${stage.name}` : t(label));

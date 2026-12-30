@@ -295,7 +295,7 @@ class _LocalRuntimeStatusCardState extends State<LocalRuntimeStatusCard> with Wi
       LocalStageState.unavailable => context.l10n.providerUnavailable,
       LocalStageState.misconfigured => context.l10n.providerMisconfigured,
       LocalStageState.disabled => context.l10n.off,
-      LocalStageState.unknown => context.l10n.unknown,
+      LocalStageState.available || LocalStageState.unknown => context.l10n.unknown,
     };
     final name = stage.name;
     return name == null || stage.state == LocalStageState.disabled ? state : '$name · $state';

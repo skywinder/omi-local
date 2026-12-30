@@ -105,7 +105,7 @@ class _NextProcessingEditorState extends State<NextProcessingEditor> {
           NextProbeState.ready || NextProbeState.available when action == _Action.models && _models.isEmpty =>
             pairedSettingsLabel(context, 'processingNoModels'),
           NextProbeState.ready => pairedSettingsLabel(context, 'processingProbeReady'),
-          NextProbeState.available => l.connected,
+          NextProbeState.available => processingProbeLabel(context, result.state),
           NextProbeState.misconfigured => pairedSettingsLabel(context, 'providerMisconfigured'),
           NextProbeState.unavailable => pairedSettingsLabel(context, 'providerUnavailable'),
         };

@@ -5,7 +5,7 @@ Legacy engine files are imported once, when the first explicit edit is saved.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import fcntl
 import json
@@ -27,7 +27,7 @@ ENGINE_FIELDS = {'provider_url', 'model', 'language', 'compute_type', 'batch_siz
                  'library_path', 'assets_path', 'runtime_revision', 'device', 'chunk_duration',
                  'overlap_duration', 'diarization_model'}
 SPEAKER_FIELDS = {'speaker_model', 'speaker_python', 'speaker_cache', 'speaker_device', 'speaker_threads', 'speaker_count', 'speaker_revision'}
-LIVE_FIELDS = {'url', 'python', 'model_dir', 'chunk_seconds', 'language', 'diarization'}
+LIVE_FIELDS = {'url', 'python', 'model_dir', 'chunk_seconds', 'language', 'diarization', 'preview_mode'}
 NAME_LIMIT = 100
 DEFAULT_SUMMARY_TEMPLATE = {
     'id': 'standard',
@@ -42,6 +42,10 @@ class SettingsError(ValueError):
         self.status = status
         self.field = field
         self.diagnostic_code = code
+
+
+class MalformedSettings(SettingsError):
+    """The file was readable, but did not contain valid JSON."""
 
 
 def summary_templates(state):
@@ -76,8 +80,10 @@ def read_json(path, default=None):
         raise SettingsError('Settings file unavailable.', status=503)
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except OSError:
         raise SettingsError('Could not read settings.', status=503) from None
+    except ValueError:
+        raise MalformedSettings('Could not read settings.', status=503) from None
 
 
 def atomic_json(path, value):
@@ -165,6 +171,8 @@ def validate_profile(value, *, models=False):
             raise SettingsError('The selected engine does not support this language.', field='language')
     elif stage == 'live':
         data['url'] = endpoint(data, 'url', websocket=True)
+        if data.get('preview_mode', 'draft') not in {'draft', 'stable'}:
+            raise SettingsError('Select a text mode.', field='preview_mode')
         if kind == 'parakeet-local':
             from urllib.parse import urlsplit
             parsed = urlsplit(data['url'])
@@ -285,10 +293,15 @@ class Registry:
             address = f'ws://127.0.0.1:{local_live.port(self.cfg)}/asr'
             default_url = not preview.get('url') or (
                 not (self.root / 'live-preview.json').exists() and preview['url'] == address)
-            if preview['enabled'] and default_url:
-                snapshot = {'id': 'local-parakeet-live', 'name': 'Parakeet on this Mac', 'stage': 'live',
-                            'kind': 'parakeet-local',
-                            'settings': {'url': address}}
+            if preview['enabled']:
+                # An explicitly configured preview is a direct listener, even
+                # when its port happens to match the managed Parakeet default.
+                if default_url:
+                    snapshot = {'id': 'local-parakeet-live', 'name': 'Parakeet on this Mac', 'stage': 'live',
+                                'kind': 'parakeet-local', 'settings': {'url': address}}
+                else:
+                    snapshot = {'id': 'current-live', 'name': 'Current Live STT', 'stage': 'live',
+                                'kind': 'external', 'settings': {'url': preview['url']}}
                 state['profiles'].append(snapshot)
                 state['effective']['live'] = deepcopy(snapshot)
         return state
@@ -301,19 +314,35 @@ class Registry:
         return state
 
     @contextmanager
-    def _edit(self, revision):
+    def _locked(self, name='.providers.lock', busy='Settings are being applied. Try again later.'):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock_path = self.root / '.providers.lock'
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.root / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, 'w') as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise SettingsError('Settings are being applied. Try again later.', status=409) from None
+                raise SettingsError(busy, status=409) from None
+            yield
+
+    @contextmanager
+    def _edit(self, revision):
+        with self._locked():
             state = self._load()
             if type(revision) is not int or revision != state['revision']:
                 raise SettingsError('Settings changed in another window. Refresh the page.', status=409)
             yield state
+
+    @contextmanager
+    def publication(self):
+        """Exclude registration before touching the relay, including its final drain."""
+        from .config import PAIRED_TRANSPORTS
+        from .local_provider_relay import session_gate
+        if getattr(self.cfg, 'local_transport', None) not in PAIRED_TRANSPORTS:
+            yield
+            return
+        with self._locked('provider-capture.lock', 'Stop recording before changing providers.'):
+            with session_gate(self.cfg, exclusive=True):
+                yield
 
     @staticmethod
     def _summary_policy(profile):
@@ -359,11 +388,42 @@ class Registry:
             return {**deepcopy(summary), 'stage': 'translation', 'inherited_from': 'summary'}
         return None
 
+    @classmethod
+    def _snapshot(cls, state, stage):
+        if stage == 'translation':
+            return cls._translation(state)
+        return deepcopy(cls._summary_policy(state['effective'].get(stage)))
+
     def snapshot(self, stage):
         if stage not in STAGES:
             raise SettingsError('Unknown processing stage.')
+        return self._snapshot(self._load(), stage)
+
+    def health_snapshot(self):
+        """Pin one committed selection for all probes, excluding provisional Live changes."""
+        with self._locked():
+            if not self.exists:
+                return None, {}
+            state = self._load()
+            return state.get('applied_revision', 0), {stage: self._snapshot(state, stage) for stage in STAGES}
+
+    def publish_health(self, revision, publish):
+        """Keep the comparison and atomic replacement together. Draft saves don't change the selection."""
+        with self._locked():
+            current = self._load().get('applied_revision', 0) if self.exists else None
+            if revision != current:
+                return False
+            publish()
+            return True
+
+    def saved_profile(self, profile_id, revision):
+        """Read one version of the saved card without locking out profile changes during a probe."""
         state = self._load()
-        return self._translation(state) if stage == 'translation' else deepcopy(self._summary_policy(state['effective'].get(stage)))
+        if type(revision) is int and state['revision'] == revision and isinstance(profile_id, str):
+            for profile in state['profiles']:
+                if profile['id'] == profile_id:
+                    return self._summary_policy(profile)
+        raise SettingsError('Settings changed. Refresh the page.', status=409)
 
     def pipeline(self):
         state = self._load()
@@ -505,7 +565,7 @@ class Registry:
         stage = body.get('stage')
         if stage not in STAGES or (stage == 'stt' and body.get('id') is None):
             raise SettingsError('Select a transcription provider.')
-        with self._edit(body.get('revision')) as state:
+        with self._edit(body.get('revision')) as state, ExitStack() as publication:
             selected = next((p for p in state['profiles'] if p['id'] == body.get('id') and p['stage'] == stage), None)
             if body.get('id') is not None and selected is None:
                 raise SettingsError('Provider not found.', status=404)
@@ -515,41 +575,78 @@ class Registry:
             if (stage in {'stt', 'diarization'} and next_diarization and next_diarization.get('embedded')
                     and (not next_stt or next_stt['kind'] not in {'whisperx', 'parakeet-mlx'})):
                 raise SettingsError('Select a separate diarization provider or disable diarization first: '
-                                    'this STT provider does not support built-in diarization.', status=409)
+                                    'this STT provider does not support built-in diarization.',
+                                    status=409, code='embedded_diarization')
             if stage == 'stt':
                 selected['settings']['diarization_model'] = (
                     next_diarization['settings']['speaker_model']
                     if next_diarization and next_diarization.get('embedded') else 'none')
             original = deepcopy(state)
-            existed = self.exists
-            def publish():
+            published = False
+            health_recovery = ExitStack()
+
+            def commit():
+                nonlocal published
                 state['effective'][stage] = selected
                 if stage in {'stt', 'diarization'} and state['effective'].get('stt'):
                     state['effective']['stt']['settings']['diarization_model'] = (
                         next_diarization['settings']['speaker_model']
                         if next_diarization and next_diarization.get('embedded') else 'none')
                 state['revision'] = original['revision'] + 1
+                # Unlike a card revision this also advances on Off and on reselecting a saved card.
+                state['applied_revision'] = state['revision']
+                if stage == 'live':
+                    from .local_provider_health import invalidate_live
+                    invalidate_live(self.cfg, health_recovery)
                 atomic_json(self.path, state)
+                published = True
+
+            def publish():
+                publication.enter_context(self.publication())
+                commit()
+
+            def rollback():
+                nonlocal published
+                if published:
+                    atomic_json(self.path, original)
+                    published = False
+                health_recovery.close()
+
             try:
                 if prepare:
                     prepare(selected, publish)
                 elif stage == 'live':
                     from .local_stt_services import activate
-                    activate(self.cfg, selected, publish=publish, rollback=lambda: atomic_json(self.path, original))
+                    # Live also guards any in-place change to the serving worker.
+                    activate(self.cfg, selected, publish=commit, rollback=rollback)
                 else:
                     from .local_provider_probe import probe
                     if selected:
                         result = probe(self.cfg, selected, key=self.key(selected))
                         if result['state'] not in {'ready', 'available'}:
                             raise SettingsError(result['message'], status=409)
-                    publish()
+                    self._publish_prepared(publish)
             except Exception:
-                # Preparation can publish before verifying the backend bootstrap.
-                # Restore the effective selection while preserving the saved draft.
-                if existed or self.exists:
-                    atomic_json(self.path, original)
+                # Live owns its rollback while both publication guards are held.
+                # Retrying here would race an already admitted recording.
+                if prepare or stage != 'live':
+                    rollback()
                 raise
         return self.read()
+
+    def _publish_prepared(self, publish):
+        # A paired caller can disconnect while a non-Live model is being probed.
+        # Check the backend again and exclude relay sessions for the atomic publish.
+        from .config import PAIRED_TRANSPORTS
+        if getattr(self.cfg, 'local_transport', None) not in PAIRED_TRANSPORTS:
+            return publish()
+        from .local_provider_relay import RelayError
+        from .local_stt_services import ServiceError, _capture_status
+        try:
+            _capture_status(self.cfg)
+            publish()
+        except (ServiceError, RelayError) as error:
+            raise SettingsError('Check the recording status before changing providers.', status=409) from error
 
     def delete(self, profile_id, revision):
         with self._edit(revision) as state:

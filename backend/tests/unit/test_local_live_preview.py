@@ -1,6 +1,7 @@
 import asyncio
 import json
 import fcntl
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
@@ -619,6 +620,126 @@ class StatusSession:
         self.state = SimpleNamespace(active=True, shutdown_event=asyncio.Event())
         self.capture_sink = sink
         self.local_preview = preview
+
+
+@pytest.mark.anyio
+async def test_paired_listen_pins_capture_with_live_off_until_the_last_session_finishes(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', 'tailscale')
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(tmp_path))
+    monkeypatch.delenv('OMI_LOCAL_LIVE_PREVIEW_URL', raising=False)
+    first, second = StatusSession('owner'), StatusSession('owner')
+    first.offline_runtime = second.offline_runtime = True
+    with (tmp_path / 'provider-capture.lock').open('a') as writer:
+        async with registry.registered(first) as admitted:
+            assert admitted
+            first.outbox_preview_frames = 1
+            status = await local_status.snapshot(first.request.uid)
+            assert status['capture']['state'] == 'received'
+            assert status['live_transcript']['state'] == 'disabled'
+            async with registry.registered(second) as concurrent:
+                assert concurrent
+                assert len(registry._sessions_for(first.request.uid)) == 2
+            # Message delivery ends before the sink has finished finalizing.
+            registry.unregister(first)
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert not registry._sessions_for(first.request.uid)
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.anyio
+async def test_listen_waits_out_publication_before_registration_and_releases_on_cancel(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', 'ngrok')
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(tmp_path))
+    session = StatusSession('owner')
+    session.offline_runtime = True
+    attempted, registered = asyncio.Event(), asyncio.Event()
+    run_blocking = registry.run_blocking
+
+    async def observe_attempt(*args):
+        try:
+            return await run_blocking(*args)
+        except BlockingIOError:
+            attempted.set()
+            raise
+
+    async def listen():
+        async with registry.registered(session) as admitted:
+            assert admitted
+            registered.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(registry, 'run_blocking', observe_attempt)
+    with (tmp_path / 'provider-capture.lock').open('a') as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        task = asyncio.create_task(listen())
+        try:
+            await asyncio.wait_for(attempted.wait(), timeout=5)
+            assert not registry._sessions_for(session.request.uid)
+            fcntl.flock(writer, fcntl.LOCK_UN)
+            await asyncio.wait_for(registered.wait(), timeout=5)
+            assert registry._sessions_for(session.request.uid) == [session]
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert not registry._sessions_for(session.request.uid)
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.anyio
+async def test_cancel_during_wav_finalize_keeps_paired_capture_pinned(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', 'tailscale')
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(tmp_path))
+    started = asyncio.Event()
+    finish = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def finalize():
+        loop.call_soon_threadsafe(started.set)
+        assert finish.wait(timeout=10)
+
+    session = StatusSession('owner', sink=SimpleNamespace(finalize=finalize))
+    session.offline_runtime = True
+
+    async def listen():
+        async with registry.registered(session) as admitted:
+            assert admitted
+            registry.unregister(session)
+            await registry.finalize_audio_capture(session.capture_sink)
+
+    with (tmp_path / 'provider-capture.lock').open('a') as writer:
+        task = asyncio.create_task(listen())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert not registry._sessions_for(session.request.uid)
+            for _ in range(2):
+                task.cancel()
+                delivered = asyncio.Event()
+                loop.call_soon(delivered.set)
+                await delivered.wait()
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.anyio
+async def test_only_paired_offline_listen_requires_a_safe_capture_gate(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(tmp_path))
+    (tmp_path / 'provider-capture.lock').symlink_to(tmp_path / 'other')
+    session = StatusSession('owner')
+    for offline, transport, expected in [(True, 'tailscale', False), (True, 'lan', True), (False, 'lan', True)]:
+        monkeypatch.setenv('OMI_LOCAL_TRANSPORT', transport)
+        session.offline_runtime = offline
+        async with registry.registered(session) as admitted:
+            assert admitted is expected
+            assert bool(registry._sessions_for(session.request.uid)) is expected
+        assert not registry._sessions_for(session.request.uid)
+    assert not (tmp_path / 'other').exists()
 
 
 @pytest.mark.anyio

@@ -4,8 +4,10 @@ For containers on Mac CPU or Linux/WSL2 NVIDIA, see [Docker](DOCKER.md).
 To replace the Docker stack's built-in STT with a server you already run, see
 [External STT server](DOCKER.md#external-stt-server-instead-of-the-built-in-container).
 
-On iPhone open **Settings → Local Mac → Transcription · Diarization** after
-pairing with your Omi server. In the web library open **Settings**. Both edit the
+In Next on iPhone or Android open **Settings and diagnostics → Processing** after
+pairing with your Omi server. **Server status** also opens individual stages.
+In the original iPhone client open **Settings → Local Mac → Transcription · Diarization**.
+In the web library open **Settings → Providers**. These clients edit the
 same server registry: each stage has saved profiles and one selected provider.
 The Local Mac address selects the Omi server that stores recordings; processing
 profiles select the engines that server calls. Switching an Omi server also
@@ -31,8 +33,8 @@ unavailable, the transcript is still published and can be backfilled later.
 
 | Where | What to do |
 |---|---|
-| iPhone | Select a profile under Live, finished transcription, or finished diarization, then **Confirm**. **Add** creates a server profile; **Edit** changes its URL, model and optional API key. |
-| Next on an updated server | **Processing** also supports summary and translation. **Save** stores a draft and **Apply** switches the active profile. |
+| Original iPhone client | Select a profile under Live, finished transcription, or finished diarization, then **Confirm**. **Add** creates a server profile. **Edit** changes its URL, model and optional API key. |
+| Next on iOS and Android | **Check** tests a saved profile independently of the radio selection. **Save** stores a draft and **Apply** switches the active profile. Use **Off → Apply** where available. |
 | Web library | Open **Settings → Providers**, scroll to a processing category and choose **Use provider** in its list. The active row shows the latest reported availability when the server has a matching check. **Edit** opens the form below that provider, and **Test connection** checks reachability from Omi. |
 | Config / terminal | Export, edit and save profile JSON, then run `providers use`; commands below. |
 
@@ -191,6 +193,51 @@ only to the fixed loopback library URL generated as `OMI_LOCAL_PROCESSING_URL` b
 the harness; remote destinations and keys remain in the harness. Do not expose
 the library's internal `/api/processing` endpoint or emulators to the network.
 
+For network profiles advertising `can_probe_saved`, Next posts just `id` and
+`revision` to the existing `/probe` operation. The harness looks up the saved
+card and key at that registry revision, including for selection-only adapters.
+A managed WhisperLiveKit card allows a metadata GET to its saved listener.
+This operation never launches a host executable. Older servers keep
+the existing editable draft check. A mismatch requires a refresh.
+The background report in `/v1/local/status` includes translation and the
+configuration revision when available. The worker probes a single applied
+selection outside the registry lock. It checks the applied revision again
+under the lock before replacing the report. Draft saves keep the current
+selection. Applying a Live profile or turning Live off clears its previous
+observation. An I/O error reading the previous report stops Apply. The
+harness prepares rollback before replacing the report, so even a failed
+directory sync can restore the previous observation. A superseded probe
+is retried on the next worker tick.
+A probe reporting `available` confirms
+a response only. `ready` requires positive evidence such as a matching model
+catalogue entry. Reports older than three minutes are stale. Manual checks
+in the web provider list expire after three minutes, when the list is reloaded
+or when a newer matching observation arrives. If a new STT service conflicts
+with built-in diarization, switch to separate speaker labeling or turn it off
+before applying STT again.
+
+On paired transports the backend holds a shared capture lock from before
+listen registration through finalization, including silence detection with
+Live off. Socket cancellation waits for the WAV writer to finish.
+Probing an independent recognizer leaves both capture and the serving relay
+available, even with a shared speaker proxy. Renaming a healthy managed
+WhisperLiveKit profile reuses its listener without opening a stream.
+An external address can point to a managed recognizer. The harness verifies
+how to restore that listener before replacing it. A speaker proxy feeding
+back into the relay cannot itself be selected as the recognizer. When a
+port changes roles, the old listener releases it first. If the change fails,
+the harness stops the new listener before restoring the old one.
+Apply excludes registration before locking the relay for publication,
+in-place worker replacement or rollback. The harness tries to restore
+the settings, observation and workers even
+if a restoration step fails. An incomplete rollback is reported as unconfirmed.
+If capture starts first, Apply returns a conflict and keeps the current
+profile. If publication starts first, registration waits up to five seconds
+before asking the client to retry. The relay separately protects stream drain.
+Update the backend and harness together for this interlock.
+A phone can still record offline without a server connection.
+After losing an Apply response, refresh the active choice before retrying.
+
 ## Summarization
 
 The summary card takes an OpenAI-compatible base URL ending in `/v1` and a model.
@@ -319,8 +366,13 @@ The harness relay listens only on loopback, at backend port + 4. It pins one
 profile for the whole session, including stream completion. The backend continues
 using loopback and does not receive external server keys. The first Live
 activation attaches the relay by restarting only the stack-owned backend while
-idle. Later switches and disabling Live require neither a backend restart nor a
-new iPhone build. Existing local live diarization is preserved through the same relay.
+idle. A direct listener configured in `live-preview.json` is imported as the
+current external profile. If an older registry does not match the running
+listener, the harness refuses to disconnect it. The replacement still serves
+the previous selection while the harness waits for startup confirmation.
+A new recording can register during that wait and prevent the switch.
+Later switches and disabling Live require neither a backend restart nor a
+new iPhone build. Existing local live diarization uses the same relay.
 
 ## Published summary provenance
 

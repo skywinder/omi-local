@@ -5,6 +5,7 @@ import json
 import os
 import hashlib
 import fcntl
+from contextlib import ExitStack
 from pathlib import Path
 import sys
 import subprocess
@@ -18,6 +19,10 @@ from . import config, local_openai_stt
 
 class ServiceError(ValueError):
     """Content-free diagnostics suitable for the local launcher."""
+
+
+class CaptureBusy(ServiceError):
+    """A listen session won admission while a switch was being prepared."""
 
 
 class ActivationIndeterminate(ServiceError):
@@ -174,7 +179,42 @@ def owns_final_engine(cfg, engine):
                 and engine.provider_url.rstrip('/') == f"http://127.0.0.1:{data['port']}/v1")
 
 
-def start_configured(cfg, *, live_override=_UNSET, include_argmax=True, start_relay=True):
+def _whisper_command(cfg, live):
+    python = Path(live['python']).expanduser().absolute()
+    if not python.is_file():
+        raise ServiceError('Live STT Python is unavailable')
+    model = Path(live['model_dir']).resolve(strict=True)
+    lock = cfg.layout.services_dir / 'local-transcripts/.lock'
+    return [str(python), '-m', 'local_live_preview.serve',
+            '--model-dir', str(model), '--inference-lock', str(lock),
+            '--port', str(urlsplit(live['url']).port),
+            '--language', live.get('language', 'ru'),
+            '--chunk-seconds', str(live.get('chunk_seconds', 4)),
+            '--runtime-revision', live_runtime_revision(cfg)]
+
+
+def _relay_upstream(cfg):
+    from .local_provider_relay import url
+    return url(cfg).removesuffix('/asr') + '/upstream'
+
+
+def _proxy_command(cfg, live, *, via_relay):
+    diarization = diarization_settings(live)
+    python = Path(diarization['python']).expanduser().absolute()
+    if not python.is_file():
+        raise ServiceError('Live diarization Python is unavailable')
+    upstream = _relay_upstream(cfg) if via_relay else live['url']
+    return [str(python), '-m', 'local_live_preview.diarization_proxy',
+            '--upstream', upstream, '--port', str(diarization['port']),
+            '--model', diarization.get('model', 'pyannote/speaker-diarization-3.1'),
+            '--device', diarization.get('device', 'mps'),
+            '--threads', str(diarization.get('threads', 4)),
+            '--interval-seconds', str(diarization.get('interval_seconds', 15)),
+            '--runtime-revision', live_runtime_revision(cfg)]
+
+
+def start_configured(cfg, *, live_override=_UNSET, include_argmax=True, start_relay=True,
+                     start_recognizer=True, start_proxy=True):
     from . import cli, config
     if cfg.provider_mode != 'offline' or cfg.local_transport not in config.PAIRED_TRANSPORTS:
         return
@@ -184,7 +224,7 @@ def start_configured(cfg, *, live_override=_UNSET, include_argmax=True, start_re
     if start_relay and registry_exists(cfg):
         start_provider_relay(cfg)
     live = live_settings(cfg) if live_override is _UNSET else live_override
-    if live.get('provider') == 'parakeet-local':
+    if start_recognizer and live.get('provider') == 'parakeet-local':
         from . import local_live
         if cfg.container_runtime:
             raise ServiceError('Local Parakeet requires the native Mac runtime')
@@ -200,37 +240,15 @@ def start_configured(cfg, *, live_override=_UNSET, include_argmax=True, start_re
                                       '--settings', str(cfg.layout.state_root / 'argmax-stt.json'),
                                       '--settings-digest', hashlib.sha256(json.dumps(argmax, sort_keys=True).encode()).hexdigest()],
                          cfg.repo_root, port))
-    if live.get('provider') == 'whisperlivekit':
-        python = Path(live['python']).expanduser().absolute()
-        if not python.is_file():
-            raise ServiceError('Live STT Python is unavailable')
-        model = Path(live['model_dir']).resolve(strict=True)
+    if start_recognizer and live.get('provider') == 'whisperlivekit':
+        command = _whisper_command(cfg, live)
         root = cfg.layout.services_dir / 'local-transcripts'
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         (root / '.lock').touch(mode=0o600, exist_ok=True)
-        commands.append(('live-stt', [str(python), '-m', 'local_live_preview.serve',
-                                    '--model-dir', str(model), '--inference-lock', str(root / '.lock'),
-                                    '--port', str(urlsplit(live['url']).port),
-                                    '--language', live.get('language', 'ru'),
-                                    '--chunk-seconds', str(live.get('chunk_seconds', 4)),
-                                    '--runtime-revision', live_runtime_revision(cfg)],
-                         cfg.repo_root / 'scripts', urlsplit(live['url']).port))
-    if diarization:
-        python = Path(diarization['python']).expanduser().absolute()
-        if not python.is_file():
-            raise ServiceError('Live diarization Python is unavailable')
-        upstream = live['url']
-        if registry_exists(cfg) or live_override is not _UNSET:
-            from .local_provider_relay import url
-            upstream = url(cfg).removesuffix('/asr') + '/upstream'
-        commands.append(('live-diarization', [str(python), '-m', 'local_live_preview.diarization_proxy',
-                         '--upstream', upstream, '--port', str(diarization['port']),
-                         '--model', diarization.get('model', 'pyannote/speaker-diarization-3.1'),
-                         '--device', diarization.get('device', 'mps'),
-                         '--threads', str(diarization.get('threads', 4)),
-                         '--interval-seconds', str(diarization.get('interval_seconds', 15)),
-                         '--runtime-revision', live_runtime_revision(cfg)],
-                         cfg.repo_root / 'scripts', diarization['port']))
+        commands.append(('live-stt', command, cfg.repo_root / 'scripts', urlsplit(live['url']).port))
+    if start_proxy and diarization:
+        command = _proxy_command(cfg, live, via_relay=registry_exists(cfg) or live_override is not _UNSET)
+        commands.append(('live-diarization', command, cfg.repo_root / 'scripts', diarization['port']))
     for name, command, cwd, port in commands:
         existing = cli._service_record(cfg, name)
         if existing is not None and existing.get('command') != command:
@@ -294,7 +312,7 @@ def _capture_status(cfg):
                 raise ValueError()
             status = response.json()
             if status['capture']['state'] != 'idle':
-                raise ServiceError('Stop the current recording before applying live settings')
+                raise CaptureBusy('Stop the current recording before applying live settings')
             return status
     except ServiceError:
         raise
@@ -333,67 +351,228 @@ def _legacy_drain_idle(cfg, status, drained=None):
         return name, record.get('pid'), origin.port
 
 
-def activate(cfg, snapshot, *, publish, rollback=None):
-    """Prepare, publish atomically while sessions are gated, then attach relay once."""
-    import asyncio
+def _attach_relay(cfg, registry):
+    """Restart a legacy listener on the old selection, before publishing any change."""
     from . import cli
-    from .local_provider_relay import port, probe, session_gate
+    from .local_provider_relay import upstream, url
+    restart_cfg = cli.backend_restart_config(cfg)
+    record = cli._service_record(cfg, 'backend')
+    if record is None:
+        raise ServiceError('Owned backend is unavailable')
+    direct = record.get('local_live_preview_url')
+    if direct is not None and direct != url(cfg):
+        # An older draft save could omit an explicit live-preview.json URL.
+        # Attaching a relay with that incomplete selection would turn Live off
+        # even when a concurrent recording subsequently prevents Apply.
+        active = registry.snapshot('live')
+        if direct != (upstream(active, cfg)[0] if active else ''):
+            raise ServiceError('The direct Live address does not match the saved selection. Check the active server settings.')
+    with registry.publication():
+        try:
+            cli._stop_single_service(cfg, record)
+            cli._start_app_services(restart_cfg, attach_live_relay=True)
+        except Exception:
+            raise ActivationIndeterminate('Backend readiness is indeterminate while attaching the relay') from None
+    # The replacement backend may already be accepting silence detectors.
+    # Never block those sessions while waiting for HTTP confirmation.
+    for _ in range(30):
+        try:
+            if _capture_status(cfg).get('live_transcript', {}).get('configurable'):
+                return
+        except CaptureBusy:
+            raise
+        except ServiceError:
+            pass
+        time.sleep(1)
+    raise ActivationIndeterminate('Backend readiness is indeterminate while attaching the relay')
+
+
+def _loopback_port(live):
+    address = urlsplit(live.get('url', ''))
+    return address.port if address.hostname in {'127.0.0.1', 'localhost', '::1'} else None
+
+
+def _running(cfg, role, command, live):
+    from . import cli
+    record = cli._service_record(cfg, role)
+    return bool(record and record.get('command') == command and health(cfg, role, live)[0])
+
+
+def _check_proxy_route(cfg, live):
+    """A probe through our own proxy could pass by reaching the previous selection."""
+    from . import cli
+    port = _loopback_port(live)
+    if not port or live.get('provider') != 'external':
+        return
+    proxy = cli._service_record(cfg, 'live-diarization')
+    if not proxy or proxy.get('port') != port:
+        return
+    command = proxy.get('command')
+    try:
+        upstream = command[command.index('--upstream') + 1] if isinstance(command, list) else None
+    except (ValueError, IndexError):
+        upstream = None
+    if not upstream or upstream == _relay_upstream(cfg) or diarization_settings(live):
+        raise ServiceError('The Live speaker proxy cannot be its own recognizer. Choose the recognizer address.')
+
+
+def _release_listener(cfg, role, port, command=None):
+    """Release only the owned listener whose port is changing roles."""
+    from . import cli
+    record = cli._service_record(cfg, role)
+    if not record or record.get('port') != port:
+        return
+    if command is not None and record.get('command') != command:
+        raise ServiceError('The Live listener changed during recovery.')
+    cli._stop_single_service(cfg, record)
+    if cli._service_record(cfg, role):
+        raise ServiceError('The owned Live listener did not stop.')
+
+
+def _serving_worker(cfg, previous, live):
+    """Return the configuration needed to restore a worker the new recognizer could stop."""
+    from . import cli, safety
+    kind = live.get('provider')
+    if not previous or kind not in {'whisperlivekit', 'parakeet-local'}:
+        return None
+    if previous['provider'] == kind:
+        return previous
+    port = _loopback_port(previous)
+    if not port:
+        return None
+    role = 'live-stt' if kind == 'whisperlivekit' else 'live-preview'
+    record = cli._service_record(cfg, role)
+    if not record or record.get('port') != port:
+        return None
+    # An external card can still point at the stack's own recognizer. Never
+    # replay an arbitrary manifest command. Rebuild the known worker arguments
+    # and refuse to replace a listener we cannot put back exactly.
+    try:
+        owned = safety.validate_owned_pid(record['pid'], process_manifest=cfg.layout.process_manifest, service=role)
+        if owned != record:
+            raise ValueError()
+        if kind == 'parakeet-local':
+            # The native preview worker has one fixed, harness-owned port.
+            if _loopback_port(live) != port:
+                raise ValueError()
+            return live
+        command = record['command']
+        chunk = command[command.index('--chunk-seconds') + 1]
+        settings = {'url': f'ws://127.0.0.1:{port}/asr', 'python': command[0],
+                    'model_dir': command[command.index('--model-dir') + 1],
+                    'language': command[command.index('--language') + 1],
+                    'chunk_seconds': int(chunk) if chunk.isdecimal() else float(chunk)}
+        worker = snapshot_settings({'kind': kind, 'settings': settings})
+        if _whisper_command(cfg, worker) != command:
+            raise ValueError()
+        return worker
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, safety.SafetyError):
+        raise ServiceError('Cannot verify the serving Live worker. Switch away from its address before replacing it.') from None
+
+
+def activate(cfg, snapshot, *, publish, rollback=None):
+    """Keep the serving endpoint available while probing an independent candidate."""
+    import asyncio
+    from .local_provider_relay import port, probe
     from .local_providers import Registry
     if cfg.provider_mode != 'offline' or cfg.local_transport not in config.PAIRED_TRANSPORTS:
         raise ServiceError('Live provider settings require the owned loopback stack')
     live = snapshot_settings(snapshot)
     if live:
-        destination = urlsplit(live['url'])
-        endpoints = [destination.port] if destination.hostname in {'127.0.0.1', 'localhost', '::1'} else []
+        endpoints = [_loopback_port(live)]
         if diarization_settings(live):
             endpoints.append(live['diarization']['port'])
         if port(cfg) in endpoints:
             raise ServiceError('Live provider ports conflict with its relay')
-    with session_gate(cfg, exclusive=True):
-        status = _capture_status(cfg)
-        drained = _legacy_drain_idle(cfg, status)
-        previous = live_settings(cfg)
-        published = False
-        backend_changed = False
-        preparation_started = False
-        try:
+        _check_proxy_route(cfg, live)
+    registry = Registry(cfg)
+    status = _capture_status(cfg)
+    drained = _legacy_drain_idle(cfg, status)
+    previous = live_settings(cfg)
+    transcript = status.get('live_transcript', {})
+    if not transcript.get('configurable'):
+        start_provider_relay(cfg)
+    elif transcript.get('state') == 'unavailable':
+        # Starting an unhealthy owned relay can stop its old process.
+        with registry.publication():
             start_provider_relay(cfg)
-            preparation_started = True
-            start_configured(cfg, live_override=live, include_argmax=False, start_relay=False)
-            if snapshot is not None:
-                asyncio.run(probe(snapshot, cfg, key=Registry(cfg).key(snapshot)))
-            status = _capture_status(cfg)
-            _legacy_drain_idle(cfg, status, drained)
-            configurable = status.get('live_transcript', {}).get('configurable')
-            restart_cfg = cfg if configurable else cli.backend_restart_config(cfg)
-            published = True
+
+    def start(settings, *, proxy=False):
+        start_configured(cfg, live_override=settings, include_argmax=False, start_relay=False,
+                         start_recognizer=not proxy, start_proxy=proxy)
+
+    worker = _serving_worker(cfg, previous, live)
+    previous_proxy, proxy = diarization_settings(previous), diarization_settings(live)
+    # Readiness checks must not take time out of the registration window.
+    running = bool(worker and live['provider'] == 'whisperlivekit'
+                   and _running(cfg, 'live-stt', _whisper_command(cfg, live), live))
+    current = registry.snapshot('live') if running and registry.exists else None
+    # A display-only edit must not consume a streaming slot. A credential
+    # change, even at the same URL, still requires a protocol check.
+    reuse = bool(current and current['kind'] == snapshot['kind']
+                 and current['settings']['url'] == live['url']
+                 and current.get('credential_ref') == snapshot.get('credential_ref'))
+    # The proxy reads the selected recognizer through /upstream. A change
+    # behind that hop does not require restarting the proxy itself.
+    start_proxy = bool(proxy and (proxy != previous_proxy or not transcript.get('configurable')
+                                   or not _running(cfg, 'live-diarization', _proxy_command(cfg, live, via_relay=True), live)))
+    if start_proxy and not previous_proxy and _loopback_port(previous):
+        from . import cli
+        serving = cli._service_record(cfg, 'live-diarization')
+        if serving and serving.get('port') == _loopback_port(previous):
+            raise ServiceError('Switch away from the active proxy address before replacing it.')
+
+    def prepare_recognizer():
+        if not running:
+            start(live)
+        asyncio.run(probe(snapshot, cfg, key=registry.key(snapshot)))
+
+    # The protocol probe talks directly to the recognizer. Keep it independent
+    # of any replacement of the speaker proxy, even if the two share a card.
+    # A port may move from the recognizer to the proxy, or back when
+    # reselecting the old card. Prepare only independent listeners now.
+    takes_proxy_port = bool(previous_proxy and live and live['provider'] != 'external'
+                            and _loopback_port(live) == previous_proxy['port'])
+    takes_worker_port = bool(start_proxy and worker and proxy['port'] == _loopback_port(worker))
+    guarded_proxy = start_proxy and (bool(previous_proxy) or takes_worker_port)
+    if live and not (worker or takes_proxy_port):
+        prepare_recognizer()
+    if start_proxy and not guarded_proxy:
+        start(live, proxy=True)
+    status = _capture_status(cfg)
+    _legacy_drain_idle(cfg, status, drained)
+    if not status.get('live_transcript', {}).get('configurable'):
+        _attach_relay(cfg, registry)
+
+    with registry.publication():
+        recovery = ExitStack()
+        try:
+            if takes_proxy_port:
+                recovery.callback(start, previous, proxy=True)
+                _release_listener(cfg, 'live-diarization', previous_proxy['port'])
+            if (worker or takes_proxy_port) and not reuse:
+                if worker and not running:
+                    recovery.callback(start, worker)
+                elif takes_proxy_port:
+                    role = 'live-stt' if live['provider'] == 'whisperlivekit' else 'live-preview'
+                    recovery.callback(_release_listener, cfg, role, previous_proxy['port'])
+                prepare_recognizer()
+            if guarded_proxy:
+                if previous_proxy and not takes_proxy_port:
+                    recovery.callback(start, previous, proxy=True)
+                if takes_worker_port:
+                    recovery.callback(_release_listener, cfg, 'live-diarization', proxy['port'],
+                                      _proxy_command(cfg, live, via_relay=True))
+                start(live, proxy=True)
+            if rollback is not None:
+                recovery.callback(rollback)
             publish()
-            if configurable:
-                return
-            record = cli._service_record(cfg, 'backend')
-            if record is None:
-                raise ServiceError('Owned backend is unavailable')
-            backend_changed = True
-            cli._stop_single_service(cfg, record)
-            cli._start_app_services(restart_cfg)
-            for _ in range(30):
-                try:
-                    if _capture_status(cfg).get('live_transcript', {}).get('configurable'):
-                        return
-                except ServiceError:
-                    pass
-                time.sleep(1)
-            raise ActivationIndeterminate('Backend readiness is indeterminate after applying live settings')
         except Exception:
-            if published and rollback is not None:
-                rollback()
             try:
-                if preparation_started:
-                    start_configured(cfg, live_override=previous, include_argmax=False, start_relay=False)
+                # ExitStack attempts every restoration even if another fails.
+                recovery.close()
             except Exception:
                 raise ActivationIndeterminate('Live provider restoration is indeterminate; inspect owned services') from None
-            if backend_changed:
-                raise ActivationIndeterminate('Backend readiness is indeterminate after applying live settings') from None
             raise
 
 

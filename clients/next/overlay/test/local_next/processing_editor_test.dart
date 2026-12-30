@@ -113,13 +113,11 @@ void main() {
     expect(_control('next-summary-confirm'), findsOneWidget);
     expect(_control('next-translation-confirm'), findsNothing);
 
-    await _tap(tester, 'next-translation-6');
     await tester.tap(find.text('Translator').last);
     await tester.pumpAndSettle();
     await _tap(tester, 'next-translation-confirm');
     expect(changes.last, {'revision': 6, 'stage': 'translation', 'id': 'translator'});
     expect(find.text('Active · Translator'), findsOneWidget);
-    await _tap(tester, 'next-translation-7');
     await tester.tap(find.text('Use the summary model').last);
     await tester.pumpAndSettle();
     await _tap(tester, 'next-translation-confirm');
@@ -289,7 +287,6 @@ void main() {
     await _enter(tester, 'next-draft-endpoint', 'wss://relay.example/asr');
     await _tap(tester, 'next-draft-save');
     expect(find.text('Active · Managed local'), findsOneWidget);
-    await _tap(tester, 'next-live-3');
     await tester.tap(find.text('External draft').last);
     await tester.pumpAndSettle();
     await _tap(tester, 'next-live-delete');

@@ -265,6 +265,19 @@ void main() {
     expect(status.stages['live'], const LocalStageStatus(state: LocalStageState.disabled));
     expect(status.stages['summary']!.state, LocalStageState.unknown);
     expect(status.stagesStale, isTrue);
+    expect(status.stagesCheckedAt?.millisecondsSinceEpoch, 5000);
+    final translator = LocalRuntimeStatus.fromJson({
+      ...payload(),
+      'stages': {
+        'checked_at': 'invalid',
+        'stt': {'status': 'available'},
+        'translation': {'status': 'unavailable', 'configuration_revision': 15},
+      },
+    });
+    expect(translator.stagesCheckedAt, isNull);
+    expect(translator.stages['stt']!.state, LocalStageState.available);
+    expect(translator.stages['translation']!.configurationRevision, 15);
+    expect(translator.stages['translation']!.state, LocalStageState.unavailable);
     expect(LocalRuntimeStatus.fromJson({...payload(), 'stages': 'garbage'}).stages, isEmpty);
   });
 

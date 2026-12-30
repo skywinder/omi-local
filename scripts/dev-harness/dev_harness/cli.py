@@ -885,7 +885,7 @@ def backend_restart_config(cfg: config.HarnessConfig) -> config.HarnessConfig:
     return cfg
 
 
-def _start_app_services(cfg: config.HarnessConfig) -> None:
+def _start_app_services(cfg: config.HarnessConfig, *, attach_live_relay: bool = False) -> None:
     """Start the isolated gateway, backend, and desktop-backend."""
     if cfg.provider_mode != "offline":
         _start_process(
@@ -906,6 +906,11 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
             port=cfg.llm_gateway_port,
         )
     backend_env = config.child_env_for(cfg)
+    if attach_live_relay:
+        # The first Live switch may be Off, before any registry file exists.
+        # Boot against the loopback relay while it still serves the old selection.
+        from .local_provider_relay import url
+        backend_env.update(OMI_LOCAL_LIVE_PREVIEW_URL=url(cfg), OMI_LOCAL_LIVE_PROVIDER_RELAY="1")
     if cfg.local_transport == "tailscale" and not cfg.container_runtime:
         from .tailscale_backend import listener_addresses
         backend_env.update(OMI_TAILSCALE_IP=cfg.tailscale_ip, OMI_DEV_BIND_HOST=cfg.dev_bind_host)

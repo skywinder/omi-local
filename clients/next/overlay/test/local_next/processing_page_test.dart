@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -47,13 +49,138 @@ Future<void> _open(WidgetTester tester, NextProcessingClient client, ValueNotifi
 }
 
 Future<void> _selectLive(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('next-live-7')));
-  await tester.pumpAndSettle();
   await tester.tap(find.text('Live secondary').last);
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets('checks inactive cards without selecting or saving, expires evidence and applies Off and back', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final recording = ValueNotifier(true);
+    addTearDown(recording.dispose);
+    final primary = {..._profile('a', 'live', 'Current', 1), 'can_probe_saved': true};
+    final other = {..._profile('b', 'live', 'Candidate', 2), 'can_probe_saved': true};
+    final legacy = {
+      ..._profile('c', 'live', 'Editable', 3),
+      'can_edit': true,
+      'settings': {'url': 'wss://test.example/asr'},
+      'has_key': true,
+    };
+    final cards = [primary, other, legacy];
+    var revision = 5;
+    String? applied = 'a';
+    final checks = <Map<String, dynamic>>[];
+    final changes = <String?>[];
+    Map<String, dynamic> read() => {
+      'profiles': cards,
+      'revision': revision,
+      'effective': {'live': cards.where((p) => p['id'] == applied).firstOrNull},
+    };
+    final client = NextProcessingClient(
+      read: () async => read(),
+      activatePrepared: (body) async {
+        expect(body['revision'], revision++);
+        changes.add(applied = body['id'] as String?);
+        return read();
+      },
+      draftRequest: (op, body, id) async {
+        expect(op, NextDraftOperation.probe);
+        checks.add(body);
+        return {
+          'state': body.containsKey('profile') ? 'unavailable' : 'ready',
+          'latency_ms': 14,
+          'message': 'internal response must stay private',
+        };
+      },
+    );
+    await _open(tester, client, recording);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final apply = find.byKey(const ValueKey('next-live-confirm'));
+    await tap(find.byKey(const ValueKey('next-probe-b')));
+    expect(checks.single, {'id': 'b', 'revision': 5});
+    expect(find.textContaining('Ready · 14 ms'), findsOneWidget);
+    expect(apply, findsNothing);
+    await tap(find.byKey(const ValueKey('next-probe-c')));
+    expect(checks.last.keys, ['profile']);
+    expect(checks.last['profile']['id'], 'c');
+    expect(find.textContaining('Server unavailable'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+    expect(find.text('Active · Current'), findsOneWidget);
+    expect(changes, isEmpty);
+    await tester.pump(const Duration(minutes: 3));
+    expect(find.textContaining('14 ms'), findsNothing);
+    await tap(find.text('Candidate'));
+    expect(find.textContaining('locked during capture'), findsOneWidget);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    recording.value = false;
+    await tester.pumpAndSettle();
+    await tap(apply);
+    expect(find.text('Active · Candidate'), findsOneWidget);
+    await tap(find.text('Off'));
+    expect(find.textContaining('Live text will stop'), findsOneWidget);
+    await tap(apply);
+    expect(find.text('Active · Off'), findsOneWidget);
+    await tap(find.text('Current'));
+    await tap(apply);
+    expect(find.text('Active · Current'), findsOneWidget);
+    expect(changes, ['b', null, 'a']);
+  });
+
+  testWidgets('long Russian choices remain reachable at double text size and stale checks require refresh', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final profile = {
+      ..._profile('test', 'live', 'Распознавание русской речи с разделением голосов участников', 1),
+      'can_probe_saved': true,
+    };
+    final client = NextProcessingClient(
+      read: () async => {
+        'profiles': [profile],
+        'revision': 4,
+        'effective': {'live': null},
+      },
+      activatePrepared: (_) => throw StateError('Unexpected write'),
+      draftRequest: (operation, body, id) async => throw NextProcessingFailure.conflict,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        locale: const Locale('ru'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: LocalNextProcessingPage(client: client, serverLabel: 'Тестовый сервер', isRecording: () => false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final check = find.text('Проверить');
+    await tester.scrollUntilVisible(check.hitTestable(), 220);
+    await tester.pumpAndSettle();
+    expect(check.hitTestable(), findsOneWidget);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Настройки изменились'), findsOneWidget);
+    expect(check, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shared summary templates can be created with an explicit default and saved against their revision', (
     tester,
   ) async {
@@ -118,6 +245,57 @@ void main() {
     expect(row['name'], 'Decisions');
     expect(row['prompt'], 'List decisions and owners.');
     expect(saved['default_template_id'], row['id']);
+  });
+
+  testWidgets('the first saved edit of an imported profile can be applied', (tester) async {
+    final recording = ValueNotifier(false);
+    addTearDown(recording.dispose);
+    final original = _profile('current-live', 'live', 'Imported', 0)..remove('configuration_revision');
+    final saved = {...original, 'configuration_revision': 1, 'name': 'Edited'};
+    Map<String, dynamic> read(bool applied) => {
+      'revision': applied ? 2 : 1,
+      'profiles': [saved],
+      'effective': {'live': applied ? saved : original},
+    };
+    final client = NextProcessingClient(
+      read: () async => read(false),
+      activatePrepared: (body) async {
+        expect(body, {'revision': 1, 'id': 'current-live', 'stage': 'live'});
+        return read(true);
+      },
+    );
+    await _open(tester, client, recording);
+    expect(find.text('Active · Imported'), findsOneWidget);
+    final apply = find.byKey(const ValueKey('next-live-confirm'));
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(find.text('Active · Edited'), findsOneWidget);
+    expect(apply, findsNothing);
+  });
+
+  testWidgets('an in-flight Apply cannot be mistaken for a recording', (tester) async {
+    final recording = ValueNotifier(false);
+    addTearDown(recording.dispose);
+    var held = false;
+    final pending = Completer<Map<String, dynamic>>();
+    final client = NextProcessingClient(
+      read: () async => _state(),
+      permitsActivation: () => !held,
+      activatePrepared: (_) {
+        held = true;
+        return pending.future;
+      },
+    );
+    await _open(tester, client, recording);
+    await _selectLive(tester);
+    await tester.tap(find.byKey(const ValueKey('next-live-confirm')));
+    await tester.pump();
+    expect(held, isTrue);
+    expect(find.textContaining('locked during capture'), findsNothing);
+    held = false;
+    pending.complete(_state(revision: 8, switched: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Active · Live secondary'), findsOneWidget);
   });
 
   testWidgets('prepared selection remains a draft until recording stops and the owner explicitly confirms', (

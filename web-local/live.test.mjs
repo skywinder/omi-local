@@ -219,11 +219,12 @@ test('parallel inputs keep independent activity and update speaker turns without
 test('sidebar and service badges share monitor observations and discard expired evidence', async t => {
   const observations = [];
   const ui = monitor(t, {onSources: (labels, activity) => observations.push({labels, activity})});
-  const stages = {stale: false, summary: {status: 'ready', name: 'Demo'}};
+  const stages = {stale: false, summary: {status: 'ready', name: 'Demo'}, stt: {status: 'available', name: 'STT'}};
   ui.requests[0].reply('Синтетическая речь', {}, [{source: 'omi'}], stages);
   await settle();
   assert.deepEqual(observations[0].labels, ['Omi CV1']);
   assert.match(ui.root.textContent, /Summary modelAvailable · Demo/);
+  assert.match(ui.root.textContent, /Server responded · STT/);
   ui.tick(); ui.requests[1].reply('', {}, [], {...stages, stale: true});
   await settle();
   assert.match(ui.root.textContent, /last provider check is out of date/);

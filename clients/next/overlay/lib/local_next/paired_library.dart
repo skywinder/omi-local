@@ -52,20 +52,38 @@ typedef ArchiveSearchHit = ({String id, String title, DateTime startedAt, List<T
 typedef ArchiveSearchPage = ({List<ArchiveSearchHit> hits, String? nextCursor});
 typedef PairedArchivePage = ({List<ServerConversation> rows, int consumed, bool partial, bool more});
 
-/// Reserves a quiet capture owner while its replacement is being committed.
+/// Prevents capture starts while the paired server or a processing profile is changing.
 /// Acquisition and capture entry points run synchronously on the same isolate.
 class NextOwnerChangeGate extends ChangeNotifier {
   bool _held = false;
   bool _closed = false;
   bool Function()? _captureBusy;
+  Listenable? _changes;
+  bool _lastBusy = false;
 
   bool get permitsCapture => !_held && !_closed;
   bool get captureBusy => _captureBusy?.call() == true;
 
-  void attachCapture(bool Function() busy) => _captureBusy = busy;
+  void attachCapture(bool Function() busy, {Listenable? changes}) {
+    _changes?.removeListener(_captureChanged);
+    _captureBusy = busy;
+    _changes = changes;
+    _changes?.addListener(_captureChanged);
+    _captureChanged();
+  }
+
+  void _captureChanged() {
+    final busy = captureBusy;
+    if (busy == _lastBusy) return;
+    _lastBusy = busy;
+    notifyListeners();
+  }
 
   void detachCapture(bool Function() busy) {
-    if (_captureBusy == busy) _captureBusy = null;
+    if (_captureBusy != busy) return;
+    _changes?.removeListener(_captureChanged);
+    _changes = null;
+    _captureBusy = null;
   }
 
   bool tryHold() {
@@ -83,6 +101,8 @@ class NextOwnerChangeGate extends ChangeNotifier {
 
   void _close() {
     _closed = true;
+    _changes?.removeListener(_captureChanged);
+    _changes = null;
     _captureBusy = null;
   }
 }
@@ -528,14 +548,22 @@ class PairedLibrary {
     );
   }
 
-  Future<Map<String, dynamic>> activateProcessing(Map<String, dynamic> body) => _processing(
-    '/activate',
-    body: body,
-    writes: true,
-    profileBound: true,
-    // The paired router allows preparation of a local provider for up to 700 seconds.
-    timeout: const Duration(seconds: 720),
-  );
+  Future<Map<String, dynamic>> activateProcessing(Map<String, dynamic> body) async {
+    // A CV1 button press can otherwise start a recording while the server prepares a model.
+    if (!ownerChange.tryHold()) throw NextProcessingFailure.conflict;
+    try {
+      return await _processing(
+        '/activate',
+        body: body,
+        writes: true,
+        profileBound: true,
+        // The paired router allows preparation of a local provider for up to 700 seconds.
+        timeout: const Duration(seconds: 720),
+      );
+    } finally {
+      ownerChange.release();
+    }
+  }
 
   Future<Map<String, dynamic>> requestProcessingDraft(
     NextDraftOperation operation,
@@ -581,20 +609,32 @@ class PairedLibrary {
     try {
       final payload = body == null ? null : Uint8List.fromList(utf8.encode(jsonEncode(body)));
       if (payload != null && payload.length > payloadLimit) throw NextProcessingFailure.invalid;
+      NextProcessingFailure failureFor(int status) => switch (status) {
+        404 when profileBound => NextProcessingFailure.conflict,
+        404 || 405 || 501 => NextProcessingFailure.unsupported,
+        409 => NextProcessingFailure.conflict,
+        400 || 403 || 413 || 422 => NextProcessingFailure.invalid,
+        _ => writes ? NextProcessingFailure.indeterminate : NextProcessingFailure.unavailable,
+      };
       final data = await _request(
         '/v1/local/processing$suffix',
-        (response) => _json(response, 2 * 1024 * 1024),
+        (response) async {
+          if (response.statusCode == 409) {
+            // Map only a known diagnostic. Never display the server's free-form error.
+            final error = await _json(response, 4096).catchError((Object _) => null);
+            if (error is Map && error['code'] == 'embedded_diarization') {
+              throw NextProcessingFailure.embeddedDiarization;
+            }
+          }
+          if (response.statusCode != 200) throw failureFor(response.statusCode);
+          return _json(response, 2 * 1024 * 1024);
+        },
         body: payload,
         bodyType: ContentType.json,
         method: method,
         overallTimeout: timeout,
-        statusFailure: (status) => switch (status) {
-          404 when profileBound => NextProcessingFailure.conflict,
-          404 || 405 || 501 => NextProcessingFailure.unsupported,
-          409 => NextProcessingFailure.conflict,
-          400 || 403 || 413 || 422 => NextProcessingFailure.invalid,
-          _ => writes ? NextProcessingFailure.indeterminate : NextProcessingFailure.unavailable,
-        },
+        statusFailure: failureFor,
+        readHttpErrors: suffix == '/activate',
       );
       if (_closed) throw NextProcessingFailure.unauthorized;
       if (data is! Map<String, dynamic>) throw LibraryFailure.malformed;

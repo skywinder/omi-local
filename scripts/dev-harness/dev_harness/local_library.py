@@ -597,7 +597,10 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
                 else:
                     self.send_json(controls.dispatch(self.command, self.path, body))
             except SettingsError as error:
-                self.send_json({'error': str(error), **({'field': error.field} if error.field else {})}, error.status)
+                result = {'error': str(error), **({'field': error.field} if error.field else {})}
+                if phone and error.diagnostic_code == 'embedded_diarization':
+                    result['code'] = error.diagnostic_code
+                self.send_json(result, error.status)
             except ActivationIndeterminate:
                 self.send_json({'error': 'Live STT change unconfirmed. Refresh settings and check server status.',
                                 'outcome': 'indeterminate'}, 503)
