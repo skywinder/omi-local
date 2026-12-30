@@ -7,7 +7,7 @@ import os
 import sqlite3
 import struct
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -85,11 +85,22 @@ def _content_hash(passages):
     return digest.hexdigest()
 
 
+@contextmanager
+def _writer_lock(path: Path):
+    with os.fdopen(os.open(path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR, 0o600), 'r+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            # A concurrent fork can hold a duplicate until exec. Closing our
+            # descriptor alone can leave a finished refresh blocking its successor.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def rebuild(path, owner: str, sources: Iterable[Source], encoder: Encoder) -> dict:
     """Reconcile a complete inventory. Partial reads leave the last index usable."""
     path = Path(path)
-    with os.fdopen(os.open(path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR, 0o600), 'r+b') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with _writer_lock(path):
         fd, filename = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
         os.close(fd)
         stage = Path(filename)

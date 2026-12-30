@@ -1,5 +1,7 @@
+import fcntl
 import io
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -84,6 +86,37 @@ def test_incomplete_inventory_keeps_previous_snapshot(tmp_path):
     empty = [partial[0], {'complete': 0}]
     assert rebuild(path, 'paired', sources(stream(empty), 'paired'), model)['passages'] == 0
     assert search(path, 'paired', 'train booking', model) == []
+
+
+def test_failed_refresh_releases_writer_lock_even_if_exporter_inherits_descriptor(tmp_path, monkeypatch):
+    path = tmp_path / 'semantic.sqlite'
+    model = Encoder()
+    inherited = None
+    flock = fcntl.flock
+
+    def duplicate_on_lock(file, operation):
+        nonlocal inherited
+        flock(file, operation)
+        if inherited is None and operation & fcntl.LOCK_EX:
+            # Model another thread forking an exporter just before this writer closes.
+            inherited = os.dup(file.fileno())
+
+    def failed_inventory():
+        yield Source('temporary', 'v1', [(0, 'test')])
+        with pytest.raises(BlockingIOError):
+            rebuild(path, 'paired', [], model)
+        raise ValueError('exporter failed')
+
+    monkeypatch.setattr(fcntl, 'flock', duplicate_on_lock)
+    try:
+        with pytest.raises(ValueError, match='exporter failed'):
+            rebuild(path, 'paired', failed_inventory(), model)
+        assert inherited is not None
+        assert not path.exists()
+        assert rebuild(path, 'paired', [], model)['sources'] == 0
+    finally:
+        if inherited is not None:
+            os.close(inherited)
 
 
 def test_refresh_uses_local_socket_and_holds_footer_until_export_success(tmp_path):
