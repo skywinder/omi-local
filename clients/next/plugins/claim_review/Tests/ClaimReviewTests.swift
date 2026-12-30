@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 // All waits are released by the test, never by a service, clock or device.
 private actor Gate {
@@ -111,8 +112,22 @@ enum ClaimReviewTests {
     precondition(ClaimWire.decode(reply, expected: id) == session.cards.first)
     precondition(ClaimWire.decode(reply, expected: UUID()) == nil)
     precondition(ClaimWire.decode([ClaimWire.result: Data(count: 8193)], expected: id) == nil)
+    let reader = ClaimWatchReader()
+    reader.open(id) { message, deliver in deliver(session.reply(to: message, peer: peer)) }
+    precondition(reader.state == .showing(session.cards[0]))
+    reader.open(id) { _, deliver in deliver(nil) }
+    precondition(reader.state == .unreachable)
+    var delayed: ClaimWatchReader.Reply?
+    reader.open(id) { _, deliver in delayed = deliver }
+    reader.close()
+    delayed?(reply)
+    precondition(reader.state == .idle)
+    reader.open(UUID()) { _, deliver in deliver(reply) }
+    precondition(reader.state == .unavailable)
     session.allowWatch(nil)
     precondition(session.reply(to: request, peer: peer).isEmpty)
+    reader.open(id) { message, deliver in deliver(session.reply(to: message, peer: peer)) }
+    precondition(reader.state == .unavailable)
     await session.receive(snapshot(feed, 2, []))
     precondition(session.card(id) != nil)
     await session.receive(snapshot(feed, 4, rows))
@@ -139,8 +154,9 @@ enum ClaimReviewTests {
     }
     await session.receive(snapshot(feed, 10, [row(10, "В зале 25 мест.")]))
     precondition(session.cards.count == 1 && session.cards[0].earlier == reference)
-    precondition(session.cards[0].earlier.location(.ru) == "Пример · § 2")
-    precondition(session.cards[0].current.location(.en) == "00:00:10")
+    precondition(session.cards[0].earlier.location == "Пример · § 2")
+    precondition(session.cards[0].current.location == "00:10")
+    precondition(ClaimQuote(text: dayA, source: .live(milliseconds: 3_661_000)).location == "01:01:01")
     let unavailable = AppleClaimModel()
     precondition(!AppleClaimModel.available) // macOS test binary has no model access.
     do {
@@ -255,6 +271,26 @@ enum ClaimReviewTests {
     precondition(session.alerts == .failed && session.cards.count == 1)
   }
 
+  private static func bursts() async {
+    let sink = Alerts()
+    let session = ClaimReviewSession(sink: sink, now: { Date(timeIntervalSince1970: 100) })
+    session.configure(NumberClaimModel())
+    await session.setNotifications(true)
+    let feed = session.feed!
+    for revision in 1...100 {
+      let update = "The hall seats \(revision + 100) people."
+      await session.receive(snapshot(feed, revision, [row(1, first), row(2, update)]))
+      precondition(session.cards.count == 1 && session.cards.first?.current.text == update)
+    }
+    precondition(sink.posts.count == 1 && sink.delivered.isEmpty)
+    let rows = (1...16).map { row($0, "The hall seats \($0) people.") }
+    await session.receive(snapshot(feed, 101, rows))
+    precondition(session.cards.count == 6 && session.cards.first?.currentTerm == "16")
+    await session.receive(snapshot(feed, 102, [row(1, first), row(2, first)]))
+    precondition(session.cards.isEmpty && sink.posts.count == 1)
+    session.configure(nil)
+  }
+
   private static func bridgeBounds() {
     let token = UUID()
     func parse(_ lines: [Row], revision: Any = 1) -> ClaimSnapshot? {
@@ -268,12 +304,39 @@ enum ClaimReviewTests {
     precondition(parse((1...17).map { row($0, first) }) == nil)
   }
 
+  private static func systemRequests() {
+    let other = UNNotificationCategory(identifier: "task", actions: [], intentIdentifiers: [], options: [])
+    let categories = ClaimNotification.mergeCategories([other])
+    precondition(categories.contains(other) && ClaimNotification.mergeCategories(categories).count == 3)
+    for language in [ClaimLanguage.en, .ru] {
+      let id = UUID()
+      let request = ClaimNotification.request(id, language: language)
+      let content = request.content
+      precondition(content.title == language.title && content.body == language.alert)
+      precondition(content.userInfo.count == 1 && content.userInfo[ClaimWire.key] as? String == id.uuidString)
+      precondition(request.trigger == nil && request.identifier == ClaimWire.identifier(id))
+      let category = categories.first { $0.identifier == content.categoryIdentifier }!
+      precondition(category.actions.count == 1 && category.actions[0].title == language.review)
+      precondition(category.actions[0].options.contains([.foreground, .authenticationRequired]))
+      precondition(ClaimNotification.opened(request, action: ClaimWire.open) == id)
+      precondition(ClaimNotification.opened(request, action: UNNotificationDefaultActionIdentifier) == id)
+      precondition(ClaimNotification.opened(request, action: UNNotificationDismissActionIdentifier) == nil)
+      let unrelated = UNMutableNotificationContent()
+      unrelated.categoryIdentifier = "task"
+      unrelated.userInfo = content.userInfo
+      let task = UNNotificationRequest(identifier: "task", content: unrelated, trigger: nil)
+      precondition(ClaimNotification.opened(task, action: UNNotificationDefaultActionIdentifier) == nil)
+    }
+  }
+
   static func main() async throws {
     bridgeBounds()
+    systemRequests()
     verifyEvidence()
     try await referencesAndNoise()
     await optInAndWatch()
     await deduplicationAndRetraction()
+    await bursts()
     await races()
     print("Claim review synthetic tests passed")
   }

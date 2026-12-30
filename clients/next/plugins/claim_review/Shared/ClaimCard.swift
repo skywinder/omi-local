@@ -50,11 +50,12 @@ struct ClaimQuote: Hashable, Codable, Sendable {
       value.rangeOfCharacter(from: CharacterSet(charactersIn: "\u{202a}"..."\u{202e}")) == nil
   }
 
-  func location(_ language: ClaimLanguage) -> String {
+  var location: String {
     switch source {
     case .reference(let label): return label
     case .live(let milliseconds):
       let seconds = milliseconds / 1000
+      if seconds < 3600 { return String(format: "%02d:%02d", seconds / 60, seconds % 60) }
       return String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
   }

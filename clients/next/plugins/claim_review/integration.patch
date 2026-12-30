@@ -1,0 +1,207 @@
+diff --git a/clients/next/prepare.py b/clients/next/prepare.py
+--- a/clients/next/prepare.py
++++ b/clients/next/prepare.py
+@@ -60,6 +60,9 @@
+         extract(args.repository.resolve(), build, 'app/ios')
+         subprocess.run([sys.executable, HERE / 'ios_prepare.py', app], check=True)
+     shutil.copytree(HERE / 'overlay', app, dirs_exist_ok=True)
++    review = HERE / 'plugins/claim_review'
++    shutil.copy2(review / 'Flutter/claim_review.dart', app / 'lib/local_next')
++    shutil.copy2(review / 'Tests/claim_review_test.dart', app / 'test/local_next')
+     # Share the interface language preference and English default with the Local client.
+     locale_provider = Path('lib/providers/locale_provider.dart')
+     shutil.copy2(ROOT / 'app' / locale_provider, app / locale_provider)
+diff --git a/clients/next/ios_prepare.py b/clients/next/ios_prepare.py
+--- a/clients/next/ios_prepare.py
++++ b/clients/next/ios_prepare.py
+@@ -15,7 +15,10 @@
+ NAME = 'Omi Next'
+ WATCH_TARGET = 'OmiWatch'
+ WATCH_BUNDLE = BUNDLE + '.watchkitapp'
+-PHONE_SOURCES = ('NextCV1.swift', 'WatchMemo.swift', 'WatchInbox.swift', 'NextWatch.swift')
++REVIEW = HERE / 'plugins/claim_review'
++REVIEW_SHARED = sorted((REVIEW / 'Shared').glob('*.swift'))
++REVIEW_PHONE = {p.name: p for p in [*REVIEW_SHARED, *sorted((REVIEW / 'Phone').glob('*.swift'))]}
++PHONE_SOURCES = ('NextCV1.swift', 'WatchMemo.swift', 'WatchInbox.swift', 'NextWatch.swift', *REVIEW_PHONE)
+ ICON = 'NextAppIcon'
+ CONFIGS = {'Debug-dev', 'Profile-dev', 'Release-dev'}
+
+@@ -172,6 +175,8 @@
+     if sources.exists():
+         shutil.rmtree(sources)
+     shutil.copytree(HERE / 'watch', sources)
++    for source in [*REVIEW_SHARED, *(REVIEW / 'Watch').glob('*.swift')]:
++        shutil.copy2(source, sources)
+     shutil.copyfile(HERE / 'ios/WatchMemo.swift', sources / 'WatchMemo.swift')
+     assets = sources / 'Assets.xcassets'
+     icons = assets / f'{ICON}.appiconset'
+@@ -245,7 +250,7 @@
+                                          (HERE / 'ios/CV1Protocol.swift').read_text() + '\n' + swift_cv1_uuids(app))
+     shutil.copyfile(HERE / 'ios' / 'Podfile', ios / 'Podfile')
+     for name in PHONE_SOURCES[1:]:
+-        shutil.copyfile(HERE / 'ios' / name, runner / name)
++        shutil.copyfile(REVIEW_PHONE.get(name, HERE / 'ios' / name), runner / name)
+     prepare_watch(ios)
+     # Runner embeds OmiWatch through the explicit target dependency.
+     for scheme in (ios / 'Runner.xcodeproj' / 'xcshareddata' / 'xcschemes').glob('*.xcscheme'):
+diff --git a/clients/next/ios/AppDelegate.swift b/clients/next/ios/AppDelegate.swift
+--- a/clients/next/ios/AppDelegate.swift
++++ b/clients/next/ios/AppDelegate.swift
+@@ -47,6 +47,7 @@
+
+   override func application(_ application: UIApplication,
+                             didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
++    UNUserNotificationCenter.current().delegate = reminders
+     NextWatch.shared.activate()
+     if let restored = launchOptions?[.bluetoothCentrals] as? [String], restored.contains(NextCV1.restorationID) {
+       NextCV1.shared.resumeSavedLink()
+@@ -58,6 +59,17 @@
+     let registry = engineBridge.pluginRegistry
+     if let registrar = registry.registrar(forPlugin: "OmiLocalNextWatch") {
+       NextWatch.shared.attach(registrar.messenger())
++    }
++    if let registrar = registry.registrar(forPlugin: "OmiNextClaimReview") {
++      let review = ClaimReviewPhone.shared
++      if review.sendSubscription != nil { review.unbind() }
++      let channel = FlutterMethodChannel(name: "org.omilocal.next/claim-review", binaryMessenger: registrar.messenger())
++      review.sendSubscription = { binding, feed in
++        channel.invokeMethod("subscription", arguments: ["binding": binding, "feed": feed ?? ""])
++      }
++      channel.setMethodCallHandler { call, reply in
++        DispatchQueue.main.async { reply(review.handle(call.method, arguments: call.arguments)) }
++      }
+     }
+     if let registrar = registry.registrar(forPlugin: "OmiLocalNextTaskReminders") {
+       reminders.attach(registrar.messenger())
+@@ -221,6 +233,14 @@
+     }
+   }
+
++  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
++                              withCompletionHandler completion: @escaping () -> Void) {
++    if let id = ClaimNotification.opened(response.notification.request, action: response.actionIdentifier) {
++      DispatchQueue.main.async { ClaimReviewPhone.shared.open(id) }
++    }
++    completion()
++  }
++
+   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                               withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+     completion([.banner, .sound])
+diff --git a/clients/next/ios/NextWatch.swift b/clients/next/ios/NextWatch.swift
+--- a/clients/next/ios/NextWatch.swift
++++ b/clients/next/ios/NextWatch.swift
+@@ -150,6 +150,12 @@
+     changed()
+   }
+
++  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
++               replyHandler: @escaping ([String: Any]) -> Void) {
++    if ClaimReviewPhone.handleWatchMessage(message, from: session, reply: replyHandler) { return }
++    replyHandler([:])
++  }
++
+   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+     guard let key = userInfo["request"] as? String, let id = UUID(uuidString: key) else { return }
+     queue.async {
+diff --git a/clients/next/watch/OmiWatch.swift b/clients/next/watch/OmiWatch.swift
+--- a/clients/next/watch/OmiWatch.swift
++++ b/clients/next/watch/OmiWatch.swift
+@@ -27,9 +27,12 @@
+   @StateObject private var recorder = WatchRecorder()
+   @Environment(\.scenePhase) private var scenePhase
+
++  init() { ClaimReviewWatch.install() }
++
+   var body: some Scene {
+     WindowGroup {
+       RecorderHome()
++        .modifier(ClaimWatchSheet())
+         .environmentObject(link)
+         .environmentObject(recorder)
+         .tint(accent)
+diff --git a/clients/next/overlay/lib/local_next/local_next_app.dart b/clients/next/overlay/lib/local_next/local_next_app.dart
+--- a/clients/next/overlay/lib/local_next/local_next_app.dart
++++ b/clients/next/overlay/lib/local_next/local_next_app.dart
+@@ -26,6 +26,7 @@
+ import 'recording_edit.dart';
+ import 'archive_search_page.dart';
+ import 'capture_panel.dart';
++import 'claim_review.dart';
+ import 'cv1_capture.dart';
+ import 'device_diagnostics_page.dart';
+ import 'home_shortcuts.dart';
+@@ -165,7 +166,7 @@
+   );
+ }
+
+-enum _ArchiveAction { watch, voiceIndex, voices, refresh, offline, folders, select, about }
++enum _ArchiveAction { review, watch, voiceIndex, voices, refresh, offline, folders, select, about }
+
+ enum _ArchiveSelectionActivity { move, classify }
+
+@@ -390,10 +391,25 @@
+     _attach();
+   }
+
++  final _claims = NextClaimReview();
+   NextCaptureInputs? _inputs;
++
++  Future<void> _openClaims() async {
++    final preview = _inputs?.preview;
++    if (preview == null) return;
++    final language = Localizations.localeOf(context).languageCode;
++    final shown = await _claims.settings(preview, language);
++    if (!shown && mounted) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text(language == 'ru' ? 'Проверка недоступна' : 'Claim review is unavailable')),
++      );
++    }
++  }
++
+   bool _shortcutQueued = false;
+
+   void _bindInputs(NextCaptureInputs next) {
++    if (!identical(_inputs?.preview, next.preview)) _claims.close();
+     _inputs?.cv1.removeListener(_queueShortcuts);
+     setState(() => _inputs = next);
+     next.cv1.addListener(_queueShortcuts);
+@@ -459,6 +475,7 @@
+   void didUpdateWidget(LocalNextLibraryPage oldWidget) {
+     super.didUpdateWidget(oldWidget);
+     if (oldWidget.library != widget.library) {
++      _claims.close();
+       _inputs?.cv1.removeListener(_queueShortcuts);
+       _inputs = null;
+       _panel = GlobalKey<NextCapturePanelState>();
+@@ -474,6 +491,7 @@
+   void dispose() {
+     WidgetsBinding.instance.removeObserver(this);
+     _heartbeat?.cancel();
++    _claims.close();
+     widget.shortcuts?.removeListener(_queueShortcuts);
+     _inputs?.cv1.removeListener(_queueShortcuts);
+     widget.shortcuts?.publish('', {});
+@@ -622,6 +640,8 @@
+             tooltip: l.moreOptions,
+             onSelected: (action) {
+               switch (action) {
++                case _ArchiveAction.review:
++                  unawaited(_openClaims());
+                 case _ArchiveAction.watch:
+                   widget.openWatch?.call();
+                 case _ArchiveAction.voiceIndex:
+@@ -641,6 +661,13 @@
+               }
+             },
+             itemBuilder: (context) => [
++              if (Platform.isIOS && _inputs?.preview != null)
++                PopupMenuItem(
++                  value: _ArchiveAction.review,
++                  child: Text(
++                    Localizations.localeOf(context).languageCode == 'ru' ? 'Проверка утверждений' : 'Claim review',
++                  ),
++                ),
+               if (widget.openWatch != null)
+                 const PopupMenuItem(value: _ArchiveAction.watch, child: Text('Apple Watch')),
+               PopupMenuItem(value: _ArchiveAction.refresh, enabled: !archive.busy, child: Text(l.refresh)),

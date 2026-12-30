@@ -126,7 +126,10 @@ final class ClaimReviewSession: ObservableObject {
       let context = Array(sources.prefix(6)) + references
       guard !context.isEmpty else { continue }
 
-      let task = Task { try await model.compare(line.quote.text, with: context.map(\.text)) }
+      let task = Task {
+        try Task.checkCancellation()
+        return try await model.compare(line.quote.text, with: context.map(\.text))
+      }
       operation = task
       defer { if self.feed == feed { operation = nil } }
       let deadline = Task {
