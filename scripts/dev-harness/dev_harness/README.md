@@ -24,6 +24,9 @@ The provider settings subsystem uses these boundaries:
 - `local_provider_relay` owns external Live connections. Backend only sees
   loopback; a cross-process session gate covers activation and EOF drain.
 - `local_library` projects recording artifacts and serves browser assets.
+  Each scan rechecks file identities and keeps up to 16 MiB of source JSON
+  (manifests, capture metadata and transcripts) as parsed objects in memory.
+  Queue state, processing updates, publication history and paired edits stay live.
   `local_library_runtime` observes current processing without retaining drafts
   in diagnostic history. Settings and transcript endpoints have different data
   contracts; credentials never appear in either response.
