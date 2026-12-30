@@ -143,8 +143,9 @@ struct WatchLibrary {
     return (entries.sorted { $0.memo.startedMS > $1.memo.startedMS }, damaged)
   }
 
-  func request(_ id: UUID) throws -> Entry {
+  func request(_ id: UUID, retryTransfer: Bool = false) throws -> Entry {
     var current = try entry(id)
+    if retryTransfer && current.receipt?.stored == false { current.receipt = nil }
     current.requested = true
     try MemoFiles.write(current, to: manifest(id))
     return current

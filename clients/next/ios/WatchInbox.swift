@@ -94,11 +94,17 @@ struct WatchInbox {
   func receive(_ incoming: URL, memo: WatchMemo, peer: UUID) throws -> Item {
     try memo.validate()
     let destination = folder(memo.id)
+    var repair: Item?
     if MemoFiles.files.fileExists(atPath: destination.path) {
       let old = try item(memo.id)
       guard old.memo == memo, old.peer == peer else { throw MemoError.conflict }
-      if !old.stored { try memo.verify(audio(old)) }
-      return old
+      if old.stored { return old }
+      do {
+        try memo.verify(audio(old))
+        return old
+      } catch {
+        repair = old
+      }
     }
     let staging = root.appendingPathComponent(".incoming-" + memo.key, isDirectory: true)
     if MemoFiles.files.fileExists(atPath: staging.path) { try MemoFiles.files.removeItem(at: staging) }
@@ -110,6 +116,12 @@ struct WatchInbox {
                                       ofItemAtPath: file.path)
     try memo.verify(file)
     try MemoFiles.sync(file)
+    if let repair {
+      // Replace only the WAV atomically. The original pairing and upload
+      // cursor stay in the manifest even if the app exits during repair.
+      guard rename(file.path, audio(repair).path) == 0 else { throw MemoError.notSaved }
+      return repair
+    }
     let value = Item(memo: memo, peer: peer, owner: try settings().autoOwner)
     try MemoFiles.write(value, to: manifest(staging))
     try MemoFiles.files.moveItem(at: staging, to: destination)
@@ -156,6 +168,7 @@ struct WatchInbox {
 
   func receipt(_ item: Item, peer: UUID) throws -> MemoReceipt {
     guard item.peer == peer else { throw MemoError.conflict }
+    if !item.stored { try item.memo.verify(audio(item)) }
     var transcript: String?
     if !item.removed, item.resultID != nil, try settings().sendText {
       transcript = try String(contentsOf: text(item), encoding: .utf8)

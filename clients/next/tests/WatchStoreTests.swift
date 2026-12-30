@@ -110,6 +110,27 @@ enum WatchStoreTests {
     let pending = try restart.retains(a)
     let progress = try restart.item(memo.id)
     precondition(pending && progress.nextPart == 1)
+    // A status request can arrive long after the initial WCSession transfer.
+    // A matching manifest alone must never authorize deleting the original.
+    for missing in [false, true] {
+      let url = restart.audio(progress)
+      if missing { try files.removeItem(at: url) } else { try bad.write(to: url) }
+      expectFailure { try restart.receipt(restart.item(memo.id), peer: peer) }
+      let retry = try watch.request(memo.id, retryTransfer: true)
+      precondition(retry.pending)
+      expectFailure { try watch.removeLocalCopy(memo.id) }
+      try bad.write(to: file)
+      expectFailure { try restart.receive(file, memo: memo, peer: peer) }
+      expectFailure { try restart.receipt(restart.item(memo.id), peer: peer) }
+      try repaired.write(to: file)
+      expectFailure { try restart.receive(file, memo: memo, peer: UUID()) }
+      _ = try restart.receive(file, memo: memo, peer: peer)
+      let restored = try restart.item(memo.id)
+      let custody = try restart.receipt(restored, peer: peer)
+      precondition(restored.nextPart == 1 && restored.owner == a && custody.matches(memo) && !custody.stored)
+      try memo.verify(url)
+      _ = try watch.apply(custody)
+    }
     let last = try restart.acknowledge(memo.id, owner: a, index: 1)
     precondition(!last.stored)
     expectFailure { try restart.removeLocalCopy(memo.id) }
@@ -129,6 +150,8 @@ enum WatchStoreTests {
     preview.text = String(repeating: "a", count: 4001)
     expectFailure { try watch.apply(preview) }
     _ = try watch.apply(receipt)
+    let savedRetry = try watch.request(memo.id, retryTransfer: true)
+    precondition(savedRetry.receipt == receipt && !savedRetry.pending)
     let after = try watch.apply(ack)
     precondition(after.receipt == receipt)
     try restart.configure(autoOwner: b, sendText: false)
@@ -137,6 +160,8 @@ enum WatchStoreTests {
     try restart.removeLocalCopy(memo.id)
     let tombstone = try restart.receive(file, memo: memo, peer: peer)
     precondition(tombstone.removed && tombstone.stored && tombstone.owner == a)
+    let saved = try restart.receipt(tombstone, peer: peer)
+    precondition(saved.stored && saved.matches(memo))
     // Simulate an interruption between the tombstone and unlink.
     try repaired.write(to: restart.audio(tombstone))
     let deleted = try restart.inventory()

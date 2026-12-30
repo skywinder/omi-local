@@ -341,6 +341,10 @@ private struct MemoDetail: View {
               else if entry.pending { Text("Retry transfer") }
               else { Text("Send to iPhone") }
             }.disabled(link.sending.contains(id))
+            if entry.receipt?.stored == false {
+              Button("Retry transfer") { link.request(id, retryTransfer: true) }
+                .disabled(link.sending.contains(id))
+            }
           }
           if let stats = entry.stats {
             Divider()
