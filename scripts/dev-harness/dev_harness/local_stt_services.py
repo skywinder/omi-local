@@ -350,10 +350,19 @@ def _legacy_drain_idle(cfg, status, drained=None):
 def _attach_relay(cfg, registry):
     """Restart a legacy listener on the old selection, before publishing any change."""
     from . import cli
+    from .local_provider_relay import upstream, url
     restart_cfg = cli.backend_restart_config(cfg)
     record = cli._service_record(cfg, 'backend')
     if record is None:
         raise ServiceError('Owned backend is unavailable')
+    direct = record.get('local_live_preview_url')
+    if direct is not None and direct != url(cfg):
+        # An older draft save could omit an explicit live-preview.json URL.
+        # Attaching a relay with that incomplete selection would turn Live off
+        # even when a concurrent recording subsequently prevents Apply.
+        active = registry.snapshot('live')
+        if direct != (upstream(active, cfg)[0] if active else ''):
+            raise ServiceError('The direct Live address does not match the saved selection. Check the active server settings.')
     with registry.publication():
         try:
             cli._stop_single_service(cfg, record)

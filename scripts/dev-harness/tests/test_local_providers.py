@@ -664,12 +664,16 @@ def test_capture_registration_after_idle_snapshot_prevents_publication(cfg, monk
     assert phone_request(cfg, '/activate', payload=change)[0] == 200
 
 
-def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_verified(cfg, monkeypatch):
+@pytest.mark.parametrize('direct', [None, 'ws://127.0.0.1:18094/asr', 'ws://127.0.0.1:18090/asr'])
+def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_verified(cfg, monkeypatch, direct):
     from dev_harness import cli, local_provider_relay, local_stt_services as services
 
     cfg.local_transport = 'ngrok'
     cfg.provider_mode = 'offline'
-    (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
+    if direct:
+        (cfg.layout.state_root / 'live-preview.json').write_text(json.dumps({'enabled': True, 'url': direct}))
+    else:
+        (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
     registry = Registry(cfg)
     saved = registry.save({'revision': 0, 'profile': {
         'stage': 'live', 'kind': 'external', 'name': 'Remote', 'settings': {'url': 'wss://new.example/asr'}}})
@@ -682,8 +686,11 @@ def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_
     monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
     monkeypatch.setattr(services, 'start_configured', lambda *args, **kwargs: None)
     monkeypatch.setattr(local_provider_relay, 'probe', probe)
-    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123})
+    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123, 'local_live_preview_url': direct or ''})
     monkeypatch.setattr(cli, '_start_app_services', lambda *a, **kw: started.append(True))
+    if direct:
+        assert saved['effective']['live']['kind'] == 'external'
+        assert saved['effective']['live']['settings'] == {'url': direct}
 
     with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
         def stop(*args):
@@ -696,7 +703,11 @@ def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_
                 # the HTTP response confirming relay readiness is still pending.
                 fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 with local_provider_relay.session_gate(cfg):
-                    assert registry.snapshot('live') is None
+                    old = registry.snapshot('live')
+                    if direct:
+                        assert local_provider_relay.upstream(old, cfg)[0] == direct
+                    else:
+                        assert old is None
             return {'capture': {'state': 'idle'}, 'live_transcript': {'configurable': bool(started)}}
 
         monkeypatch.setattr(cli, '_stop_single_service', stop)
@@ -706,6 +717,26 @@ def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_
     monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
     assert phone_request(cfg, '/activate', payload=change)[0] == 200
     assert registry.snapshot('live')['id'] == change['id'] and started == [True]
+
+
+def test_direct_backend_with_unrepresented_live_address_is_not_detached(cfg, monkeypatch):
+    from dev_harness import cli, local_stt_services as services
+
+    cfg.local_transport = 'ngrok'
+    cfg.provider_mode = 'offline'
+    # Older registries may already have lost the explicit preview during a draft save.
+    (cfg.layout.state_root / 'live-preview.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    address = 'ws://127.0.0.1:18094/asr'
+    (cfg.layout.state_root / 'live-preview.json').write_text(json.dumps({'enabled': True, 'url': address}))
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {}})
+    monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
+    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123, 'local_live_preview_url': address})
+    monkeypatch.setattr(cli, '_stop_single_service', lambda *_: pytest.fail('direct listener still in use'))
+    with pytest.raises(services.ServiceError, match='direct'):
+        registry.activate({'revision': 1, 'stage': 'live', 'id': None})
+    assert registry.read() == saved
 
 
 def test_paired_activation_pins_publication_and_rollback_but_not_preparation(cfg):

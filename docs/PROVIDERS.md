@@ -362,7 +362,9 @@ The harness relay listens only on loopback, at backend port + 4. It pins one
 profile for the whole session, including stream completion. The backend continues
 using loopback and does not receive external server keys. The first Live
 activation attaches the relay by restarting only the stack-owned backend while
-idle. The replacement still serves the previous selection while the harness
+idle. A direct listener configured in `live-preview.json` is imported as the
+current external profile. If an older registry does not match the running
+listener, the harness refuses to disconnect it. The replacement still serves the previous selection while the harness
 waits for startup confirmation. A new recording can register during that wait
 and prevent the switch. Later switches and disabling Live require neither a backend restart nor a
 new iPhone build. Existing local live diarization is preserved through the same relay.

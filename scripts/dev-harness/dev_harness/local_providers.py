@@ -293,10 +293,15 @@ class Registry:
             address = f'ws://127.0.0.1:{local_live.port(self.cfg)}/asr'
             default_url = not preview.get('url') or (
                 not (self.root / 'live-preview.json').exists() and preview['url'] == address)
-            if preview['enabled'] and default_url:
-                snapshot = {'id': 'local-parakeet-live', 'name': 'Parakeet on this Mac', 'stage': 'live',
-                            'kind': 'parakeet-local',
-                            'settings': {'url': address}}
+            if preview['enabled']:
+                # An explicitly configured preview is a direct listener, even
+                # when its port happens to match the managed Parakeet default.
+                if default_url:
+                    snapshot = {'id': 'local-parakeet-live', 'name': 'Parakeet on this Mac', 'stage': 'live',
+                                'kind': 'parakeet-local', 'settings': {'url': address}}
+                else:
+                    snapshot = {'id': 'current-live', 'name': 'Current Live STT', 'stage': 'live',
+                                'kind': 'external', 'settings': {'url': preview['url']}}
                 state['profiles'].append(snapshot)
                 state['effective']['live'] = deepcopy(snapshot)
         return state
