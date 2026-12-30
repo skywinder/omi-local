@@ -139,9 +139,9 @@ final class NextWatch: NSObject, WCSessionDelegate {
     return id
   }
 
-  private func respond(_ item: WatchInbox.Item, inbox: WatchInbox) {
+  private func respond(_ item: WatchInbox.Item, inbox: WatchInbox, retry: String? = nil) {
     guard let session = active, let current = try? peer(session),
-          let receipt = try? inbox.receipt(item, peer: current),
+          let receipt = try? inbox.receipt(item, peer: current, retryID: retry.flatMap(UUID.init(uuidString:))),
           let data = try? JSONEncoder().encode(receipt),
           !session.outstandingUserInfoTransfers.contains(where: { ($0.userInfo["receipt"] as? Data) == data })
     else { return }
@@ -232,7 +232,7 @@ final class NextWatch: NSObject, WCSessionDelegate {
         let inbox = WatchInbox(root: try MemoFiles.root())
         let item = try inbox.receive(file.fileURL, memo: memo, peer: peer(session))
         receiveIssue = false
-        respond(item, inbox: inbox)
+        respond(item, inbox: inbox, retry: file.metadata?["retry"] as? String)
       } catch {
         // No receipt on failure. The watch retains the original for retry.
         receiveIssue = true
@@ -246,7 +246,7 @@ final class NextWatch: NSObject, WCSessionDelegate {
     queue.async {
       guard let inbox = try? WatchInbox(root: MemoFiles.root()), let item = try? inbox.item(id),
             userInfo["sha256"] as? String == item.memo.sha256 else { return }
-      self.respond(item, inbox: inbox)
+      self.respond(item, inbox: inbox, retry: userInfo["retry"] as? String)
       self.changed()
     }
   }

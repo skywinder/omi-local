@@ -111,13 +111,15 @@ struct MemoReceipt: Codable, Equatable {
   let id: UUID
   let sha256: String
   let stored: Bool
+  let retryID: UUID?
   var text: String?
   var shortened = false
 
-  init(_ memo: WatchMemo, stored: Bool, transcript: String? = nil) {
+  init(_ memo: WatchMemo, stored: Bool, transcript: String? = nil, retryID: UUID? = nil) {
     id = memo.id
     sha256 = memo.sha256
     self.stored = stored
+    self.retryID = stored ? nil : retryID
     if stored, let transcript, !transcript.isEmpty {
       // Stop at a grapheme boundary even for joined emoji or combining marks.
       var end = transcript.startIndex

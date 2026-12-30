@@ -128,7 +128,9 @@ select to finish an upload or check for text.
 - A transfer error keeps the original. Use **Retry transfer** on the watch
   or refresh the iPhone inbox. If an **On iPhone** recording is missing or
   damaged before server delivery, **Retry transfer** sends the original again
-  and disables watch removal until a new receipt arrives. Repairing the WAV
+  and disables watch removal until the phone confirms that attempt or the
+  server confirms storage. Earlier phone replies cannot unlock removal.
+  Repairing the WAV
   keeps the existing server assignment and upload progress.
   A missing or incorrect server receipt leaves
   the next part queued. On relaunch, the watch attempts to recover complete

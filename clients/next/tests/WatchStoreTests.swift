@@ -79,7 +79,9 @@ enum WatchStoreTests {
     precondition(repaired == wav(pcm, interrupted: false))
     expectFailure { try watch.removeLocalCopy(memo.id) }
     expectFailure { try watch.apply(MemoReceipt(memo, stored: true)) }
-    _ = try watch.request(memo.id)
+    let firstRequest = try watch.request(memo.id)
+    let originalMetadata = try firstRequest.transferMetadata()
+    precondition(firstRequest.statusRequest["retry"] == nil && originalMetadata["retry"] == nil)
     let file = root.appendingPathComponent("file")
     var bad = repaired
     bad[60] ^= 1
@@ -110,6 +112,7 @@ enum WatchStoreTests {
     let pending = try restart.retains(a)
     let progress = try restart.item(memo.id)
     precondition(pending && progress.nextPart == 1)
+    var delayed = ack
     // A status request can arrive long after the initial WCSession transfer.
     // A matching manifest alone must never authorize deleting the original.
     for missing in [false, true] {
@@ -118,18 +121,30 @@ enum WatchStoreTests {
       expectFailure { try restart.receipt(restart.item(memo.id), peer: peer) }
       let retry = try watch.request(memo.id, retryTransfer: true)
       precondition(retry.pending)
+      let reopened = WatchLibrary(root: watch.root)
+      let waiting = try reopened.entry(memo.id)
+      let metadata = try waiting.transferMetadata()
+      let challenge = waiting.statusRequest["retry"].flatMap(UUID.init(uuidString:))
+      precondition(challenge != nil && challenge == retry.retryID && challenge != delayed.retryID)
+      precondition(metadata["retry"] as? String == challenge?.uuidString)
+      expectFailure { try reopened.apply(delayed) }
       expectFailure { try watch.removeLocalCopy(memo.id) }
       try bad.write(to: file)
       expectFailure { try restart.receive(file, memo: memo, peer: peer) }
+      expectFailure { try reopened.apply(ack) }
+      expectFailure { try reopened.removeLocalCopy(memo.id) }
       expectFailure { try restart.receipt(restart.item(memo.id), peer: peer) }
       try repaired.write(to: file)
       expectFailure { try restart.receive(file, memo: memo, peer: UUID()) }
       _ = try restart.receive(file, memo: memo, peer: peer)
       let restored = try restart.item(memo.id)
-      let custody = try restart.receipt(restored, peer: peer)
+      let response = try restart.receipt(restored, peer: peer, retryID: challenge)
+      let custody = try JSONDecoder().decode(MemoReceipt.self, from: JSONEncoder().encode(response))
       precondition(restored.nextPart == 1 && restored.owner == a && custody.matches(memo) && !custody.stored)
       try memo.verify(url)
-      _ = try watch.apply(custody)
+      let accepted = try reopened.apply(custody)
+      precondition(!accepted.pending && accepted.receipt == custody)
+      delayed = custody
     }
     let last = try restart.acknowledge(memo.id, owner: a, index: 1)
     precondition(!last.stored)
@@ -149,6 +164,11 @@ enum WatchStoreTests {
     precondition(visible.count == 16000 / "👩🏽‍💻".utf8.count)
     preview.text = String(repeating: "a", count: 4001)
     expectFailure { try watch.apply(preview) }
+    let awaitingRepair = try watch.request(memo.id, retryTransfer: true)
+    precondition(awaitingRepair.pending)
+    let anotherRetry = try watch.request(memo.id)
+    precondition(anotherRetry.pending && anotherRetry.retryID != awaitingRepair.retryID)
+    expectFailure { try watch.apply(MemoReceipt(memo, stored: false, retryID: awaitingRepair.retryID)) }
     _ = try watch.apply(receipt)
     let savedRetry = try watch.request(memo.id, retryTransfer: true)
     precondition(savedRetry.receipt == receipt && !savedRetry.pending)

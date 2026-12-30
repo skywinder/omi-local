@@ -85,9 +85,22 @@ struct WatchLibrary {
     let memo: WatchMemo
     var requested: Bool
     var receipt: MemoReceipt?
+    var retryID: UUID?
     var stats: WatchSessionStats?
     var id: UUID { memo.id }
     var pending: Bool { requested && receipt == nil }
+
+    var statusRequest: [String: String] {
+      var request = ["request": memo.key, "sha256": memo.sha256]
+      request["retry"] = retryID?.uuidString
+      return request
+    }
+
+    func transferMetadata() throws -> [String: Any] {
+      var metadata: [String: Any] = ["memo": try JSONEncoder().encode(memo)]
+      metadata["retry"] = retryID?.uuidString
+      return metadata
+    }
   }
 
   let root: URL
@@ -145,7 +158,12 @@ struct WatchLibrary {
 
   func request(_ id: UUID, retryTransfer: Bool = false) throws -> Entry {
     var current = try entry(id)
-    if retryTransfer && current.receipt?.stored == false { current.receipt = nil }
+    // Persist the challenge before queuing the file. A status reply issued
+    // before repair may still be in transit, even across a watch restart.
+    if current.pending || (retryTransfer && current.receipt?.stored == false) {
+      current.receipt = nil
+      current.retryID = UUID()
+    }
     current.requested = true
     try MemoFiles.write(current, to: manifest(id))
     return current
@@ -162,6 +180,8 @@ struct WatchLibrary {
       if previous.stored && !receipt.stored { return current }
       if previous.text != nil && receipt.text == nil { return current }
     }
+    guard receipt.stored || current.retryID == receipt.retryID else { throw MemoError.conflict }
+    if receipt.stored { current.retryID = nil }
     current.receipt = receipt
     try MemoFiles.write(current, to: manifest(current.id))
     return current

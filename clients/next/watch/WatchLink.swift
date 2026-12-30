@@ -115,7 +115,7 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
         let entry = try Self.library().request(id, retryTransfer: retryTransfer)
         DispatchQueue.main.async {
           self.put(entry)
-          if entry.receipt != nil { self.askForStatus(entry.memo) } else { self.sync(force: id) }
+          if entry.receipt != nil { self.askForStatus(entry) } else { self.sync(force: id) }
         }
       } catch { self.reportFailure() }
     }
@@ -127,12 +127,13 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
     }
   }
 
-  private func askForStatus(_ memo: WatchMemo) {
+  private func askForStatus(_ entry: WatchLibrary.Entry) {
     guard companion, WCSession.default.activationState == .activated else { return }
     let session = WCSession.default
-    guard !session.outstandingUserInfoTransfers.contains(where: { $0.userInfo["request"] as? String == memo.key })
+    let request = entry.statusRequest
+    guard !session.outstandingUserInfoTransfers.contains(where: { ($0.userInfo as? [String: String]) == request })
     else { return }
-    session.transferUserInfo(["request": memo.key, "sha256": memo.sha256])
+    session.transferUserInfo(request)
   }
 
   func sync(force: UUID? = nil) {
@@ -154,13 +155,13 @@ final class WatchLink: NSObject, WKApplicationDelegate, WCSessionDelegate, Obser
       let last = UserDefaults.standard.double(forKey: memo.key)
       let elapsed = Date().timeIntervalSince1970 - last
       if force != entry.id && elapsed >= 0 && elapsed < 600 {
-        askForStatus(memo)
+        askForStatus(entry)
         scheduleRetry()
         continue
       }
-      guard let data = try? JSONEncoder().encode(memo), let url = try? Self.library().audio(memo.id),
+      guard let metadata = try? entry.transferMetadata(), let url = try? Self.library().audio(memo.id),
             MemoFiles.files.fileExists(atPath: url.path) else { reportFailure(); continue }
-      session.transferFile(url, metadata: ["memo": data])
+      session.transferFile(url, metadata: metadata)
       UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: memo.key)
       sending.insert(memo.id)
     }

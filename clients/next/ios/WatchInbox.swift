@@ -166,14 +166,14 @@ struct WatchInbox {
     return try save(value)
   }
 
-  func receipt(_ item: Item, peer: UUID) throws -> MemoReceipt {
+  func receipt(_ item: Item, peer: UUID, retryID: UUID? = nil) throws -> MemoReceipt {
     guard item.peer == peer else { throw MemoError.conflict }
     if !item.stored { try item.memo.verify(audio(item)) }
     var transcript: String?
     if !item.removed, item.resultID != nil, try settings().sendText {
       transcript = try String(contentsOf: text(item), encoding: .utf8)
     }
-    return MemoReceipt(item.memo, stored: item.stored, transcript: transcript)
+    return MemoReceipt(item.memo, stored: item.stored, transcript: transcript, retryID: retryID)
   }
 
   // Keep a compact tombstone. A delayed WatchConnectivity retry cannot
