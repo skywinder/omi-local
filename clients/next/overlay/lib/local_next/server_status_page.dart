@@ -169,9 +169,9 @@ class _NextServerStatusPanelState extends State<NextServerStatusPanel> with Widg
     // A loaded model name alone cannot identify the profile on pre-revision servers.
     if (entry.configurationRevision == null) {
       if (auto) return null;
-      // On legacy servers wait for the next check after seeing a new registry
-      // revision. A URL can have changed without a change to the card's name.
+      // A delayed probe of a previous Live URL can have a later timestamp and the same name.
       if (active.configurationRevision != null) {
+        if (stage == NextProcessingStage.live) return null;
         final first = _firstReportAt;
         if (first == null || status.stagesCheckedAt?.isAfter(first) != true) return null;
       }

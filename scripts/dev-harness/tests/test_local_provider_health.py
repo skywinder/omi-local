@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dev_harness import local_provider_health as health
-from dev_harness.local_providers import Registry
+from dev_harness.local_providers import Registry, SettingsError
 
 
 @pytest.fixture
@@ -93,6 +93,103 @@ def test_monitor_writes_on_first_tick_then_on_interval(cfg):
     monitor.tick(now=1061)
     assert calls == [1000, 1061]
     assert json.loads(health.path(cfg).read_text())['checked_at'] == 1061
+
+
+def test_delayed_legacy_live_probe_cannot_publish_after_same_name_url_change(cfg, monkeypatch):
+    from utils.local_transcription_status import provider_stages
+
+    root = cfg.layout.state_root
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(root))
+    (root / 'live-stt.json').write_text(json.dumps({
+        'enabled': True, 'provider': 'external', 'url': 'wss://before.example/asr/omi',
+    }))
+    registry = Registry(cfg)
+    original = registry.snapshot('live')
+    assert 'configuration_revision' not in original
+    draft = {**original, 'settings': {'url': 'wss://after.example/asr/omi'}}
+    saved = registry.save({'revision': 0, 'profile': draft})
+    assert registry.snapshot('live') == original
+
+    def probe(_cfg, profile, **_kwargs):
+        if profile['stage'] == 'live':
+            return {'state': 'unavailable' if profile == original else 'ready'}
+        return {'state': 'ready'}
+
+    observations = []
+
+    def collect(_cfg, now):
+        def delayed(config, profile, **kwargs):
+            # Live was already probed when the slower STT check began.
+            if now == 160 and profile['stage'] == 'stt':
+                registry.activate({'revision': saved['revision'], 'stage': 'live', 'id': original['id']},
+                                  prepare=lambda _, publish: publish())
+                observations.append(provider_stages(now=now))
+            return probe(config, profile, **kwargs)
+
+        return health.collect(cfg, probe=delayed, now=now)
+
+    monitor = health.Monitor(cfg, collect=collect)
+    monitor.tick(100)
+    assert provider_stages(now=100)['live']['status'] == 'unavailable'
+    monitor.tick(160)
+    current, = observations
+    assert 'live' not in current and current['stt']['status'] == 'ready'
+    assert 'live' not in json.loads(health.path(cfg).read_text())['stages']
+    assert 'live' not in provider_stages(now=160)
+    monitor.tick(161)  # A superseded observation should retry on the next worker tick.
+    live = provider_stages(now=161)['live']
+    assert live['status'] == 'ready' and live['configuration_revision'] == 1
+    assert 'example' not in health.path(cfg).read_text()
+
+
+def test_live_report_survives_draft_but_cannot_replace_newer_result_after_off_and_return(cfg):
+    registry = Registry(cfg)
+    live = activate(registry, {'stage': 'live', 'kind': 'external', 'name': 'Live',
+                               'settings': {'url': 'wss://first.example/asr'}})
+    first = health.collect(cfg, now=100, probe=lambda *a, **kw: {'state': 'ready'})
+    registry.save({'revision': 2, 'profile': {'name': 'Draft', 'stage': 'live', 'kind': 'external',
+                                              'settings': {'url': 'wss://backup.example/asr'}}})
+    health.write(cfg, first)
+    assert json.loads(health.path(cfg).read_text())['stages']['live']['name'] == 'Live'
+    registry.activate({'stage': 'live', 'revision': 3, 'id': None}, prepare=lambda _, publish: publish())
+    off = health.collect(cfg, now=160, probe=lambda *a, **kw: {'state': 'ready'})
+    health.write(cfg, off)
+    assert json.loads(health.path(cfg).read_text())['stages']['live']['status'] == 'disabled'
+    registry.activate({'stage': 'live', 'revision': 4, 'id': live['id']}, prepare=lambda _, publish: publish())
+    assert registry.snapshot('live')['configuration_revision'] == live['configuration_revision']
+    current = health.collect(cfg, now=220, probe=lambda *a, **kw: {'state': 'unavailable'})
+    health.write(cfg, current)
+    health.write(cfg, off)
+    health.write(cfg, first)
+    assert json.loads(health.path(cfg).read_text()) == current
+
+
+def test_health_publication_and_activation_use_the_same_registry_lock(cfg, monkeypatch):
+    registry = Registry(cfg)
+    live = activate(registry, {'stage': 'live', 'kind': 'external', 'name': 'Live',
+                               'settings': {'url': 'wss://first.example/asr'}})
+    atomic = health.atomic_json
+    observed = []
+
+    def during_write(path, report):
+        with pytest.raises(SettingsError) as conflict:
+            registry.activate({'stage': 'live', 'revision': 2, 'id': None}, prepare=lambda _, publish: publish())
+        observed.append(conflict.value.status)
+        atomic(path, report)
+
+    monkeypatch.setattr(health, 'atomic_json', during_write)
+    health.write(cfg, health.collect(cfg, probe=lambda *a, **kw: {'state': 'ready'}))
+    assert observed == [409] and registry.snapshot('live')['id'] == live['id']
+
+
+def test_busy_registry_defers_monitor_without_stopping_transcription(cfg):
+    registry = Registry(cfg)
+    monitor = health.Monitor(cfg)
+    with registry._edit(0):
+        monitor.tick(100)
+        assert not health.path(cfg).exists()
+    monitor.tick(101)
+    assert json.loads(health.path(cfg).read_text())['checked_at'] == 101
 
 
 def test_probe_errors_do_not_stop_the_worker(cfg):

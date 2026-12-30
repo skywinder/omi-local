@@ -449,6 +449,31 @@ test('a slow manual check does not overwrite an observation received while it wa
   assert.equal(ui.category('summary').querySelector('.provider-health').textContent, 'Unavailable');
 });
 
+test('a newer unversioned observation cannot verify a changed Live address with the same name', async t => {
+  const ui = dom(t), state = serverState();
+  const live = {...providerDefaults('live', 'external'), id: 'imported', name: 'Live'};
+  live.settings.url = 'wss://before.example/asr';
+  state.profiles.push(live);
+  state.active.live = live.id;
+  state.effective.live = structuredClone(live);
+  const settings = mountSettings(ui.root, {request: async () => structuredClone(state)});
+  await settings.show();
+  const status = () => ui.category('live').querySelector('.provider-health').textContent;
+  const report = {status: 'unavailable', name: live.name, kind: live.kind};
+  settings.updateAvailability({stale: false, checked_at: 100, live: report});
+  assert.equal(status(), 'Unavailable');
+  live.settings.url = 'wss://after.example/asr';
+  live.configuration_revision = ++state.revision;
+  state.effective.live = structuredClone(live);
+  await ui.click('Refresh');
+  settings.updateAvailability({stale: false, checked_at: 160, live: report});
+  assert.equal(status(), 'Connection not tested');
+  settings.updateAvailability({stale: false, checked_at: 220, live: {
+    ...report, status: 'ready', configuration_revision: live.configuration_revision,
+  }});
+  assert.equal(status(), 'Available');
+});
+
 test('automatic summary can report the loaded model for the applied revision', async t => {
   const ui = dom(t), state = serverState();
   delete state.profiles[0].settings.model;

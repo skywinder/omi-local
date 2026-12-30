@@ -345,6 +345,7 @@ export function mountSettings(root, {request = settingsRequest, openTemplates} =
     if (!report || report.kind !== profile.kind) return '';
     const versioned = report.configuration_revision != null;
     if (versioned && report.configuration_revision !== profile.configuration_revision) return '';
+    if (profile.stage === 'live' && !versioned && profile.configuration_revision != null) return '';
     const summary = profile.stage === 'summary';
     const automatic = summary && !profile.settings.model;
     if (automatic && !versioned) return '';

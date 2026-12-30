@@ -200,7 +200,12 @@ A managed WhisperLiveKit card allows a metadata GET to its saved listener.
 This operation never launches a host executable. Older servers keep
 the existing editable draft check. A mismatch requires a refresh.
 The background report in `/v1/local/status` includes translation and the
-configuration revision when available. A probe reporting `available` confirms
+configuration revision when available. The worker probes a single applied
+selection outside the registry lock. It checks the applied revision again
+under the lock before replacing the report. Draft saves keep the current
+selection. Applying a Live profile or turning Live off clears its previous
+observation. A superseded probe is retried on the next worker tick.
+A probe reporting `available` confirms
 a response only. `ready` requires positive evidence such as a matching model
 catalogue entry. Reports older than three minutes are stale. Manual checks
 in the web provider list expire after three minutes, when the list is reloaded

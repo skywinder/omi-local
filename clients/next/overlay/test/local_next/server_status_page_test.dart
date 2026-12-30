@@ -179,7 +179,9 @@ void main() {
     final first = DateTime(2026, 1, 1);
     for (final (state, revision, icon, offset) in [
       (LocalStageState.unavailable, null, Icons.help_outline, 0),
-      (LocalStageState.unavailable, null, Icons.error, 60),
+      // A later timestamp can still be a delayed observation of the previous URL.
+      (LocalStageState.unavailable, null, Icons.help_outline, 60),
+      (LocalStageState.ready, null, Icons.help_outline, 90),
       (LocalStageState.unavailable, 2, Icons.error, 120),
       (LocalStageState.ready, 1, Icons.help_outline, 180),
       (LocalStageState.available, 2, Icons.info_outline, 240),

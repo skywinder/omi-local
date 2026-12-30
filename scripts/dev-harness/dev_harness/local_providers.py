@@ -303,7 +303,7 @@ class Registry:
         return state
 
     @contextmanager
-    def _edit(self, revision):
+    def _locked(self):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock_path = self.root / '.providers.lock'
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -312,6 +312,11 @@ class Registry:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise SettingsError('Settings are being applied. Try again later.', status=409) from None
+            yield
+
+    @contextmanager
+    def _edit(self, revision):
+        with self._locked():
             state = self._load()
             if type(revision) is not int or revision != state['revision']:
                 raise SettingsError('Settings changed in another window. Refresh the page.', status=409)
@@ -361,11 +366,33 @@ class Registry:
             return {**deepcopy(summary), 'stage': 'translation', 'inherited_from': 'summary'}
         return None
 
+    @classmethod
+    def _snapshot(cls, state, stage):
+        if stage == 'translation':
+            return cls._translation(state)
+        return deepcopy(cls._summary_policy(state['effective'].get(stage)))
+
     def snapshot(self, stage):
         if stage not in STAGES:
             raise SettingsError('Unknown processing stage.')
-        state = self._load()
-        return self._translation(state) if stage == 'translation' else deepcopy(self._summary_policy(state['effective'].get(stage)))
+        return self._snapshot(self._load(), stage)
+
+    def health_snapshot(self):
+        """Pin one committed selection for all probes, excluding provisional Live changes."""
+        with self._locked():
+            if not self.exists:
+                return None, {}
+            state = self._load()
+            return state.get('applied_revision', 0), {stage: self._snapshot(state, stage) for stage in STAGES}
+
+    def publish_health(self, revision, publish):
+        """Keep the comparison and atomic replacement together. Draft saves don't change the selection."""
+        with self._locked():
+            current = self._load().get('applied_revision', 0) if self.exists else None
+            if revision != current:
+                return False
+            publish()
+            return True
 
     def saved_profile(self, profile_id, revision):
         """Read one version of the saved card without locking out profile changes during a probe."""
@@ -541,6 +568,11 @@ class Registry:
                         next_diarization['settings']['speaker_model']
                         if next_diarization and next_diarization.get('embedded') else 'none')
                 state['revision'] = original['revision'] + 1
+                # Unlike a card revision this also advances on Off and on reselecting a saved card.
+                state['applied_revision'] = state['revision']
+                if stage == 'live':
+                    from .local_provider_health import invalidate_live
+                    invalidate_live(self.cfg)
                 atomic_json(self.path, state)
             try:
                 if prepare:

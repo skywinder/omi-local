@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 
 from .local_provider_probe import probe as default_probe
-from .local_providers import STAGES, Registry, SettingsError, read_json
+from .local_providers import Registry, SettingsError, read_json
 from .local_stt import atomic_json
 
 FILE_NAME = 'provider-health.json'
@@ -25,35 +25,35 @@ def path(cfg):
 def collect(cfg, *, probe=default_probe, now=None):
     registry = Registry(cfg)
     stages = {}
-    if registry.exists:
-        for stage in STAGES:
-            snapshot = registry.snapshot(stage)
-            if snapshot is None:
-                stages[stage] = {'status': 'disabled'}
-                continue
-            entry = {'kind': snapshot['kind'], 'name': snapshot['name']}
-            if 'configuration_revision' in snapshot:
-                entry['configuration_revision'] = snapshot['configuration_revision']
-            if stage == 'summary':
-                entry['profile_id'] = snapshot['id']
-            if snapshot['kind'] not in REMOTE_KINDS:
-                # Local engines are validated by the worker's own preflight at start.
-                stages[stage] = {'status': 'ready', **entry}
-                continue
-            try:
-                key = registry.key(snapshot)
-            except SettingsError:
-                key = ''
-            try:
-                result = probe(cfg, snapshot, key=key)
-                status = STATES.get(result.get('state'), 'unavailable')
-                latency = result.get('latency_ms')
-                if stage == 'summary' and status == 'ready' and result.get('model'):
-                    entry.update(model=result['model'], name=result['model'])
-            except Exception:  # noqa: BLE001 - a broken probe must not stop transcription.
-                status, latency = 'unavailable', None
-            stages[stage] = {'status': status, **entry, **({'latency_ms': latency} if type(latency) is int else {})}
-    return {'version': 1, 'checked_at': int(time.time() if now is None else now), 'stages': stages}
+    revision, profiles = registry.health_snapshot()
+    for stage, snapshot in profiles.items():
+        if snapshot is None:
+            stages[stage] = {'status': 'disabled'}
+            continue
+        entry = {'kind': snapshot['kind'], 'name': snapshot['name']}
+        if 'configuration_revision' in snapshot:
+            entry['configuration_revision'] = snapshot['configuration_revision']
+        if stage == 'summary':
+            entry['profile_id'] = snapshot['id']
+        if snapshot['kind'] not in REMOTE_KINDS:
+            # Local engines are validated by the worker's own preflight at start.
+            stages[stage] = {'status': 'ready', **entry}
+            continue
+        try:
+            key = registry.key(snapshot)
+        except SettingsError:
+            key = ''
+        try:
+            result = probe(cfg, snapshot, key=key)
+            status = STATES.get(result.get('state'), 'unavailable')
+            latency = result.get('latency_ms')
+            if stage == 'summary' and status == 'ready' and result.get('model'):
+                entry.update(model=result['model'], name=result['model'])
+        except Exception:  # noqa: BLE001 - a broken probe must not stop transcription.
+            status, latency = 'unavailable', None
+        stages[stage] = {'status': status, **entry, **({'latency_ms': latency} if type(latency) is int else {})}
+    return {'version': 1, 'applied_revision': revision,
+            'checked_at': int(time.time() if now is None else now), 'stages': stages}
 
 
 def _ready_summary_observation(cfg, profile):
@@ -81,7 +81,19 @@ def observed_summary_model(cfg, profile):
 
 
 def write(cfg, report):
-    atomic_json(path(cfg), report)
+    return Registry(cfg).publish_health(report.get('applied_revision'), lambda: atomic_json(path(cfg), report))
+
+
+def invalidate_live(cfg):
+    """Called under the registry lock before publishing a new Live selection."""
+    try:
+        report = read_json(path(cfg))
+    except SettingsError:
+        return  # A malformed cache is already unusable.
+    stages = report.get('stages') if isinstance(report, dict) else None
+    if isinstance(stages, dict) and 'live' in stages:
+        del stages['live']
+        atomic_json(path(cfg), report)
 
 
 class Monitor:
@@ -97,6 +109,11 @@ class Monitor:
             return
         self._last = now
         try:
-            write(self.cfg, self._collect(self.cfg, now))
+            if not write(self.cfg, self._collect(self.cfg, now)):
+                self._last = None
+        except SettingsError as error:
+            # A concurrent activation must not stop the transcription worker.
+            if error.status == 409:
+                self._last = None
         except OSError:
             pass
