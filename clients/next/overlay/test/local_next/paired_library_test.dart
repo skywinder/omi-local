@@ -18,13 +18,13 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final key = List.filled(43, 'A').join();
   const id = '00000000-0000-4000-8000-000000000001';
-  test('protects the pairing while the speech detector still owns queued audio', () async {
+  test('protects the pairing for all retained journal entries and CV1 imports', () async {
     final documents = await Directory.systemTemp.createTemp('omi-paired-audio-test');
     addTearDown(() => documents.delete(recursive: true));
     final owner = List.filled(64, 'a').join();
     final queue = await Directory('${documents.path}/outbox/$owner').create(recursive: true);
     expect(await PairedLibrary.retainedAudioFor(owner, documents: documents), isFalse);
-    for (final suffix in ['vad', 'held']) {
+    for (final suffix in ['part', 'vad', 'held', 'ready', 'finish', 'cv1']) {
       final audio = await File('${queue.path}/$id.$suffix').writeAsBytes([1, 2]);
       expect(await PairedLibrary.retainedAudioFor(owner, documents: documents), isTrue);
       await audio.delete();
@@ -736,6 +736,54 @@ void main() {
     expect(rejections, 1);
     expect(reads, 2);
     expect(forwarded, isFalse);
+  });
+
+  test('speech drafts keep their pairing through review and automatic delivery until an exact receipt', () async {
+    final documents = await Directory.systemTemp.createTemp('paired-draft');
+    addTearDown(() => documents.delete(recursive: true));
+    final library = PairedLibrary('http://127.0.0.1:20000', key);
+    addTearDown(library.close);
+    final owner = library.audioOwnerId;
+    Future<bool> retained() => PairedLibrary.retainedAudioFor(owner, documents: documents);
+    final reviewing = Completer<void>();
+    final result = Completer<void>();
+    var accept = false;
+    final journal = LocalAudioJournal(
+      directory: Directory('${documents.path}/outbox/$owner'),
+      speechMode: () => true,
+      filterSpeech: (codec, packets, preroll, pause) async {
+        reviewing.complete();
+        await result.future;
+        throw const LocalSpeechUncertain();
+      },
+      upload: (body, server) async {
+        expect(server, owner);
+        if (!accept) return {};
+        final size = ByteData.sublistView(body, 8, 12).getUint32(0);
+        final header = jsonDecode(utf8.decode(body.sublist(12, 12 + size))) as Map;
+        return {'stored': true, 'id': header['id'], 'sha256': sha256.convert(body).toString()};
+      },
+    );
+    addTearDown(journal.dispose);
+    await journal.initialize();
+    final capture = journal.beginForServer(source: 'phone', codec: 'pcm16', serverId: owner);
+    await capture.add([1, 2]);
+    await capture.stop();
+    await reviewing.future;
+    final checksInProgress = journal.speechDrafts;
+    final protectedDuringReview = await retained();
+    result.complete();
+    await journal.drain();
+    expect(protectedDuringReview, isTrue);
+    expect(checksInProgress, 1);
+    expect(journal.speechDrafts, 0);
+    expect(journal.readyParts, 1);
+    expect(journal.deliveryIssues, {LocalDeliveryIssue.receipt});
+    expect(await retained(), isTrue);
+    accept = true;
+    await journal.drain();
+    expect(journal.pendingParts, 0);
+    expect(await retained(), isFalse);
   });
 
   test('restored custody permits journaling but a revoked key stops upload before any audio leaves', () async {

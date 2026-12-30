@@ -1308,7 +1308,8 @@ class LocalNextCaptureControls extends StatelessWidget {
             builder: (context, _) {
               String label(String key) => pairedSettingsLabel(context, key);
               final style = Theme.of(context).textTheme;
-              final waiting = (journal.pendingParts - journal.openParts).clamp(0, journal.pendingParts);
+              final waiting = journal.readyParts + journal.speechDrafts;
+              final usage = (journal.pendingBytes / journal.maxStorageBytes).clamp(0.0, 1.0);
               Widget count(String key, int n) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(
@@ -1324,15 +1325,29 @@ class LocalNextCaptureControls extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: Text(label('nextQueueTitle'), style: style.titleMedium)),
-                        if (journal.pendingParts > 0) Text(_storageSize(journal.pendingBytes), style: style.bodySmall),
-                      ],
-                    ),
+                    Text(label('nextQueueTitle'), style: style.titleMedium),
+                    if (serverLabel.isNotEmpty) Text(serverLabel, style: style.bodyMedium),
                     const SizedBox(height: 12),
                     if (journal.openParts > 0) count('nextQueueNow', journal.openParts),
-                    if (waiting > 0) count('nextQueueNext', waiting),
+                    if (journal.unsealedParts > journal.openParts)
+                      count('nextQueueUnsealed', journal.unsealedParts - journal.openParts),
+                    if (journal.speechDrafts > 0) count('nextQueueReview', journal.speechDrafts),
+                    if (journal.readyParts > 0) count('nextQueueNext', journal.readyParts),
+                    if (journal.pendingBytes > 0) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        semanticsLabel: label('nextQueueStorage'),
+                        value: usage,
+                        color: (usage >= .9 ? NextAccent.amber : NextAccent.teal).of(context),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${_storageSize(journal.pendingBytes)} / ${_storageSize(journal.maxStorageBytes)}',
+                        style: style.bodySmall,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (journal.deliveryFailed) ...[
                       const Divider(height: 24),
                       Text(
@@ -1358,7 +1373,7 @@ class LocalNextCaptureControls extends StatelessWidget {
                     const SizedBox(height: 16),
                     if (journal.deliveryFailed || retrying)
                       FilledButton(
-                        onPressed: retrying
+                        onPressed: retrying || journal.uploading
                             ? null
                             : () async {
                                 refresh(() => retrying = true);

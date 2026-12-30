@@ -206,6 +206,11 @@ Widget _controlsScaffold(NextCaptureInputs inputs) => Scaffold(
 class _Journal extends LocalAudioJournal {
   _Journal({super.clock, super.groupSilence})
     : super(directory: Directory('unused-panel-fixture'), upload: (bytes, owner) => throw StateError('no upload'));
+  int drafts = 0;
+  @override
+  int get speechDrafts => drafts;
+  @override
+  int get readyParts => pendingParts - drafts;
   Set<LocalDeliveryIssue> issues = {};
   @override
   Set<LocalDeliveryIssue> get deliveryIssues => issues;
@@ -1552,12 +1557,19 @@ void main() {
       final pending = find.byKey(const ValueKey('next-delivery-warning'));
       expect(pending, findsNothing);
       journal.pendingParts = 4;
+      journal.pendingBytes = 1024;
       journal.showIssue(null);
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('next-delivery-queue')));
       await tester.pumpAndSettle();
       expect(find.text('Waiting for confirmation'), findsOneWidget);
       expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('4')), findsOneWidget);
+      expect(find.text('1.0 KiB / 512.0 MiB'), findsOneWidget);
+      journal.drafts = 1;
+      journal.showIssue(null);
+      await tester.pump();
+      expect(find.text('Awaiting speech detection'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('3')), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();

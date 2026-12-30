@@ -178,7 +178,7 @@ The capture buttons sit above the Live Transcript card, with a dedicated phone
 mic button. CV1 mute is in the Live Transcript card while recording. The active Stop button shows elapsed recording time.
 Open Live settings for the paired server, speaker limit and silence cutoff. Tap **Live transcription settings** to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
 The upload icon counts local parts, including the open part. Tap it to see
-how many are still recording and how many await confirmation. Finished parts
+the server, space used, open parts, speech checks and parts awaiting confirmation. Finished parts
 upload automatically. If delivery pauses, the sheet explains the issue and
 offers **Retry**. You can also open it from **Settings → Phone → server**.
 Live stays open while the selected input listens for the next conversation.

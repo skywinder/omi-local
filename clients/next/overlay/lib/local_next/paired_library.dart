@@ -276,14 +276,9 @@ class PairedLibrary {
       }
       final base = documents ?? await getApplicationDocumentsDirectory();
       final queue = Directory('${base.path}/outbox/$ownerId');
-      return await queue.list(followLinks: false).any((entry) {
-        return entry.path.endsWith('.part') ||
-            entry.path.endsWith('.ready') ||
-            entry.path.endsWith('.vad') ||
-            entry.path.endsWith('.held') ||
-            entry.path.endsWith('.finish') ||
-            entry.path.endsWith('.cv1');
-      });
+      return await queue
+          .list(followLinks: false)
+          .any((entry) => LocalJournalEntry.fromPath(entry.path) != null || entry.path.endsWith('.cv1'));
     } on PathNotFoundException {
       return false;
     } catch (_) {

@@ -24,7 +24,11 @@ the RAM-only startup buffer; it is not a durable recording yet.
 
 Omi Local Next shows delivery failures in the audio counter and in the mobile
 settings. Open the counter to see the pending part count, the detected reason
-and the retry action. The journal keeps a part after a connection failure or
+and the retry action. The queue distinguishes unfinished parts, speech drafts
+and uploads waiting for a receipt. Each matched receipt releases space before
+the next upload. If a legacy and a current draft share an ID, the journal keeps
+both on the phone for recovery and blocks that ID. Other uploads continue.
+The journal keeps a part after a connection failure or
 a mismatched receipt. Reopening the queue after a storage access failure uses
 the same 15-second retry interval, including when no parts could be counted.
 
