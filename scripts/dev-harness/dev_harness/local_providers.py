@@ -327,6 +327,18 @@ class Registry:
                 raise SettingsError('Settings changed in another window. Refresh the page.', status=409)
             yield state
 
+    @contextmanager
+    def publication(self):
+        """Exclude registration before touching the relay, including its final drain."""
+        from .config import PAIRED_TRANSPORTS
+        from .local_provider_relay import session_gate
+        if getattr(self.cfg, 'local_transport', None) not in PAIRED_TRANSPORTS:
+            yield
+            return
+        with self._locked('provider-capture.lock', 'Stop recording before changing providers.'):
+            with session_gate(self.cfg, exclusive=True):
+                yield
+
     @staticmethod
     def _summary_policy(profile):
         if not isinstance(profile, dict) or profile.get('stage') != 'summary':
@@ -545,7 +557,6 @@ class Registry:
         return self.read()
 
     def activate(self, body, *, prepare=None):
-        from .config import PAIRED_TRANSPORTS
         stage = body.get('stage')
         if stage not in STAGES or (stage == 'stt' and body.get('id') is None):
             raise SettingsError('Select a transcription provider.')
@@ -569,13 +580,8 @@ class Registry:
             published = False
             restore_health = None
 
-            def publish():
+            def commit():
                 nonlocal published, restore_health
-                # /v4/listen pins this file even with Live off. Allow new recordings
-                # during probes, then exclude registration through commit or rollback.
-                if getattr(self.cfg, 'local_transport', None) in PAIRED_TRANSPORTS:
-                    publication.enter_context(self._locked(
-                        'provider-capture.lock', 'Stop recording before changing providers.'))
                 state['effective'][stage] = selected
                 if stage in {'stt', 'diarization'} and state['effective'].get('stt'):
                     state['effective']['stt']['settings']['diarization_model'] = (
@@ -589,6 +595,10 @@ class Registry:
                     restore_health = invalidate_live(self.cfg)
                 atomic_json(self.path, state)
                 published = True
+
+            def publish():
+                publication.enter_context(self.publication())
+                commit()
 
             def rollback():
                 nonlocal published, restore_health
@@ -604,7 +614,8 @@ class Registry:
                     prepare(selected, publish)
                 elif stage == 'live':
                     from .local_stt_services import activate
-                    activate(self.cfg, selected, publish=publish, rollback=rollback)
+                    # Live also guards any in-place change to the serving worker.
+                    activate(self.cfg, selected, publish=commit, rollback=rollback)
                 else:
                     from .local_provider_probe import probe
                     if selected:
@@ -613,8 +624,7 @@ class Registry:
                             raise SettingsError(result['message'], status=409)
                     self._publish_prepared(publish)
             except Exception:
-                # Preparation can publish before verifying the backend bootstrap.
-                # Restore the effective selection while preserving the saved draft.
+                # Restore the previous selection and observation without discarding a draft.
                 rollback()
                 raise
         return self.read()
@@ -625,12 +635,11 @@ class Registry:
         from .config import PAIRED_TRANSPORTS
         if getattr(self.cfg, 'local_transport', None) not in PAIRED_TRANSPORTS:
             return publish()
-        from .local_provider_relay import RelayError, session_gate
+        from .local_provider_relay import RelayError
         from .local_stt_services import ServiceError, _capture_status
         try:
             _capture_status(self.cfg)
-            with session_gate(self.cfg, exclusive=True):
-                publish()
+            publish()
         except (ServiceError, RelayError) as error:
             raise SettingsError('Check the recording status before changing providers.', status=409) from error
 

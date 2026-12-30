@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 from contextlib import suppress
 import copy
 import json
@@ -343,7 +344,7 @@ def test_activation_rechecks_idle_and_publishes_under_exclusive_gate(cfg, monkey
     from dev_harness.local_providers import Registry as RealRegistry
     events = []
     monkeypatch.setattr(services, '_capture_status', lambda cfg: events.append('idle') or {
-        'live_transcript': {'configurable': True}})
+        'live_transcript': {'configurable': True, 'state': 'unavailable'}})
     monkeypatch.setattr(services, '_legacy_drain_idle', lambda *a: None)
     monkeypatch.setattr(services, 'live_settings', lambda cfg: {})
     monkeypatch.setattr(services, 'start_configured', lambda *a, **k: events.append('prepare'))
@@ -362,7 +363,42 @@ def test_activation_rechecks_idle_and_publishes_under_exclusive_gate(cfg, monkey
     assert events == ['idle', 'relay', 'prepare', 'probe', 'idle', 'publish']
 
 
-def test_failed_first_activation_restores_proxy_only_after_relay_is_ready(cfg, monkeypatch):
+def test_new_stream_uses_current_provider_while_a_different_live_endpoint_is_probed(cfg, monkeypatch):
+    from dev_harness.local_providers import Registry as RealRegistry
+
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
+    monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
+    monkeypatch.setattr(services, 'start_configured', lambda *a, **kw: None)
+    monkeypatch.setattr(services, 'live_settings', lambda _: services.snapshot_settings(profile()))
+    monkeypatch.setattr(RealRegistry, 'key', lambda *a: '')
+    worker = Provider()
+    connected = []
+
+    def connect(endpoint, *, key):
+        connected.append(endpoint)
+        return worker
+
+    app = relay.create_app(cfg, registry=Registry(profile()), connector=connect)
+    with TestClient(app, client=('127.0.0.1', 1234)) as client:
+        with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+            async def probe(*a, **kw):
+                # Paired registration starts after the initial idle check.
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                with client.websocket_connect('/asr') as stream:
+                    assert stream.receive_json()['useAudioWorklet']
+                    stream.send_bytes(b'\x01\x00' * 100)
+                    assert stream.receive_json()['lines'][0]['text'] == 'initial'
+                    stream.send_bytes(b'')
+                    stream.receive_json()
+                    assert stream.receive_json()['type'] == 'ready_to_stop'
+
+            monkeypatch.setattr(relay, 'probe', probe)
+            with pytest.raises(ValueError, match='Stop recording'):
+                services.activate(cfg, profile('wss://new.example/asr'), publish=lambda: pytest.fail('active capture'))
+    assert connected == ['wss://speech.example/asr']
+
+
+def test_failed_first_activation_keeps_existing_proxy_untouched(cfg, monkeypatch):
     from dev_harness.local_providers import Registry as RealRegistry
     previous = {'provider': 'external', 'url': 'ws://127.0.0.1:18090/asr',
                 'diarization': {'enabled': True, 'port': 18091, 'python': '/synthetic/python'}}
@@ -372,7 +408,7 @@ def test_failed_first_activation_restores_proxy_only_after_relay_is_ready(cfg, m
     monkeypatch.setattr(services, 'live_settings', lambda cfg: previous)
     monkeypatch.setattr(services, 'start_provider_relay', lambda *a: events.append('relay'))
     def start(*args, **kwargs):
-        assert 'relay' in events  # The restored proxy can immediately reach its new hop.
+        assert 'relay' in events
         events.append(kwargs['live_override'])
     monkeypatch.setattr(services, 'start_configured', start)
     monkeypatch.setattr(RealRegistry, 'key', lambda *a: '')
@@ -381,7 +417,7 @@ def test_failed_first_activation_restores_proxy_only_after_relay_is_ready(cfg, m
     monkeypatch.setattr(relay, 'probe', fail)
     with pytest.raises(relay.RelayError, match='Unsupported protocol'):
         services.activate(cfg, profile(), publish=lambda: pytest.fail('candidate failed'))
-    assert events[0] == 'relay' and events[-1] == previous
+    assert events == ['relay', services.snapshot_settings(profile())]  # No replacement before the check.
     monkeypatch.setattr(services, 'start_provider_relay', lambda *a: (_ for _ in ()).throw(services.ServiceError('relay failed')))
     events.clear()
     with pytest.raises(services.ServiceError, match='relay failed'):
@@ -433,7 +469,7 @@ def test_activation_does_not_publish_when_capture_resumes(cfg, monkeypatch):
     monkeypatch.setattr(services, 'start_provider_relay', lambda *a: None)
     with pytest.raises(services.ServiceError, match='Stop the current recording'):
         services.activate(cfg, None, publish=lambda: pytest.fail('capture resumed'))
-    assert events == [{}, {}]  # Previous configuration is restored under the gate.
+    assert not events  # Off cannot restart a worker in the newly admitted recording.
 
 
 @pytest.mark.parametrize('diarization', [False, True])
@@ -465,7 +501,28 @@ def test_legacy_recheck_accepts_only_verified_owned_port_relocation(cfg, monkeyp
     assert len(calls) == 2
 
 
-def test_activation_rolls_back_under_gate_after_backend_failure(cfg, monkeypatch):
+def test_first_off_can_attach_to_loopback_before_a_registry_exists(monkeypatch, tmp_path):
+    from dev_harness import cli, config
+
+    cfg = config.load_config(tmp_path, {
+        'PROVIDER_MODE': 'offline', 'OMI_LOCAL_TRANSPORT': 'ngrok',
+        'OMI_DEV_BIND_HOST': '127.0.0.1', 'OMI_LOCAL_INSTANCE': 'ngrok',
+        'OMI_HARNESS_PORT_OFFSET': '12000',
+    }, create_layout=True)
+    (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled": false}')
+    launches = []
+
+    def capture(_cfg, name, _command, *, env, **kwargs):
+        launches.append((name, env.get('OMI_LOCAL_LIVE_PREVIEW_URL'), env.get('OMI_LOCAL_LIVE_PROVIDER_RELAY')))
+
+    monkeypatch.setattr(cli, '_start_process', capture)
+    cli._start_app_services(cfg)
+    cli._start_app_services(cfg, attach_live_relay=True)
+    assert launches == [('backend', '', None), ('backend', relay.url(cfg), '1')]
+    assert not services.registry_exists(cfg)
+
+
+def test_failed_backend_attachment_never_publishes_a_provisional_selection(cfg, monkeypatch):
     from dev_harness import cli
     events = []
     monkeypatch.setattr(services, '_capture_status', lambda cfg: {'live_transcript': {}})
@@ -475,15 +532,52 @@ def test_activation_rolls_back_under_gate_after_backend_failure(cfg, monkeypatch
     monkeypatch.setattr(services, 'start_provider_relay', lambda *a: None)
     monkeypatch.setattr(cli, '_service_record', lambda *a: {'pid': 123})
     monkeypatch.setattr(cli, '_stop_single_service', lambda *a: None)
-    monkeypatch.setattr(cli, '_start_app_services', lambda *a: (_ for _ in ()).throw(RuntimeError('private details')))
-    def rollback():
+    def fail_start(_cfg, *, attach_live_relay):
+        assert attach_live_relay
         with pytest.raises(relay.RelayError):
             with relay.session_gate(cfg):
                 pass
-        events.append('rollback')
+        events.append('start')
+        raise RuntimeError('private details')
+
+    monkeypatch.setattr(cli, '_start_app_services', fail_start)
     with pytest.raises(services.ActivationIndeterminate, match='indeterminate') as error:
-        services.activate(cfg, None, publish=lambda: events.append('publish'), rollback=rollback)
-    assert events == ['publish', 'rollback'] and 'private' not in str(error.value)
+        services.activate(cfg, None, publish=lambda: events.append('publish'), rollback=lambda: events.append('rollback'))
+    assert events == ['start'] and 'private' not in str(error.value)
+
+
+def test_in_place_proxy_switch_restores_worker_and_selection_under_both_gates(cfg, monkeypatch):
+    from dev_harness.local_providers import Registry as RealRegistry
+
+    previous = profile(diarization={'enabled': True, 'port': 18091, 'python': '/synthetic/python'})
+    candidate = profile('wss://other.example/asr', diarization=previous['settings']['diarization'])
+    monkeypatch.setattr(services, 'live_settings', lambda _: services.snapshot_settings(previous))
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
+    monkeypatch.setattr(RealRegistry, 'key', lambda *a: '')
+    events = []
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def guarded(event):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with pytest.raises(relay.RelayError):
+                with relay.session_gate(cfg):
+                    pass
+            events.append(event)
+
+        async def probe(*args, **kwargs):
+            with relay.session_gate(cfg):
+                events.append('probe')
+
+        def publish():
+            guarded('publish')
+            raise OSError('write failed')
+
+        monkeypatch.setattr(relay, 'probe', probe)
+        monkeypatch.setattr(services, 'start_configured', lambda *a, **kw: guarded(kw['live_override']['url']))
+        with pytest.raises(OSError, match='write failed'):
+            services.activate(cfg, candidate, publish=publish, rollback=lambda: guarded('rollback'))
+        assert events == ['probe', candidate['settings']['url'], 'publish', 'rollback', previous['settings']['url']]
+        fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
 
 @pytest.mark.anyio

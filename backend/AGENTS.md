@@ -32,8 +32,10 @@ capture. An absent live-preview URL means disabled, including during active reco
 only invalid configuration or a failing configured provider reports a preview error.
 Paired offline listen sessions hold a shared `provider-capture.lock` in
 `OMI_HARNESS_STATE_ROOT` from before registration through finalization.
-The harness takes it exclusively to publish a provider selection or roll it
-back. Keep this interlock independent of relay lifetime and preview settings.
+Socket cancellation must wait for the WAV finalizer in the storage executor.
+The harness takes the capture lock before the relay lock for publication,
+rollback and replacement of a serving process. Keep the capture lock
+independent of relay lifetime and preview settings.
 The status response also carries content-free `diarization` evidence: readiness
 from bounded selected-worker health and labels only from this owner's active previews.
 Worker health's optional boolean `busy` includes shared inference contention.

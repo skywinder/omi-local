@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Set
 
 from models.message_event import ProactiveMessageEvent
+from utils.async_tasks import create_named_task
 from utils.executors import run_blocking, storage_executor
 from utils.local_transport_auth import local_tunnel_enabled
 
@@ -93,6 +94,26 @@ async def registered(session: Any):
         # Cover cancellation or failure before teardown is entered as well.
         lifetime.callback(unregister, session)
         yield True
+
+
+async def finalize_audio_capture(sink) -> None:
+    # Cancelling the socket task cannot stop a running executor thread. Keep
+    # the session's capture lock until the WAV and its metadata are finished.
+    work = create_named_task(run_blocking(storage_executor, sink.finalize), name='finalize_offline_capture')
+    cancelled = None
+    while True:
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError as error:
+            if work.cancelled():
+                raise
+            cancelled = error
+            continue
+        except Exception as error:
+            logger.error('Offline audio capture finalization failed type=%s', type(error).__name__)
+        break
+    if cancelled is not None:
+        raise cancelled
 
 
 async def proactive_message_dispatcher(client: Any = None) -> None:

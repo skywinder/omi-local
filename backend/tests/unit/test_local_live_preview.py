@@ -1,6 +1,7 @@
 import asyncio
 import json
 import fcntl
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
@@ -683,6 +684,46 @@ async def test_listen_waits_out_publication_before_registration_and_releases_on_
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert not registry._sessions_for(session.request.uid)
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.anyio
+async def test_cancel_during_wav_finalize_keeps_paired_capture_pinned(monkeypatch, tmp_path):
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', 'tailscale')
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(tmp_path))
+    started = asyncio.Event()
+    finish = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def finalize():
+        loop.call_soon_threadsafe(started.set)
+        assert finish.wait(timeout=10)
+
+    session = StatusSession('owner', sink=SimpleNamespace(finalize=finalize))
+    session.offline_runtime = True
+
+    async def listen():
+        async with registry.registered(session) as admitted:
+            assert admitted
+            registry.unregister(session)
+            await registry.finalize_audio_capture(session.capture_sink)
+
+    with (tmp_path / 'provider-capture.lock').open('a') as writer:
+        task = asyncio.create_task(listen())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert not registry._sessions_for(session.request.uid)
+            for _ in range(2):
+                task.cancel()
+                delivered = asyncio.Event()
+                loop.call_soon(delivered.set)
+                await delivered.wait()
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
         fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 

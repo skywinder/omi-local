@@ -664,6 +664,50 @@ def test_capture_registration_after_idle_snapshot_prevents_publication(cfg, monk
     assert phone_request(cfg, '/activate', payload=change)[0] == 200
 
 
+def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_verified(cfg, monkeypatch):
+    from dev_harness import cli, local_provider_relay, local_stt_services as services
+
+    cfg.local_transport = 'ngrok'
+    cfg.provider_mode = 'offline'
+    (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': {
+        'stage': 'live', 'kind': 'external', 'name': 'Remote', 'settings': {'url': 'wss://new.example/asr'}}})
+    change = {'revision': saved['revision'], 'stage': 'live', 'id': saved['profiles'][-1]['id']}
+    started = []
+
+    async def probe(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
+    monkeypatch.setattr(services, 'start_configured', lambda *args, **kwargs: None)
+    monkeypatch.setattr(local_provider_relay, 'probe', probe)
+    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123})
+    monkeypatch.setattr(cli, '_start_app_services', lambda *a, **kw: started.append(True))
+
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def stop(*args):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        def status(_cfg):
+            if started:
+                # The new backend can already admit a silence detector, although
+                # the HTTP response confirming relay readiness is still pending.
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                with local_provider_relay.session_gate(cfg):
+                    assert registry.snapshot('live') is None
+            return {'capture': {'state': 'idle'}, 'live_transcript': {'configurable': bool(started)}}
+
+        monkeypatch.setattr(cli, '_stop_single_service', stop)
+        monkeypatch.setattr(services, '_capture_status', status)
+        assert phone_request(cfg, '/activate', payload=change)[0] == 409
+        assert started == [True] and registry.read() == saved
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+    assert registry.snapshot('live')['id'] == change['id'] and started == [True]
+
+
 def test_paired_activation_pins_publication_and_rollback_but_not_preparation(cfg):
     cfg.local_transport = 'tailscale'
     registry = Registry(cfg)

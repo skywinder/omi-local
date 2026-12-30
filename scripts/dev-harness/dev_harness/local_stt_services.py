@@ -20,6 +20,10 @@ class ServiceError(ValueError):
     """Content-free diagnostics suitable for the local launcher."""
 
 
+class CaptureBusy(ServiceError):
+    """A listen session won admission while a switch was being prepared."""
+
+
 class ActivationIndeterminate(ServiceError):
     """Runtime changed but readiness or restoration could not be verified."""
 
@@ -294,7 +298,7 @@ def _capture_status(cfg):
                 raise ValueError()
             status = response.json()
             if status['capture']['state'] != 'idle':
-                raise ServiceError('Stop the current recording before applying live settings')
+                raise CaptureBusy('Stop the current recording before applying live settings')
             return status
     except ServiceError:
         raise
@@ -333,11 +337,37 @@ def _legacy_drain_idle(cfg, status, drained=None):
         return name, record.get('pid'), origin.port
 
 
-def activate(cfg, snapshot, *, publish, rollback=None):
-    """Prepare, publish atomically while sessions are gated, then attach relay once."""
-    import asyncio
+def _attach_relay(cfg, registry):
+    """Restart a legacy listener on the old selection, before publishing any change."""
     from . import cli
-    from .local_provider_relay import port, probe, session_gate
+    restart_cfg = cli.backend_restart_config(cfg)
+    record = cli._service_record(cfg, 'backend')
+    if record is None:
+        raise ServiceError('Owned backend is unavailable')
+    with registry.publication():
+        try:
+            cli._stop_single_service(cfg, record)
+            cli._start_app_services(restart_cfg, attach_live_relay=True)
+        except Exception:
+            raise ActivationIndeterminate('Backend readiness is indeterminate while attaching the relay') from None
+    # The replacement backend may already be accepting silence detectors.
+    # Never block those sessions while waiting for HTTP confirmation.
+    for _ in range(30):
+        try:
+            if _capture_status(cfg).get('live_transcript', {}).get('configurable'):
+                return
+        except CaptureBusy:
+            raise
+        except ServiceError:
+            pass
+        time.sleep(1)
+    raise ActivationIndeterminate('Backend readiness is indeterminate while attaching the relay')
+
+
+def activate(cfg, snapshot, *, publish, rollback=None):
+    """Keep the serving endpoint available while probing an independent candidate."""
+    import asyncio
+    from .local_provider_relay import port, probe
     from .local_providers import Registry
     if cfg.provider_mode != 'offline' or cfg.local_transport not in config.PAIRED_TRANSPORTS:
         raise ServiceError('Live provider settings require the owned loopback stack')
@@ -349,51 +379,53 @@ def activate(cfg, snapshot, *, publish, rollback=None):
             endpoints.append(live['diarization']['port'])
         if port(cfg) in endpoints:
             raise ServiceError('Live provider ports conflict with its relay')
-    with session_gate(cfg, exclusive=True):
-        status = _capture_status(cfg)
-        drained = _legacy_drain_idle(cfg, status)
-        previous = live_settings(cfg)
-        published = False
-        backend_changed = False
-        preparation_started = False
-        try:
+    registry = Registry(cfg)
+    status = _capture_status(cfg)
+    drained = _legacy_drain_idle(cfg, status)
+    previous = live_settings(cfg)
+    transcript = status.get('live_transcript', {})
+    if not transcript.get('configurable'):
+        start_provider_relay(cfg)
+    elif transcript.get('state') == 'unavailable':
+        # Starting an unhealthy owned relay can stop its old process.
+        with registry.publication():
             start_provider_relay(cfg)
-            preparation_started = True
-            start_configured(cfg, live_override=live, include_argmax=False, start_relay=False)
-            if snapshot is not None:
-                asyncio.run(probe(snapshot, cfg, key=Registry(cfg).key(snapshot)))
-            status = _capture_status(cfg)
-            _legacy_drain_idle(cfg, status, drained)
-            configurable = status.get('live_transcript', {}).get('configurable')
-            restart_cfg = cfg if configurable else cli.backend_restart_config(cfg)
-            published = True
+
+    def check_protocol():
+        asyncio.run(probe(snapshot, cfg, key=registry.key(snapshot)))
+
+    # Managed workers have one process per role. Replacing the serving one
+    # requires the same guard as publication, including any restoration.
+    replace_worker = bool(live and previous and live['provider'] != 'external'
+                          and live['provider'] == previous['provider'])
+    replace_proxy = bool(diarization_settings(live) and diarization_settings(previous))
+    in_place = replace_worker or replace_proxy
+    if live and not in_place:
+        start_configured(cfg, live_override=live, include_argmax=False, start_relay=False)
+    # The protocol check goes directly to the recognizer, never through
+    # the optional diarization proxy. Probe it before replacing that proxy.
+    if live and (not in_place or live['provider'] == 'external'):
+        check_protocol()
+    status = _capture_status(cfg)
+    _legacy_drain_idle(cfg, status, drained)
+    if not status.get('live_transcript', {}).get('configurable'):
+        _attach_relay(cfg, registry)
+
+    with registry.publication():
+        try:
+            if in_place:
+                start_configured(cfg, live_override=live, include_argmax=False, start_relay=False)
+                if live['provider'] != 'external':
+                    check_protocol()
             publish()
-            if configurable:
-                return
-            record = cli._service_record(cfg, 'backend')
-            if record is None:
-                raise ServiceError('Owned backend is unavailable')
-            backend_changed = True
-            cli._stop_single_service(cfg, record)
-            cli._start_app_services(restart_cfg)
-            for _ in range(30):
-                try:
-                    if _capture_status(cfg).get('live_transcript', {}).get('configurable'):
-                        return
-                except ServiceError:
-                    pass
-                time.sleep(1)
-            raise ActivationIndeterminate('Backend readiness is indeterminate after applying live settings')
         except Exception:
-            if published and rollback is not None:
+            if rollback is not None:
                 rollback()
-            try:
-                if preparation_started:
+            if in_place:
+                try:
                     start_configured(cfg, live_override=previous, include_argmax=False, start_relay=False)
-            except Exception:
-                raise ActivationIndeterminate('Live provider restoration is indeterminate; inspect owned services') from None
-            if backend_changed:
-                raise ActivationIndeterminate('Backend readiness is indeterminate after applying live settings') from None
+                except Exception:
+                    raise ActivationIndeterminate('Live provider restoration is indeterminate; inspect owned services') from None
             raise
 
 

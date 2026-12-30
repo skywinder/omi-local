@@ -217,8 +217,10 @@ before applying STT again.
 
 On paired transports the backend holds a shared capture lock from before
 listen registration through finalization, including silence detection with
-Live off. Profile preparation leaves that lock free. Apply takes it
-exclusively at publication, including any backend bootstrap or rollback.
+Live off. Socket cancellation waits for the WAV writer to finish.
+Probing an independent endpoint leaves both capture and the serving relay
+available. Apply excludes registration before locking the relay for
+publication, in-place replacement of a managed worker, or rollback.
 If capture starts first, Apply returns a conflict and keeps the current
 profile. If publication starts first, registration waits up to five seconds
 before asking the client to retry. The relay separately protects stream drain.
@@ -354,7 +356,9 @@ The harness relay listens only on loopback, at backend port + 4. It pins one
 profile for the whole session, including stream completion. The backend continues
 using loopback and does not receive external server keys. The first Live
 activation attaches the relay by restarting only the stack-owned backend while
-idle. Later switches and disabling Live require neither a backend restart nor a
+idle. The replacement still serves the previous selection while the harness
+waits for startup confirmation. A new recording can register during that wait
+and prevent the switch. Later switches and disabling Live require neither a backend restart nor a
 new iPhone build. Existing local live diarization is preserved through the same relay.
 
 ## Published summary provenance

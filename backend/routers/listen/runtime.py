@@ -80,6 +80,7 @@ from .conversations import LiveConversationController
 from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
 from .receiver import ListenReceiver
+from .registry import finalize_audio_capture
 from .registry import registered as registered_listen_session
 from .registry import unregister as unregister_listen_session
 from .speakers import SpeakerMatcher
@@ -866,10 +867,9 @@ class ListenSessionRuntime:
                 await self._teardown_components()
         finally:
             try:
-                if self.capture_sink is not None:
-                    await run_blocking(storage_executor, self.capture_sink.finalize)
-            except Exception as error:
-                logger.error('Offline audio capture finalization failed type=%s', type(error).__name__)
+                sink = getattr(self, 'capture_sink', None)
+                if sink is not None:
+                    await finalize_audio_capture(sink)
             finally:
                 if not self.request.owner_persistence_blocked.is_set():
                     try:
