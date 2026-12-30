@@ -30,6 +30,12 @@ Authenticated `/v1/local/status` is paired-transport/offline-only. Its capture c
 from the caller's active listen sessions; live-ASR health is separate from WAV
 capture. An absent live-preview URL means disabled, including during active recording;
 only invalid configuration or a failing configured provider reports a preview error.
+Paired offline listen sessions hold a shared `provider-capture.lock` in
+`OMI_HARNESS_STATE_ROOT` from before registration through finalization.
+Socket cancellation must wait for the WAV finalizer in the storage executor.
+The harness takes the capture lock before the relay lock for publication,
+rollback and replacement of a serving process. Keep the capture lock
+independent of relay lifetime and preview settings.
 The status response also carries content-free `diarization` evidence: readiness
 from bounded selected-worker health and labels only from this owner's active previews.
 Worker health's optional boolean `busy` includes shared inference contention.
@@ -58,7 +64,12 @@ then acknowledge `finished` only after provider EOF. Keep disconnect cleanup
 and durable part receipts independent of this handshake.
 See `docs/RECORDING_DURABILITY.md` for capability and recovery boundaries.
 Creation and recovery share the same source/codec constraint: CV1 uses Opus,
-phone uses PCM16. Invalid recovery metadata must leave the original parts intact.
+phone and Apple Watch use PCM16. Watch imports require the paired
+`local_watch_recording_version=1` capability and a single unsplit v3 group.
+For `local_watch_live_version=1`, admit `apple_watch` to the paired listen
+socket only as an explicit mono 16 kHz PCM16 outbox preview. Never start a
+legacy WAV sink or silence cuts for this stream. The file on the watch is
+authoritative. Invalid recovery metadata must leave the original parts intact.
 Offline capture rotates at decoded packet boundaries after five minutes without
 closing the listen socket. Saved audio is projected read-only into the paired
 owner's Conversations list/detail until import succeeds; never expose capture

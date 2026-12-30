@@ -5,6 +5,7 @@ import re
 import httpx
 
 from .local_providers import Registry, SettingsError
+from .local_provider_health import REMOTE_KINDS
 from .local_provider_probe import probe
 from .local_recording_chat import answer_recording, chat_provider, classify_categories, daily_recap, suggest_tasks, propose_memories
 from . import local_summary_regeneration
@@ -92,6 +93,11 @@ class Processing(Settings):
                 and settings.get('model_source', 'profile') == 'profile')
 
     @classmethod
+    def can_probe_saved(cls, profile):
+        # Only network adapters. Never start a host executable for a phone check.
+        return profile['kind'] in REMOTE_KINDS
+
+    @classmethod
     def public(cls, state):
         result = deepcopy(state)
         result['text_model_profiles_version'] = 1
@@ -99,6 +105,7 @@ class Processing(Settings):
             if profile is None:
                 continue
             profile['can_edit'] = cls.can_edit(profile)
+            profile['can_probe_saved'] = cls.can_probe_saved(profile)
             settings = profile.get('settings', {})
             for key in cls.PRIVATE_FIELDS:
                 settings.pop(key, None)
@@ -147,6 +154,11 @@ class Processing(Settings):
             if set(body) == {'revision', 'max_speakers'}:
                 return self.live_tuning_next_session(body)
             return self.live_tuning(body)
+        if method == 'POST' and operation == 'probe' and set(body) == {'id', 'revision'}:
+            profile = self.registry.saved_profile(body['id'], body['revision'])
+            if not self.can_probe_saved(profile):
+                raise SettingsError('Check this prepared engine on the server.', status=403)
+            return probe(self.cfg, profile, key=self.registry.key(profile))
         if method == 'POST' and operation in {'save', 'probe', 'models'}:
             profile = body.get('profile')
             if not self.can_edit(profile):

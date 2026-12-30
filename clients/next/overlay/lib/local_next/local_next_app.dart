@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -40,6 +41,9 @@ import 'servers_page.dart';
 import 'voice_profiles_page.dart';
 import 'voice_index_page.dart';
 import 'settings_labels.dart';
+import 'watch_recordings.dart';
+import 'watch_recordings_page.dart';
+import 'watch_source.dart';
 
 class LocalNextApp extends StatelessWidget {
   const LocalNextApp({super.key, this.session, this.shortcuts});
@@ -162,7 +166,7 @@ ThemeData _nextTheme(Brightness brightness) {
   );
 }
 
-enum _ArchiveAction { voiceIndex, voices, refresh, offline, folders, select, about }
+enum _ArchiveAction { watch, voiceIndex, voices, refresh, offline, folders, select, about }
 
 enum _ArchiveSelectionActivity { move, classify }
 
@@ -177,6 +181,22 @@ class _Pairing extends StatefulWidget {
 class _PairingState extends State<_Pairing> {
   late final NextServerSession session;
   final _reminders = TaskReminderSync();
+  final _watch = Platform.isIOS ? WatchRecordings() : null;
+
+  void _openWatch() {
+    final watch = _watch;
+    if (watch == null) return;
+    unawaited(watch.refresh());
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WatchRecordingsPage(
+          inbox: watch,
+          servers: {for (final server in session.servers) server.ownerId: server.name},
+        ),
+      ),
+    );
+  }
+
   PairedLibrary? _shown;
 
   @override
@@ -185,6 +205,7 @@ class _PairingState extends State<_Pairing> {
     session = widget.session ?? NextServerSession(NextServerCatalog());
     _shown = session.active;
     _reminders.bind(_shown);
+    unawaited(_watch?.bind(_shown));
     session.addListener(_changed);
     session.initialize();
   }
@@ -193,6 +214,7 @@ class _PairingState extends State<_Pairing> {
     if (_shown != session.active) {
       _shown = session.active;
       _reminders.bind(_shown);
+      unawaited(_watch?.bind(_shown));
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
     setState(() {});
@@ -202,6 +224,7 @@ class _PairingState extends State<_Pairing> {
   void dispose() {
     session.removeListener(_changed);
     _reminders.dispose();
+    _watch?.dispose();
     session.dispose();
     super.dispose();
   }
@@ -209,13 +232,21 @@ class _PairingState extends State<_Pairing> {
   @override
   Widget build(BuildContext context) {
     final active = session.active;
-    if (active == null) return NextServersPage(session: session);
+    if (active == null) {
+      final watch = _watch;
+      return NextServersPage(
+        session: session,
+        watchShortcut: watch == null ? null : WatchRecordingsShortcut(inbox: watch, onPressed: _openWatch),
+      );
+    }
     final named = session.servers.where((entry) => entry.id == session.activeId).firstOrNull;
     return LocalNextLibraryPage(
       key: ObjectKey(active),
       shortcuts: widget.shortcuts,
       library: active,
       reminders: _reminders,
+      watch: _watch,
+      openWatch: _watch == null ? null : _openWatch,
       serverName: named?.name ?? active.origin.authority,
       pairingBusy: session.busy,
       openServers: () => Navigator.of(
@@ -234,12 +265,16 @@ class LocalNextLibraryPage extends StatefulWidget {
     this.pairingBusy = false,
     this.shortcuts,
     this.reminders,
+    this.watch,
+    this.openWatch,
   });
   final VoidCallback? openServers;
   final String? serverName;
   final bool pairingBusy;
   final NextHomeShortcuts? shortcuts;
   final TaskReminderSync? reminders;
+  final WatchRecordings? watch;
+  final VoidCallback? openWatch;
   final PairedLibrary library;
   @override
   State<LocalNextLibraryPage> createState() => _LibraryPageState();
@@ -392,7 +427,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     actions.publish(library.audioOwnerId, labels);
     switch (actions.take(library.audioOwnerId, labels.keys.toSet())) {
       case NextHomeAction.device:
-        unawaited(showNextDevices(context, inputs!, library: library));
+        unawaited(
+          showNextDevices(context, inputs!, library: library, watch: widget.watch, openWatch: widget.openWatch),
+        );
       case NextHomeAction.task:
         unawaited(createLocalTask(context, library));
       case NextHomeAction.mute || NextHomeAction.unmute:
@@ -406,6 +443,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     _offlineDownloads = NextOfflineDownloads(widget.library, isForeground: () => mounted && _foreground);
     _archive = PairedArchiveProvider(widget.library, canRefreshRecordings: _canRefreshRecordings)
       ..addListener(_changed);
+    widget.watch?.onArchived = _archive.refreshAfterRecording;
     _archive.refresh();
     _watchServer();
   }
@@ -442,6 +480,7 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     widget.shortcuts?.removeListener(_queueShortcuts);
     _inputs?.cv1.removeListener(_queueShortcuts);
     widget.shortcuts?.publish('', {});
+    if (widget.watch?.onArchived == _archive.refreshAfterRecording) widget.watch?.onArchived = null;
     _archive.dispose();
     _offlineDownloads.dispose();
     super.dispose();
@@ -548,7 +587,15 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   link: _inputs?.connection,
                   openDevices: _inputs == null
                       ? null
-                      : () => unawaited(showNextDevices(context, _inputs!, library: library)),
+                      : () => unawaited(
+                          showNextDevices(
+                            context,
+                            _inputs!,
+                            library: library,
+                            watch: widget.watch,
+                            openWatch: widget.openWatch,
+                          ),
+                        ),
                 ),
                 if (widget.openServers != null)
                   Row(
@@ -572,7 +619,10 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               icon: const Icon(Icons.settings_outlined),
               onPressed: _inputs == null
                   ? null
-                  : () => _panel.currentState?.openSettings(openOfflineRecordings: openOfflineRecordings),
+                  : () => _panel.currentState?.openSettings(
+                      openOfflineRecordings: openOfflineRecordings,
+                      openWatch: widget.openWatch,
+                    ),
             ),
           IconButton(
             tooltip: l.searchConversations,
@@ -583,6 +633,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
             tooltip: l.moreOptions,
             onSelected: (action) {
               switch (action) {
+                case _ArchiveAction.watch:
+                  widget.openWatch?.call();
                 case _ArchiveAction.voiceIndex:
                   open(VoiceIndexPage(library: library));
                 case _ArchiveAction.voices:
@@ -600,6 +652,8 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               }
             },
             itemBuilder: (context) => [
+              if (widget.openWatch != null)
+                const PopupMenuItem(value: _ArchiveAction.watch, child: Text('Apple Watch')),
               PopupMenuItem(value: _ArchiveAction.refresh, enabled: !archive.busy, child: Text(l.refresh)),
               PopupMenuItem(
                 value: _ArchiveAction.offline,
@@ -638,7 +692,11 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               onDelivered: _archive.refreshAfterRecording,
               onInputsReady: _bindInputs,
               openServers: widget.openServers,
-            ),
+              watch: widget.watch,
+              openWatch: widget.openWatch,
+            )
+          else if (widget.watch != null && widget.openWatch != null)
+            WatchSource(inbox: widget.watch!, serverName: serverName, openInbox: widget.openWatch),
           if (selection != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),

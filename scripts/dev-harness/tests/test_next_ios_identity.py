@@ -21,7 +21,7 @@ sys.path.insert(0, str(NEXT))
 spec = importlib.util.spec_from_file_location('next_iphone', NEXT / 'iphone.py')
 iphone = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(iphone)
-from ios_prepare import prepare_info, prepare_scheme
+from ios_prepare import configure_watch, prepare_info, prepare_scheme
 from dev_harness.server_presets import CHILD_ENV, FILE_ENV, HANDOFF_FIELDS
 sys.path.remove(str(NEXT))
 
@@ -32,7 +32,7 @@ def package(tmp_path, bundle):
     (app / 'Info.plist').write_bytes(plistlib.dumps({
         'CFBundleIdentifier': bundle, 'CFBundleName': iphone.NAME, 'CFBundleDisplayName': iphone.NAME,
         'CFBundleExecutable': 'Runner', 'CFBundleVersion': '1', 'CFBundlePackageType': 'APPL',
-        'CFBundleSupportedPlatforms': ['iPhoneSimulator'],
+        'CFBundleSupportedPlatforms': ['iPhoneSimulator'], 'CFBundleShortVersionString': '1.0',
     }))
     return app
 
@@ -42,8 +42,10 @@ def test_reject_previous_app_before_inspecting_signature(tmp_path):
         iphone.attest(package(tmp_path, 'org.example.legacy'), simulator=True)
 
 
-@pytest.mark.parametrize('install,presets', [(False, False), (True, False), (True, True)])
-def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monkeypatch, install, presets, capsys):
+@pytest.mark.parametrize('simulator,install,presets', [
+    (True, False, False), (False, False, False), (False, True, False), (False, True, True),
+])
+def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monkeypatch, simulator, install, presets, capsys):
     key = 'synthetic'.ljust(43, 'x')
     catalog = tmp_path / 'private-fixture.env'
     if presets:
@@ -80,6 +82,15 @@ def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monk
             return os.fsencode(app)
         if args[:3] == ['flutter', '--version', '--machine']:
             return json.dumps({'frameworkVersion': iphone.PIN['flutter'], 'frameworkRevision': 'fixture'}).encode()
+        if args[:4] == ['xcrun', 'simctl', 'list', 'devices']:
+            return json.dumps({'devices': {
+                'runtime.watchOS-26-5': [
+                    {'deviceTypeIdentifier': 'type.Watch', 'state': 'Booted', 'udid': 'watch'}],
+                'runtime.iOS-26-5': [
+                    {'deviceTypeIdentifier': 'type.iPhone-16', 'state': 'Shutdown', 'udid': 'inactive'},
+                    {'deviceTypeIdentifier': 'type.iPhone-17', 'state': 'Booted', 'udid': 'active'},
+                ],
+            }}).encode()
         if args[:2] == ['xcrun', 'devicectl']:
             return b'{"info":{"outcome":"success"}}'
         return b'fixture'
@@ -91,14 +102,19 @@ def test_only_opted_in_physical_launch_receives_validated_catalog(tmp_path, monk
     monkeypatch.setattr(iphone, 'next_build_number', lambda *unused: '1003')
     monkeypatch.setattr(iphone, 'prepare_build_info', lambda _root, _app, number: numbers.append(number))
     monkeypatch.setattr(iphone, 'attest', lambda *unused: {'bundle': iphone.BUNDLE, 'build_number': '1003'})
-    args = SimpleNamespace(simulator=False, install=install, with_server_presets=presets,
+    args = SimpleNamespace(simulator=simulator, install=install, with_server_presets=presets,
                            default_server=None, usb=False, repository=tmp_path)
     iphone.run(args)
     builds = [command for command in commands if command[:3] == ['flutter', 'build', 'ios']]
     assert len(builds) == 1 and builds[0][builds[0].index('--build-number') + 1] == '1003'
+    if simulator:
+        assert '--simulator' in builds[0] and builds[0][builds[0].index('-d') + 1] == 'active'
+    else:
+        assert '--profile' in builds[0] and '-d' not in builds[0]
     assert any(args[:5] == ['xcrun', 'devicectl', 'device', 'install', 'app'] for args in commands) == install
     assert len(payloads) == int(presets)
-    proof = (tmp_path / 'ios-device.json').read_text() + capsys.readouterr().out
+    state = 'ios-simulator.json' if simulator else 'ios-device.json'
+    proof = (tmp_path / state).read_text() + capsys.readouterr().out
     assert key not in proof and str(catalog) not in proof and all(payload not in proof for payload in payloads)
     commands.clear()
     if not install:
@@ -206,6 +222,27 @@ def test_cv1_mute_and_stop_fence_queued_notifications(tmp_path):
     subprocess.run([program], check=True)
 
 
+def test_companion_does_not_inherit_phone_only_architectures():
+    names = ['Debug-dev', 'Profile-dev', 'Release-dev']
+    objects = {
+        'product': {'path': 'upstream.app'},
+        'sources': {'isa': 'PBXFileSystemSynchronizedRootGroup'},
+        'generated': {'path': 'Flutter/Generated.xcconfig'},
+        'configs': {'buildConfigurations': names},
+        **{name: {'name': name} for name in names},
+    }
+    target = {'buildConfigurationList': 'configs', 'productReference': 'product',
+              'fileSystemSynchronizedGroups': ['sources'], 'buildPhases': []}
+    configure_watch(objects, target)
+    for name in names:
+        settings = objects[name]['buildSettings']
+        assert settings['SDKROOT'] == 'watchos'
+        assert settings['ARCHS'] == '$(ARCHS_STANDARD)'
+        assert settings['SUPPORTED_PLATFORMS'].split() == ['watchos', 'watchsimulator']
+        assert settings['INFOPLIST_KEY_WKCompanionAppBundleIdentifier'] == iphone.BUNDLE
+        assert objects[name]['baseConfigurationReference'] == 'generated'
+
+
 def test_scheme_builds_the_runner_it_launches(tmp_path):
     scheme = tmp_path / 'dev.xcscheme'
     scheme.write_text('<Scheme><BuildAction><PreActions/></BuildAction><LaunchAction>'
@@ -232,12 +269,24 @@ def test_signed_simulator_artifact_and_sealed_content(tmp_path):
                     decoder, '-o', framework / 'OpusKit'], check=True, capture_output=True)
     subprocess.run(['xcrun', 'clang', main, framework / 'OpusKit', '-o', app / 'Runner'],
                    check=True, capture_output=True)
-    asset = app / 'Note.txt'
+    watch = app / 'Watch' / (iphone.WATCH_TARGET + '.app')
+    watch.mkdir(parents=True)
+    shutil.copyfile(app / 'Runner', watch / iphone.WATCH_TARGET)
+    (watch / 'Info.plist').write_bytes(plistlib.dumps({
+        'CFBundleIdentifier': iphone.WATCH_BUNDLE, 'CFBundleDisplayName': iphone.NAME,
+        'WKApplication': True, 'WKCompanionAppBundleIdentifier': iphone.BUNDLE,
+        'CFBundleExecutable': iphone.WATCH_TARGET, 'CFBundleVersion': '1', 'CFBundlePackageType': 'APPL',
+        'CFBundleShortVersionString': '1.0', 'CFBundleSupportedPlatforms': ['WatchSimulator'],
+        'NSMicrophoneUsageDescription': 'Record a note', 'UIBackgroundModes': ['audio'],
+    }))
+    asset = watch / 'Note.txt'
     asset.write_text('fixture')
+    subprocess.run(['codesign', '--force', '--sign', '-', watch], check=True, capture_output=True)
     subprocess.run(['codesign', '--force', '--deep', '--sign', '-', app], check=True, capture_output=True)
     proof = iphone.attest(app, simulator=True)
     assert proof['bundle'] == 'org.omilocal.next'
     assert proof['signature'] == 'passed'
+    assert proof['watch']['signature'] == 'passed' and proof['watch']['bundle'] == iphone.WATCH_BUNDLE
     asset.write_text('modified')
     with pytest.raises(ValueError, match='codesign'):
         iphone.attest(app, simulator=True)
@@ -387,3 +436,13 @@ precondition(bridge.peer == nil && bridge.scheduled == nil)
     subprocess.run(['swiftc', '-module-cache-path', str(tmp_path / 'modules'), NEXT / 'ios/CV1Protocol.swift',
                     main, '-o', binary], check=True, timeout=60)
     subprocess.run([binary], check=True, timeout=10)
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='Apple Foundation and CryptoKit')
+def test_watch_recovery_and_iphone_custody(tmp_path):
+    program = tmp_path / 'watch-store'
+    subprocess.run([
+        'xcrun', 'swiftc', NEXT / 'ios/WatchMemo.swift', NEXT / 'ios/WatchInbox.swift',
+        NEXT / 'watch/WatchLibrary.swift', NEXT / 'tests/WatchStoreTests.swift', '-o', program,
+    ], check=True)
+    subprocess.run([program], check=True)

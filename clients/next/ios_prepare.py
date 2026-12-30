@@ -13,6 +13,9 @@ from cv1_protocol import cv1_feature_masks, cv1_uuids
 HERE = Path(__file__).resolve().parent
 BUNDLE = 'org.omilocal.next'
 NAME = 'Omi Next'
+WATCH_TARGET = 'OmiWatch'
+WATCH_BUNDLE = BUNDLE + '.watchkitapp'
+PHONE_SOURCES = ('NextCV1.swift', 'WatchMemo.swift', 'WatchInbox.swift', 'NextWatch.swift')
 ICON = 'NextAppIcon'
 CONFIGS = {'Debug-dev', 'Profile-dev', 'Release-dev'}
 
@@ -23,10 +26,15 @@ def prepare_project(project_file):
     root = objects[project['rootObject']]
     runner_id, = [ref for ref in root['targets'] if objects[ref].get('name') == 'Runner']
     runner = objects[runner_id]
-    root['targets'] = [runner_id]
+    watch_id, = [ref for ref in root['targets'] if objects[ref].get('name') == 'omiWatchApp']
+    watch = objects[watch_id]
+    root['targets'] = [runner_id, watch_id]
     root['packageReferences'] = []
     root['attributes'].pop('TargetAttributes', None)
-    runner['dependencies'] = []
+    dependency, = [ref for ref in runner['dependencies'] if objects[ref].get('target') == watch_id]
+    objects[dependency].pop('platformFilter', None)
+    runner['dependencies'] = [dependency]
+    configure_watch(objects, watch)
     runner['packageProductDependencies'] = []
 
     # Keep the donor Flutter build, resources and pod integration. Only selected
@@ -54,24 +62,33 @@ def prepare_project(project_file):
             if names != allowed:
                 raise ValueError(f'Upstream Runner membership changed in {kind}: {names}')
             phase['files'] = selected
+        elif kind == 'PBXCopyFilesBuildPhase' and phase.get('name') == 'Embed Watch Content':
+            embedded, = phase['files']
+            if objects[embedded]['fileRef'] != watch['productReference']:
+                raise ValueError('Unexpected watch companion in Runner')
+            objects[embedded].pop('platformFilter', None)
+            objects[embedded]['settings'] = {'ATTRIBUTES': ['RemoveHeadersOnCopy']}
+            phase.pop('platformFilter', None)
         elif kind != 'PBXShellScriptBuildPhase' or phase.get('name') not in scripts:
             # pod install generates its own phases for the selected plugins.
             continue
         kept.append(ref)
+    if sum(objects[ref].get('name') == 'Embed Watch Content' for ref in kept) != 1:
+        raise ValueError('Missing watch embedding phase')
     runner['buildPhases'] = kept
     # Add the isolated bridge next to the Runner's AppDelegate in the Xcode project.
     sources, = [objects[ref] for ref in kept if objects[ref]['isa'] == 'PBXSourcesBuildPhase']
     delegate = objects[sources['files'][0]]['fileRef']
     group, = [item for item in objects.values() if delegate in item.get('children', [])]
-    bridge_file = 'A7B3C1000000000000000001'
-    bridge_build = 'A7B3C1000000000000000002'
-    if bridge_file in objects or bridge_build in objects:
-        raise ValueError('Review new upstream Xcode object identifiers')
-    objects[bridge_file] = {'isa': 'PBXFileReference', 'lastKnownFileType': 'sourcecode.swift',
-                            'path': 'NextCV1.swift', 'sourceTree': '<group>'}
-    objects[bridge_build] = {'isa': 'PBXBuildFile', 'fileRef': bridge_file}
-    group['children'].append(bridge_file)
-    sources['files'].append(bridge_build)
+    for index, filename in enumerate(PHONE_SOURCES):
+        bridge_file, bridge_build = [f'A7B3C1{n:018X}' for n in (2 * index + 1, 2 * index + 2)]
+        if bridge_file in objects or bridge_build in objects:
+            raise ValueError('Review new upstream Xcode object identifiers')
+        objects[bridge_file] = {'isa': 'PBXFileReference', 'lastKnownFileType': 'sourcecode.swift',
+                                'path': filename, 'sourceTree': '<group>'}
+        objects[bridge_build] = {'isa': 'PBXBuildFile', 'fileRef': bridge_file}
+        group['children'].append(bridge_file)
+        sources['files'].append(bridge_build)
     for owner in (root, runner):
         config_list = objects[owner['buildConfigurationList']]
         kept_configs = [ref for ref in config_list['buildConfigurations'] if objects[ref]['name'] in CONFIGS]
@@ -81,9 +98,10 @@ def prepare_project(project_file):
         config_list['defaultConfigurationName'] = 'Release-dev'
         for ref in kept_configs:
             settings = objects[ref]['buildSettings']
-            # The simulator artifact runs on the host. Current Xcode lipo rejects
-            # Flutter 3.44's multi-arch verification when given a generic simulator.
-            settings['ARCHS[sdk=iphonesimulator*]'] = '$(NATIVE_ARCH_ACTUAL)'
+            # Flutter needs a concrete iPhone destination when embedding a watch.
+            # Let Xcode select its slice. An ARCHS override using NATIVE_ARCH_ACTUAL
+            # makes every concrete iPhone ineligible during destination discovery.
+            settings['ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]'] = 'YES'
             for key in list(settings):
                 if key.startswith(('DEVELOPMENT_TEAM', 'CODE_SIGN_ENTITLEMENTS', 'PROVISIONING_PROFILE',
                                    'SWIFT_OBJC_BRIDGING_HEADER')):
@@ -105,6 +123,69 @@ def prepare_project(project_file):
                     'FLUTTER_TARGET': 'lib/main_local_next.dart',
                 })
     project_file.write_bytes(plistlib.dumps(project, sort_keys=False))
+
+
+def configure_watch(objects, watch):
+    """Reuse the pinned single-target watch container, with only Next sources."""
+    watch.update(name=WATCH_TARGET, productName=WATCH_TARGET, dependencies=[], packageProductDependencies=[])
+    objects[watch['productReference']]['path'] = WATCH_TARGET + '.app'
+    group, = watch['fileSystemSynchronizedGroups']
+    if objects[group]['isa'] != 'PBXFileSystemSynchronizedRootGroup':
+        raise ValueError('Review watch source membership')
+    objects[group].update(path=WATCH_TARGET + '/Sources', exceptions=[])
+    for ref in watch['buildPhases']:
+        phase = objects[ref]
+        if phase['isa'] not in {'PBXSourcesBuildPhase', 'PBXFrameworksBuildPhase', 'PBXResourcesBuildPhase'}:
+            raise ValueError('Review new upstream watch phases')
+        phase['files'] = []
+    configs = objects[watch['buildConfigurationList']]
+    refs = [ref for ref in configs['buildConfigurations'] if objects[ref]['name'] in CONFIGS]
+    if {objects[ref]['name'] for ref in refs} != CONFIGS:
+        raise ValueError('Expected three watch dev configurations')
+    configs.update(buildConfigurations=refs, defaultConfigurationName='Release-dev')
+    generated, = [ref for ref, obj in objects.items() if obj.get('path') == 'Flutter/Generated.xcconfig']
+    for ref in refs:
+        objects[ref]['baseConfigurationReference'] = generated
+        objects[ref]['buildSettings'] = {
+            'PRODUCT_NAME': WATCH_TARGET, 'PRODUCT_BUNDLE_IDENTIFIER': WATCH_BUNDLE,
+            'SKIP_INSTALL': 'YES', 'SDKROOT': 'watchos', 'SUPPORTED_PLATFORMS': 'watchos watchsimulator',
+            # The donor project uses the iOS-only ARCHS_STANDARD_64_BIT.
+            # On device the watch SDK needs its own set, including arm64_32.
+            'ARCHS': '$(ARCHS_STANDARD)',
+            'TARGETED_DEVICE_FAMILY': '4', 'WATCHOS_DEPLOYMENT_TARGET': '10.0',
+            'CURRENT_PROJECT_VERSION': '$(FLUTTER_BUILD_NUMBER)', 'MARKETING_VERSION': '$(FLUTTER_BUILD_NAME)',
+            'GENERATE_INFOPLIST_FILE': 'YES', 'INFOPLIST_FILE': WATCH_TARGET + '/Info.plist',
+            'INFOPLIST_KEY_WKCompanionAppBundleIdentifier': BUNDLE,
+            'DEVELOPMENT_TEAM': '$(OMI_APPLE_TEAM_ID)', 'CODE_SIGN_STYLE': 'Automatic',
+            'ASSETCATALOG_COMPILER_APPICON_NAME': ICON, 'SWIFT_VERSION': '5.0',
+            'OTHER_LDFLAGS': '', 'HEADER_SEARCH_PATHS': '', 'LIBRARY_SEARCH_PATHS': '',
+            'FRAMEWORK_SEARCH_PATHS': '', 'SWIFT_OBJC_BRIDGING_HEADER': '', 'CODE_SIGN_ENTITLEMENTS': '',
+            'LD_RUNPATH_SEARCH_PATHS': ['$(inherited)', '@executable_path/Frameworks'],
+        }
+
+
+def prepare_watch(ios):
+    target = ios / WATCH_TARGET
+    sources = target / 'Sources'
+    # A synchronized group compiles everything in this generated folder.
+    # Recreate it so removed files cannot survive a second materialization.
+    if sources.exists():
+        shutil.rmtree(sources)
+    shutil.copytree(HERE / 'watch', sources)
+    shutil.copyfile(HERE / 'ios/WatchMemo.swift', sources / 'WatchMemo.swift')
+    assets = sources / 'Assets.xcassets'
+    icons = assets / f'{ICON}.appiconset'
+    shutil.copytree(HERE / 'ios' / f'{ICON}.appiconset', icons)
+    catalog = json.loads((icons / 'Contents.json').read_text())
+    catalog['images'][0]['platform'] = 'watchos'
+    (icons / 'Contents.json').write_text(json.dumps(catalog))
+    (assets / 'Contents.json').write_text(json.dumps({'info': catalog['info']}))
+    info = {
+        'CFBundleDisplayName': NAME, 'WKApplication': True, 'WKCompanionAppBundleIdentifier': BUNDLE,
+        'NSMicrophoneUsageDescription': 'Record dictation on this watch, including when your iPhone is away.',
+        'UIBackgroundModes': ['audio'],
+    }
+    (target / 'Info.plist').write_bytes(plistlib.dumps(info))
 
 
 def prepare_info(runner):
@@ -163,7 +244,10 @@ def prepare(app):
     (runner / 'NextCV1.swift').write_text((HERE / 'ios/NextCV1.swift').read_text() + '\n' +
                                          (HERE / 'ios/CV1Protocol.swift').read_text() + '\n' + swift_cv1_uuids(app))
     shutil.copyfile(HERE / 'ios' / 'Podfile', ios / 'Podfile')
-    # Runner is the only target in this disposable project.
+    for name in PHONE_SOURCES[1:]:
+        shutil.copyfile(HERE / 'ios' / name, runner / name)
+    prepare_watch(ios)
+    # Runner embeds OmiWatch through the explicit target dependency.
     for scheme in (ios / 'Runner.xcodeproj' / 'xcshareddata' / 'xcschemes').glob('*.xcscheme'):
         if scheme.name != 'dev.xcscheme':
             scheme.unlink()

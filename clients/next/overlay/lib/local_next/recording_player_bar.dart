@@ -3,6 +3,7 @@ import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import 'accents.dart';
+import 'settings_labels.dart';
 
 class RecordingPlayerBar extends StatefulWidget {
   const RecordingPlayerBar({
@@ -36,12 +37,25 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
     final length = widget.duration.inMilliseconds.toDouble();
     final position = (dragging ?? widget.position.inMilliseconds.toDouble()).clamp(0.0, length > 0 ? length : 0.0);
     final canSeek = length > 0 && widget.onSeek != null;
+    final apple = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      _ => false,
+    };
     String clock(double milliseconds) => OmiDuration.offset(milliseconds ~/ 1000);
     final accent = NextAccent.teal.of(context);
-    final clockText = Text(
-      '${clock(position)} / ${clock(length)}',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+    String time(double ms) => '${clock(ms)} / ${clock(length)}';
+    final clockText = ExcludeSemantics(
+      excluding: apple,
+      child: Text(
+        time(position),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+      ),
     );
+    void seek(double value) {
+      setState(() => dragging = null);
+      widget.onSeek!(Duration(milliseconds: value.round()));
+    }
+
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
@@ -53,19 +67,36 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
         children: [
           LayoutBuilder(
             builder: (context, box) {
-              final slider = Slider(
-                activeColor: NextAccent.teal.of(context),
+              // Material Slider's value-indicator overlay can detach the whole
+              // iOS accessibility tree on a pushed route (flutter/flutter#194541).
+              Widget slider = Slider.adaptive(
+                activeColor: accent,
                 value: position,
                 max: length > 0 ? length : 1,
                 semanticFormatterCallback: clock,
                 onChanged: canSeek ? (value) => setState(() => dragging = value) : null,
-                onChangeEnd: canSeek
-                    ? (value) {
-                        setState(() => dragging = null);
-                        widget.onSeek!(Duration(milliseconds: value.round()));
-                      }
-                    : null,
+                onChangeEnd: canSeek ? seek : null,
               );
+              if (apple) {
+                // CupertinoSlider reports percentages and only calls onChanged
+                // for accessibility adjustments. Commit each adjustment as a seek.
+                final step = (length / 10).clamp(1000.0, 10000.0);
+                final next = (position + step).clamp(0.0, length);
+                final previous = (position - step).clamp(0.0, length);
+                slider = Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  slider: true,
+                  enabled: canSeek,
+                  label: pairedSettingsLabel(context, 'playerPosition'),
+                  value: time(position),
+                  increasedValue: time(next),
+                  decreasedValue: time(previous),
+                  onIncrease: canSeek && next > position ? () => seek(next) : null,
+                  onDecrease: canSeek && previous < position ? () => seek(previous) : null,
+                  child: LayoutBuilder(builder: _tapToSeek(slider, canSeek ? seek : null, length)),
+                );
+              }
               if (box.maxWidth < MediaQuery.textScalerOf(context).scale(226)) {
                 return Column(children: [slider, clockText]);
               }
@@ -149,4 +180,19 @@ class _RecordingPlayerBarState extends State<RecordingPlayerBar> {
       ),
     );
   }
+
+  // Keep track taps as well as the native thumb drag on Apple platforms.
+  LayoutWidgetBuilder _tapToSeek(Widget slider, ValueChanged<double>? seek, double length) => (context, box) {
+    const inset = 22.0; // CupertinoSlider track padding and thumb radius.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: seek == null || box.maxWidth <= 2 * inset
+          ? null
+          : (tap) {
+              final fraction = ((tap.localPosition.dx - inset) / (box.maxWidth - 2 * inset)).clamp(0.0, 1.0);
+              seek(length * (Directionality.of(context) == TextDirection.rtl ? 1 - fraction : fraction));
+            },
+      child: SizedBox(height: 44, child: slider),
+    );
+  };
 }

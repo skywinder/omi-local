@@ -20,6 +20,26 @@ typedef LocalSpeechRange = ({int first, int end});
 typedef LocalSpeechFilter =
     Future<List<LocalSpeechRange>> Function(String codec, List<Uint8List> packets, int preroll, int pauseSeconds);
 
+/// States that still require the original server credentials. A finish marker
+/// reserves bytes but becomes a pending delivery only once promoted to ready.
+enum LocalJournalEntry {
+  part,
+  vad,
+  held,
+  ready,
+  finish;
+
+  static LocalJournalEntry? fromPath(String path) {
+    final dot = path.lastIndexOf('.');
+    if (dot < 0) return null;
+    final suffix = path.substring(dot + 1);
+    for (final entry in values) {
+      if (entry.name == suffix) return entry;
+    }
+    return null;
+  }
+}
+
 enum LocalDeliveryIssue implements Exception {
   connection,
   tls,
@@ -74,6 +94,10 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
   final _recordings = <LocalAudioRecording>{};
   int _queuedBytes = 0;
   int pendingParts = 0;
+  int _unsealed = 0, _drafts = 0;
+  int get unsealedParts => _unsealed;
+  int get speechDrafts => _drafts;
+  int get readyParts => pendingParts - _unsealed - _drafts;
   int pendingBytes = 0;
   int _deliveryRevision = 0;
   int get deliveryRevision => _deliveryRevision;
@@ -129,6 +153,19 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
 
   static bool requiresDeliveryV2(Uint8List bytes) => deliveryVersion(bytes) >= 2;
   static int deliveryVersion(Uint8List bytes) => _header(bytes).header['version'] as int;
+  static bool isWatchPart(Uint8List bytes) => _header(bytes).header['source'] == 'apple_watch';
+
+  /// Both the streaming journal and an immutable Watch WAV advance only on the
+  /// server's durable acknowledgement of this exact envelope.
+  static void requireReceipt(Uint8List body, Map<String, dynamic> receipt) {
+    final id = _header(body).header['id'];
+    if (id is! String ||
+        receipt['stored'] != true ||
+        receipt['id'] != id ||
+        receipt['sha256'] != sha256.convert(body).toString()) {
+      throw LocalDeliveryIssue.receipt;
+    }
+  }
 
   static ({Map<String, dynamic> header, int offset}) _header(Uint8List bytes) {
     if (bytes.length < 12 || !listEquals(bytes.sublist(0, 8), magic)) {
@@ -347,19 +384,17 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _countPending() async {
-    var count = 0;
-    var bytes = 0;
-    for (final entity in directory.listSync()) {
-      if (entity is File) {
-        final pending =
-            entity.path.endsWith('.ready') ||
-            entity.path.endsWith('.vad') ||
-            entity.path.endsWith('.held') ||
-            entity.path.endsWith('.part');
-        if (pending) count++;
-        if (pending || entity.path.endsWith('.finish')) bytes += await entity.length();
-      }
+    var count = 0, unsealed = 0, drafts = 0, bytes = 0;
+    for (final entity in directory.listSync().whereType<File>()) {
+      final entry = LocalJournalEntry.fromPath(entity.path);
+      if (entry == null) continue;
+      if (entry != LocalJournalEntry.finish) count++;
+      if (entry == LocalJournalEntry.part) unsealed++;
+      if (entry == LocalJournalEntry.vad || entry == LocalJournalEntry.held) drafts++;
+      bytes += await entity.length();
     }
+    _unsealed = unsealed;
+    _drafts = drafts;
     pendingParts = count;
     pendingBytes = bytes;
     if (!_disposed) notifyListeners();
@@ -409,6 +444,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
           if (!_disposed) notifyListeners();
         });
     _uploading = run;
+    if (deliveryFailed || readyParts > 0 || speechDrafts > 0) _notifyChanged();
     return run;
   }
 
@@ -495,6 +531,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
     }
     await _serial(() async {
       await staged.delete();
+      _drafts--;
       pendingBytes -= bytes.length;
       pendingParts--;
     });
@@ -534,6 +571,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
       pendingBytes += body.length;
     }
     await staged.delete();
+    _drafts--;
     pendingParts--;
     pendingBytes -= bytes.length;
   });
@@ -543,10 +581,22 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
     final issues = <LocalDeliveryIssue>{if (_recoveryFailed) LocalDeliveryIssue.localFile};
     final blocked = <String>{};
     try {
-      for (final staged in directory.listSync().whereType<File>().where(
-        (f) => f.path.endsWith('.vad') || f.path.endsWith('.held'),
-      )) {
+      final drafts = directory
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.vad') || f.path.endsWith('.held'))
+          .toList();
+      final names = drafts.map((f) => f.path).toSet();
+      for (final staged in drafts) {
         if (_disposed) return;
+        // Two drafts with the same ID may contain different audio. Preserve both
+        // and never let directory order choose which one receives the receipt.
+        final stem = staged.path.substring(0, staged.path.lastIndexOf('.'));
+        if (names.contains('$stem.vad') && names.contains('$stem.held')) {
+          blocked.add('$stem.ready');
+          issues.add(LocalDeliveryIssue.localFile);
+          continue;
+        }
         try {
           try {
             if (staged.path.endsWith('.held')) {
@@ -560,20 +610,22 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
         } on LocalDeliveryIssue catch (issue) {
           issues.add(issue);
         } on FileSystemException {
-          blocked.add(staged.path.replaceFirst(RegExp(r'\.(vad|held)$'), '.ready'));
+          blocked.add('$stem.ready');
           issues.add(LocalDeliveryIssue.queueStorage);
         } catch (_) {
-          blocked.add(staged.path.replaceFirst(RegExp(r'\.(vad|held)$'), '.ready'));
+          blocked.add('$stem.ready');
           issues.add(LocalDeliveryIssue.speechReview);
         }
       }
       final files = directory.listSync().whereType<File>().where((file) => file.path.endsWith('.ready')).toList()
         ..sort((a, b) => a.path.compareTo(b.path));
+      if (files.isNotEmpty) _notifyChanged();
       for (final file in files) {
+        if (_disposed) return;
         if (blocked.contains(file.path)) continue;
         try {
+          if (await file.length() > maxPartBytes) throw const FormatException('Oversized local audio part');
           final body = await file.readAsBytes();
-          if (body.length > maxPartBytes) throw const FormatException('Oversized local audio part');
           final header = _header(body).header;
           if (header.containsKey('speech_review')) throw LocalDeliveryIssue.speechReview;
           final Map<String, dynamic> receipt;
@@ -592,13 +644,15 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
           } catch (_) {
             throw LocalDeliveryIssue.server;
           }
-          if (receipt['stored'] != true ||
-              receipt['id'] != header['id'] ||
-              receipt['sha256'] != sha256.convert(body).toString()) {
-            throw LocalDeliveryIssue.receipt;
-          }
-          await file.delete(); // Only this exact immutable body has been acknowledged.
-          _deliveryRevision++;
+          requireReceipt(body, receipt);
+          // Serialize removal with rescans so the next part sees released space.
+          await _serial(() async {
+            await file.delete();
+            pendingParts--;
+            pendingBytes -= body.length;
+            _deliveryRevision++;
+          });
+          _notifyChanged();
           final boundary = receipt['conversation_boundary_sample'];
           if (header['version'] == 3 && header['silence_seconds'] != 0 && boundary is int && boundary > 0) {
             onConversationBoundary?.call(header['recording_id'] as String, boundary);
@@ -621,7 +675,7 @@ class LocalAudioJournal extends ChangeNotifier with WidgetsBindingObserver {
       issues.add(LocalDeliveryIssue.queueStorage);
     } finally {
       _deliveryIssues = Set.unmodifiable(issues);
-      if (!_disposed && (pendingParts > 0 || issues.contains(LocalDeliveryIssue.queueStorage))) {
+      if (!_disposed && (readyParts > 0 || speechDrafts > 0 || issues.contains(LocalDeliveryIssue.queueStorage))) {
         _retry = Timer(const Duration(seconds: 15), retry);
       }
     }
@@ -792,6 +846,7 @@ class LocalAudioRecording {
     _packetCount = preroll.length;
     outbox.pendingBytes += _bytes;
     outbox.pendingParts++;
+    outbox._unsealed++;
     outbox._notifyChanged();
   }
 
@@ -811,6 +866,8 @@ class LocalAudioRecording {
     if (_grouped && _freshPackets > 0) await outbox._writeFinishMarker(_partHeader!);
     await _file!.rename(_file!.path.replaceFirst(RegExp(r'\.part$'), reviewSpeech ? '.vad' : '.ready'));
     _file = null;
+    outbox._unsealed--;
+    if (reviewSpeech) outbox._drafts++;
     outbox.retry();
   }
 

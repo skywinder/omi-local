@@ -32,6 +32,16 @@ def test_legacy_client_keeps_server_wav_and_updated_client_previews_without_dupl
             assert audio.readframes(160) == pcm
 
 
+@pytest.mark.parametrize('invalid', [
+    {'headers': {}}, {'codec': 'opus'}, {'sample_rate': 8000}, {'channels': 2},
+])
+def test_partial_watch_stream_cannot_become_a_legacy_recording(invalid):
+    options = dict(offline=True, session_id=str(uuid.uuid4()), headers={'x-omi-local-audio-outbox': '1'},
+                   source='apple_watch', codec='pcm16', sample_rate=16000, channels=1)
+    with pytest.raises(ValueError, match='outbox preview'):
+        initialize_local_capture(**{**options, **invalid})
+
+
 def test_early_flush_only_for_negotiated_group_and_once_per_speech_interval(monkeypatch):
     from utils import local_conversation_groups as groups
 

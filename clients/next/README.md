@@ -7,6 +7,14 @@ Keychain. The existing app owns its pending phone recordings.
 
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
+The iOS build includes [Omi Next for Apple Watch](../../docs/APPLE_WATCH.md).
+Record without a nearby phone. The Apple Watch row on iPhone shows the recorder,
+duration and charge. Open it for device controls, transfers and export. On a server
+advertising `local_watch_live_version=1`, tap **Live** during a recording for
+text and translation. This requires a reachable watch and a foreground viewer.
+Completed recordings still use the file inbox and durable server receipts.
+Before pairing a server you can play and export WAVs from the Apple Watch card.
+
 On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending
 connection or stalled GATT discovery times out and returns to the saved-device
 reconnect flow. Explicit device disconnect cancels the outstanding attempt.
@@ -112,8 +120,12 @@ python3 clients/next/iphone.py /path/to/omi --simulator
 python3 clients/next/iphone.py /path/to/omi --install
 ```
 
-Use `--simulator --install` for a simulator. A device install requires a paired,
-available iPhone and a provisioning profile for the Next bundle.
+Use `--simulator --install` for a simulator. Install the watchOS SDK in Xcode
+before building the companion. A device install requires a paired, available
+iPhone, compatible watch and development provisioning for both
+`org.omilocal.next` and `org.omilocal.next.watchkitapp` on the same team.
+The launcher verifies both signatures and versions. Test file delivery on a
+physical pair. The iPhone simulator alone cannot establish that path.
 
 ## Android debug build
 
@@ -166,7 +178,7 @@ The capture buttons sit above the Live Transcript card, with a dedicated phone
 mic button. CV1 mute is in the Live Transcript card while recording. The active Stop button shows elapsed recording time.
 Open Live settings for the paired server, speaker limit and silence cutoff. Tap **Live transcription settings** to edit the audio buffer, speaker limit and draft display. Save to update the shared server profile and apply the changes to supported active streams.
 The upload icon counts local parts, including the open part. Tap it to see
-how many are still recording and how many await confirmation. Finished parts
+the server, space used, open parts, speech checks and parts awaiting confirmation. Finished parts
 upload automatically. If delivery pauses, the sheet explains the issue and
 offers **Retry**. You can also open it from **Settings → Phone → server**.
 Live stays open while the selected input listens for the next conversation.
@@ -281,11 +293,20 @@ preset file at runtime.
 
 ## Server status
 
-Open **Server status** from the archive to see confirmed paired access, audio
+Open **Conversations → Settings and diagnostics → Server status** to see paired access, audio
 received by the server, Live transcription and Live diarization. The same
-screen shows final transcription, diarization and summary readiness when the
-server reports fresh stage data. The Local and Next clients share the wire
-model for `GET /v1/local/status`.
+screen shows active profiles and the time of the server's last background check.
+Tap a service to open its stage. Both Live rows open the Live profile.
+Finished transcripts use separate speech and speaker services. An idle Live relay also needs
+a matching service check to show readiness. A stale report or a different
+reported configuration leaves readiness unknown. Once a Live card has a
+configuration revision, only an observation of that revision confirms its status.
+Older servers can still show unversioned observations for unversioned Live cards.
+An automatic summary needs a matching revision to identify its loaded model.
+If lookup of the active profiles fails, an idle Live provider remains unconfirmed.
+Other stages keep their fresh observations with a warning. A dedicated
+translator needs a server that reports its status. Inherited translation can
+use the summary status on older servers.
 
 Next refreshes diagnostics while the screen is visible in the foreground.
 Older servers without the endpoint show an unavailable-diagnostics state.
@@ -682,16 +703,30 @@ durable audio samples to publish and trim saved conversations.
 
 ## Processing profiles
 
-Open the processing controls from the paired library. Next shows the server's
+Open **Settings and diagnostics → Processing**. Next shows the server's
 effective profile and the prepared choices for each supported stage. Live STT,
 final transcription and diarization are selected separately. The summary
 and translation cards show the configurations published on the server. On an
 updated server these cards also support editing profiles. Translation can use a
 dedicated profile or inherit the applied summary profile.
 
-Select a prepared profile and confirm while capture is idle. Confirmation
-uses the registry revision read by the screen and waits for the effective
-profile returned by the server. After a conflict or an uncertain result,
+Use **Check** on any supported row, even while recording. It checks the saved
+connection from the paired server without sending audio, switching or saving.
+The duration is the probe time. A response alone cannot prove model readiness
+or transcription quality. Results expire after three minutes or a refresh.
+Older servers only support direct checks for editable drafts with complete
+settings. Use **Settings → Providers** in the web library for the other rows.
+
+The radio button marks your choice. **Active** shows what the server uses.
+Select a profile and tap **Apply** while capture is idle. To switch back, apply
+the previous saved profile. During Apply the phone blocks new microphone and
+CV1 starts until the paired request finishes. Live, finished speaker labels and summaries offer
+**Off**. Final transcription requires a provider. **Use the summary model**
+restores translation inheritance. Change the buffer, speaker limit and draft
+visibility under **Live transcription settings** for the active Live profile.
+
+Apply uses the displayed registry revision and waits for the effective
+profile from the server. After a conflict or an uncertain result,
 refresh before confirming again. Next can create, edit and test drafts for
 external Live STT, OpenAI-compatible final STT, Mycelia diarization, summary and
 translation. It can list models for final STT, summary and translation. The

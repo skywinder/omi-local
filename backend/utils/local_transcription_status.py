@@ -86,8 +86,8 @@ def final_status():
         return _status('unavailable', 'invalid_configuration')
 
 
-STAGE_STATUSES = {'ready', 'unavailable', 'misconfigured', 'disabled'}
-STAGE_NAMES = ('live', 'stt', 'diarization', 'summary')
+STAGE_STATUSES = {'ready', 'available', 'unavailable', 'misconfigured', 'disabled'}
+STAGE_NAMES = ('live', 'stt', 'diarization', 'summary', 'translation')
 STALE_AFTER_SECONDS = 180
 
 
@@ -117,13 +117,16 @@ def provider_stages(*, now=None):
     if type(checked_at) is not int or checked_at < 0:
         return None
     current = time.time() if now is None else now
-    result = {'checked_at': checked_at, 'stale': current - checked_at > STALE_AFTER_SECONDS}
+    result = {'checked_at': checked_at, 'stale': not 0 <= current - checked_at <= STALE_AFTER_SECONDS}
     for stage in STAGE_NAMES:
         entry = report['stages'].get(stage)
         if not isinstance(entry, dict):
             continue
         status = entry.get('status')
         row = {'status': status if status in STAGE_STATUSES else 'unknown'}
+        revision = entry.get('configuration_revision')
+        if type(revision) is int and revision >= 0:
+            row['configuration_revision'] = revision
         for field in ('kind', 'name'):
             value = entry.get(field)
             if isinstance(value, str) and value.strip() and value.isprintable():

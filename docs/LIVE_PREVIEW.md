@@ -55,11 +55,15 @@ only sends drafts, Next can keep the last one visible until new text arrives.
 This never acknowledges an audio part. Filtered pauses send text keepalives
 without forwarding quiet audio. With no positive silence cutoff, Next releases
 the preview connection after one minute of quiet.
-The home screen uses the original Omi interface; tap the recording card to open
-text. There is no temporary **Transcript** button.
+In Next, open the recording card for the phone or CV1. For [Apple Watch](APPLE_WATCH.md#live-text-and-translation),
+tap **Live** on its own row and confirm the destination. An active iPhone viewer
+requests new samples from the watch's current WAV. It never forwards a backlog
+from before consent. The watch sends one message at a time, drops excess lag
+and ends the stream when the viewer leaves. A pause closes the live input.
+The watch retains the original recording through gaps and reconnects.
 
 CV1 sends Opus; the backend decodes it to little-endian PCM16, mono, 16 kHz.
-The phone microphone sends PCM16. A copy of the PCM goes over local WebSocket
+The phone microphone and watch send PCM16. A copy of the PCM goes over local WebSocket
 `/asr`. Next delivers the archive through the separate durable outbox. Legacy
 clients use the listen handler for WAV capture. Live text remains in memory and
 the independently selected final STT engine processes completed WAVs.

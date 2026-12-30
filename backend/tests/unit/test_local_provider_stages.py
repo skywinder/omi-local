@@ -25,7 +25,8 @@ def test_provider_stages_keep_only_fixed_fields_and_flag_stale_reports(monkeypat
         'stt': {'status': 'ready', 'kind': 'openai-compatible', 'name': 'GPU whisper', 'latency_ms': 12, 'message': 'private'},
         'diarization': {'status': 'unavailable', 'kind': 'mycelia', 'name': 'x' * 300},
         'live': {'status': 'disabled'},
-        'summary': {'status': 'weird'},
+        'summary': {'status': 'weird', 'configuration_revision': True},
+        'translation': {'status': 'available', 'configuration_revision': 12, 'profile_id': 'private'},
         'bogus': {'status': 'ready'},
     }})
     stages = local_transcription_status.provider_stages(now=1_100)
@@ -35,7 +36,9 @@ def test_provider_stages_keep_only_fixed_fields_and_flag_stale_reports(monkeypat
         'diarization': {'status': 'unavailable', 'kind': 'mycelia', 'name': 'x' * 100},
         'live': {'status': 'disabled'},
         'summary': {'status': 'unknown'},
+        'translation': {'status': 'available', 'configuration_revision': 12},
     }
+    assert local_transcription_status.provider_stages(now=999)['stale'] is True
     assert local_transcription_status.provider_stages(now=1_000 + 400)['stale'] is True
 
 

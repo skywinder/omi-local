@@ -403,7 +403,8 @@ Use the full Compose file list for future starts. The app streams an inventory
 at startup and every five minutes. For an immediate scan, run
 `docker compose -f compose.yaml -f compose.semantic.yaml exec -T app python docker/runtime.py semantic-refresh`.
 The first scan encodes the archive. Later scans reuse vectors for unchanged
-records. If a scan stops before completion, the previous index remains usable.
+records. Only one scan can write at a time. An interrupted scan leaves the
+previous index usable and releases the write lock before the next attempt.
 
 ## Development and updates
 

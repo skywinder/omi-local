@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import AsyncExitStack
+import fcntl
 import io
 import json
 import os
@@ -204,6 +207,9 @@ def test_stt_switch_cannot_silently_discard_or_restore_embedded_diarization(cfg)
         prepare=lambda _, publish: publish())
     with pytest.raises(SettingsError, match='separate diarization provider'):
         activate('stt', saved['profiles'][-1]['id'])
+    status, reason = phone_request(cfg, '/activate', payload={
+        'revision': saved['revision'], 'stage': 'stt', 'id': saved['profiles'][-1]['id']})
+    assert status == 409 and reason['code'] == 'embedded_diarization'
     assert registry.read() == saved
     activate('diarization', None)
     activate('stt', 'current-stt')
@@ -529,9 +535,270 @@ def test_phone_can_select_prepared_engines_but_never_edit_host_execution(cfg, mo
     assert '/synthetic/private' not in json.dumps(public)
     assert phone_request(cfg, '/save', payload={'revision': 1, 'profile': native})[0] == 403
     assert phone_request(cfg, '/probe', payload={'profile': native})[0] == 403
+    assert not public['profiles'][-1]['can_probe_saved']
+    assert phone_request(cfg, '/probe', payload={'revision': 1, 'id': native['id']})[0] == 403
     assert phone_request(cfg, '/profiles/' + native['id'], method='DELETE', payload={'revision': 1})[0] == 403
     status, selected = phone_request(cfg, '/activate', payload={'revision': 1, 'stage': 'stt', 'id': native['id']})
     assert status == 200 and selected['active']['stt'] == native['id']
+
+
+@pytest.mark.parametrize('status', [404, 405])
+def test_live_probe_retains_nested_health_when_root_is_missing(cfg, monkeypatch, status):
+    from dev_harness import local_provider_probe
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert request.method == 'GET' and not request.content
+        return httpx.Response(status) if request.url.path == '/health' else httpx.Response(200, json={'ready': False})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client',
+                        lambda **_: httpx.Client(transport=httpx.MockTransport(respond)))
+    card = {'stage': 'live', 'kind': 'external', 'settings': {'url': 'wss://test.example/asr/omi'}}
+    assert probe(cfg, card)['state'] == 'unavailable'
+    assert paths == ['/health', '/asr/health']
+
+
+def test_saved_managed_live_check_only_looks_up_health(cfg, monkeypatch):
+    from dev_harness import local_provider_probe
+    card = {'stage': 'live', 'kind': 'whisperlivekit', 'name': 'Managed',
+            'settings': {'url': 'ws://127.0.0.1:12345/asr', 'model_dir': '/private/model', 'python': '/missing/python'}}
+    state = Registry(cfg).save({'revision': 0, 'profile': card})
+    _, public = phone_request(cfg, method='GET')
+    row = public['profiles'][-1]
+    assert row['can_probe_saved'] and not row['can_edit']
+    assert '/private/' not in json.dumps(public)
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        assert request.method == 'GET' and not request.content
+        return httpx.Response(200, json={'ready': True})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client',
+                        lambda **_: httpx.Client(transport=httpx.MockTransport(respond)))
+    status, result = phone_request(cfg, '/probe', payload={'revision': state['revision'], 'id': row['id']})
+    assert status == 200 and result['state'] == 'ready'
+    assert paths == ['/health'] and Registry(cfg).read() == state
+
+
+def test_paired_non_live_switch_rechecks_idle_after_preparation_before_publication(cfg, monkeypatch):
+    from dev_harness import local_provider_probe, local_provider_relay, local_stt_services
+    cfg.local_transport = 'tailscale'
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    change = {'revision': saved['revision'], 'stage': 'summary', 'id': saved['profiles'][-1]['id']}
+    events = []
+
+    def ready(*args, **kwargs):
+        events.append('prepared')
+        return {'state': 'ready'}
+
+    def busy(_cfg):
+        events.append('busy')
+        raise local_stt_services.ServiceError('Recording started during preparation')
+
+    monkeypatch.setattr(local_provider_probe, 'probe', ready)
+    monkeypatch.setattr(local_stt_services, '_capture_status', busy)
+    assert phone_request(cfg, '/activate', payload=change)[0] == 409
+    assert events == ['prepared', 'busy'] and registry.read() == saved
+    monkeypatch.setattr(local_stt_services, '_capture_status', lambda _: {'capture': {'state': 'idle'}})
+    with local_provider_relay.session_gate(cfg):
+        assert phone_request(cfg, '/activate', payload=change)[0] == 409
+    assert registry.read() == saved
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+
+
+@pytest.mark.parametrize('transport,stage', [('tailscale', 'summary'), ('ngrok', 'live')])
+def test_capture_registration_after_idle_snapshot_prevents_publication(cfg, monkeypatch, transport, stage):
+    from dev_harness import local_provider_probe, local_provider_relay, local_stt_services
+    from routers.listen import registry as listen
+
+    cfg.local_transport = transport
+    cfg.provider_mode = 'offline'
+    monkeypatch.setenv('OMI_LOCAL_TRANSPORT', transport)
+    monkeypatch.setenv('OMI_HARNESS_STATE_ROOT', str(cfg.layout.state_root))
+    (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    assert registry.snapshot('live') is None
+    change = {'revision': saved['revision'], 'stage': stage,
+              'id': saved['profiles'][-1]['id'] if stage == 'summary' else None}
+    monkeypatch.setattr(local_provider_probe, 'probe', lambda *a, **kw: {'state': 'ready'})
+    monkeypatch.setattr(local_stt_services, 'start_provider_relay', lambda cfg: None)
+    monkeypatch.setattr(local_stt_services, 'start_configured', lambda *a, **kw: None)
+    idle = {'capture': {'state': 'idle'}, 'live_transcript': {'configurable': True}}
+
+    class Session:
+        offline_runtime = True
+        request = SimpleNamespace(uid='synthetic-owner')
+
+    async def race():
+        loop = asyncio.get_running_loop()
+        session = Session()
+        calls = []
+
+        def status(_cfg):
+            calls.append('idle')
+            if len(calls) == (2 if stage == 'live' else 1):
+                # The backend has already sampled idle. A /listen session starts
+                # before Apply sees that response. Live Off needs no open relay.
+                enter = capture.enter_async_context(listen.registered(session))
+                assert asyncio.run_coroutine_threadsafe(enter, loop).result(timeout=10)
+            return idle
+
+        monkeypatch.setattr(local_stt_services, '_capture_status', status)
+        async with AsyncExitStack() as capture:
+            request, path = ((phone_request, '/activate') if stage == 'summary'
+                             else (http_request, '/api/settings/activate'))
+            response = await asyncio.to_thread(request, cfg, path, payload=change)
+            assert listen._sessions_for(session.request.uid) == [session]
+            assert response[0] == 409
+            assert registry.read() == saved
+            with local_provider_relay.session_gate(cfg, exclusive=True):
+                pass  # No relay session could have prevented this publication.
+        assert not listen._sessions_for(session.request.uid)
+
+    asyncio.run(race())
+    monkeypatch.setattr(local_stt_services, '_capture_status', lambda _: idle)
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+
+
+@pytest.mark.parametrize('direct', [None, 'ws://127.0.0.1:18094/asr', 'ws://127.0.0.1:18090/asr'])
+def test_new_backend_can_register_capture_while_first_relay_attachment_is_being_verified(cfg, monkeypatch, direct):
+    from dev_harness import cli, local_provider_relay, local_stt_services as services
+
+    cfg.local_transport = 'ngrok'
+    cfg.provider_mode = 'offline'
+    if direct:
+        (cfg.layout.state_root / 'live-preview.json').write_text(json.dumps({'enabled': True, 'url': direct}))
+    else:
+        (cfg.layout.state_root / 'live-stt.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': {
+        'stage': 'live', 'kind': 'external', 'name': 'Remote', 'settings': {'url': 'wss://new.example/asr'}}})
+    change = {'revision': saved['revision'], 'stage': 'live', 'id': saved['profiles'][-1]['id']}
+    started = []
+
+    async def probe(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
+    monkeypatch.setattr(services, 'start_configured', lambda *args, **kwargs: None)
+    monkeypatch.setattr(local_provider_relay, 'probe', probe)
+    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123, 'local_live_preview_url': direct or ''})
+    monkeypatch.setattr(cli, '_start_app_services', lambda *a, **kw: started.append(True))
+    if direct:
+        assert saved['effective']['live']['kind'] == 'external'
+        assert saved['effective']['live']['settings'] == {'url': direct}
+
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def stop(*args):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+        def status(_cfg):
+            if started:
+                # The new backend can already admit a silence detector, although
+                # the HTTP response confirming relay readiness is still pending.
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                with local_provider_relay.session_gate(cfg):
+                    old = registry.snapshot('live')
+                    if direct:
+                        assert local_provider_relay.upstream(old, cfg)[0] == direct
+                    else:
+                        assert old is None
+            return {'capture': {'state': 'idle'}, 'live_transcript': {'configurable': bool(started)}}
+
+        monkeypatch.setattr(cli, '_stop_single_service', stop)
+        monkeypatch.setattr(services, '_capture_status', status)
+        assert phone_request(cfg, '/activate', payload=change)[0] == 409
+        assert started == [True] and registry.read() == saved
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
+    assert phone_request(cfg, '/activate', payload=change)[0] == 200
+    assert registry.snapshot('live')['id'] == change['id'] and started == [True]
+
+
+def test_direct_backend_with_unrepresented_live_address_is_not_detached(cfg, monkeypatch):
+    from dev_harness import cli, local_stt_services as services
+
+    cfg.local_transport = 'ngrok'
+    cfg.provider_mode = 'offline'
+    # Older registries may already have lost the explicit preview during a draft save.
+    (cfg.layout.state_root / 'live-preview.json').write_text('{"enabled":false}')
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    address = 'ws://127.0.0.1:18094/asr'
+    (cfg.layout.state_root / 'live-preview.json').write_text(json.dumps({'enabled': True, 'url': address}))
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {}})
+    monkeypatch.setattr(services, 'start_provider_relay', lambda _: None)
+    monkeypatch.setattr(cli, '_service_record', lambda *_: {'pid': 123, 'local_live_preview_url': address})
+    monkeypatch.setattr(cli, '_stop_single_service', lambda *_: pytest.fail('direct listener still in use'))
+    with pytest.raises(services.ServiceError, match='direct'):
+        registry.activate({'revision': 1, 'stage': 'live', 'id': None})
+    assert registry.read() == saved
+
+
+def test_paired_activation_pins_publication_and_rollback_but_not_preparation(cfg):
+    cfg.local_transport = 'tailscale'
+    registry = Registry(cfg)
+    saved = registry.save({'revision': 0, 'profile': summary()})
+    change = {'revision': saved['revision'], 'stage': 'summary', 'id': saved['profiles'][-1]['id']}
+
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def prepare(_profile, publish):
+            fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(capture, fcntl.LOCK_UN)
+            publish()
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            raise RuntimeError('synthetic startup failure')
+
+        with pytest.raises(RuntimeError, match='startup failure'):
+            registry.activate(change, prepare=prepare)
+        fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        assert registry.read() == saved
+
+
+def test_saved_network_probe_uses_only_the_revisioned_card_and_never_activates(cfg, monkeypatch):
+    from dev_harness import local_provider_probe
+    registry = Registry(cfg)
+    live = {'name': 'Paired Live', 'stage': 'live', 'kind': 'external',
+            'settings': {'url': 'wss://live.example/asr/omi', 'preview_mode': 'draft'}}
+    stt = {'name': 'Second recognizer', 'stage': 'stt', 'kind': 'openai-compatible',
+           'settings': {'provider_url': 'https://speech.example/v1', 'model': 'speech', 'runtime_revision': 'v2'}}
+    for revision, profile in enumerate([live, stt]):
+        saved = registry.save({'revision': revision, 'profile': profile, 'api_key': 'synthetic'})
+    seen = []
+
+    def respond(request):
+        assert request.method == 'GET' and not request.content
+        assert request.headers['authorization'] == 'Bearer synthetic'
+        seen.append(request.url.path)
+        if request.url.path == '/health':
+            return httpx.Response(200, json={'ready': False})
+        return httpx.Response(200, json={'data': [{'id': 'speech'}]})
+
+    def client(*, key, timeout):
+        return httpx.Client(transport=httpx.MockTransport(respond), headers={'Authorization': 'Bearer ' + key})
+
+    monkeypatch.setattr(local_provider_probe.transport, 'client', client)
+    status, public = phone_request(cfg, method='GET')
+    assert status == 200
+    for card, expected in zip(public['profiles'][-2:], ['unavailable', 'ready']):
+        assert card['can_probe_saved'] and not card['can_edit']
+        payload = {'revision': public['revision'], 'id': card['id']}
+        assert phone_request(cfg, '/probe', payload={**payload, 'revision': 1})[0] == 409
+        assert phone_request(cfg, '/probe', payload={**payload, 'api_key': 'other'})[0] == 403
+        assert phone_request(cfg, '/save', payload={'revision': 2, 'profile': card})[0] == 403
+        status, result = phone_request(cfg, '/probe', payload=payload)
+        assert status == 200 and result['state'] == expected and 'synthetic' not in json.dumps(result)
+    assert Settings(cfg).dispatch('POST', '/api/settings/probe', {'profile': saved['profiles'][-2]})['state'] == 'unavailable'
+    assert seen == ['/health', '/v1/models', '/health']
+    assert registry.read() == saved
+    live['settings']['preview_mode'] = 'invalid'
+    with pytest.raises(SettingsError):
+        registry.save({'revision': 2, 'profile': live})
 
 
 def test_phone_external_live_cannot_install_or_replace_managed_diarization(cfg):

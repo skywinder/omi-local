@@ -1,5 +1,18 @@
 # Recording delivery and recovery
 
+[Apple Watch dictation](APPLE_WATCH.md) has a separate file inbox. The watch
+seals the WAV first. The iPhone confirms custody only after checking its size,
+format, sample range and SHA-256 and publishing the file with its manifest.
+When the user opts into server delivery, the iPhone reads one minute at a time
+from that WAV. It advances the saved cursor only after matching each immutable
+v3 part receipt and the final finish receipt. The server publishes one unsplit
+recording. Removing a confirmed local copy is manual on both devices.
+Servers advertising `local_watch_live_version=1` also accept a transient
+`apple_watch` outbox preview. Only mono 16 kHz PCM16 is valid. Gaps or an
+interrupted preview cannot create a second WAV, split the recording, advance
+the file cursor or acknowledge delivery.
+The streaming journal below describes phone and CV1 capture.
+
 The updated local iPhone application keeps a private audio outbox on the phone.
 For CV1 Opus and phone-microphone PCM16, each packet delivered to Flutter is
 appended and flushed to a local journal before it is sent to live transcription.
@@ -11,7 +24,11 @@ the RAM-only startup buffer; it is not a durable recording yet.
 
 Omi Local Next shows delivery failures in the audio counter and in the mobile
 settings. Open the counter to see the pending part count, the detected reason
-and the retry action. The journal keeps a part after a connection failure or
+and the retry action. The queue distinguishes unfinished parts, speech drafts
+and uploads waiting for a receipt. Each matched receipt releases space before
+the next upload. If a legacy and a current draft share an ID, the journal keeps
+both on the phone for recovery and blocks that ID. Other uploads continue.
+The journal keeps a part after a connection failure or
 a mismatched receipt. Reopening the queue after a storage access failure uses
 the same 15-second retry interval, including when no parts could be counted.
 

@@ -205,15 +205,49 @@ def test_v1_cannot_silently_opt_into_v2_preroll(tmp_path):
     assert not (tmp_path / 'listen-captures').exists()
 
 
-def group_message(recording_id, index, offset, pcm=b'', *, finish=False, silence=30):
+def group_message(recording_id, index, offset, pcm=b'', *, finish=False, silence=30, source='phone', codec='pcm16'):
     fields = dict(version=3, group_version=1, kind='finish' if finish else 'audio',
                   id=recording_id if finish else str(uuid.uuid5(uuid.UUID(recording_id), str(index))),
-                  recording_id=recording_id, index=index, source='phone', codec='pcm16',
+                  recording_id=recording_id, index=index, source=source, codec=codec,
                   server_id='a'*64, started_at='2026-11-20T08:00:00Z', group_started_at='2026-11-20T08:00:00Z',
                   preroll_frames=0, silence_seconds=silence, first_sample=offset)
     header = json.dumps(fields).encode()
     packets = [pcm[i:i+4000] for i in range(0, len(pcm), 4000)]
     return MAGIC + struct.pack('>I', len(header)) + header + b''.join(struct.pack('>I', len(p)) + p for p in packets)
+
+
+def test_watch_preserves_a_single_unsplit_recording_through_replay(tmp_path):
+    recording = str(uuid.uuid4())
+    options = dict(source='apple_watch', silence=0)
+    pcm = b'\x02\x00' * 3200 + bytes(16000)
+    first = group_message(recording, 0, 0, pcm, **options)
+    last = group_message(recording, 1, len(pcm) // 2, pcm, **options)
+    finish = group_message(recording, 2, 0, finish=True, **options)
+    for body in [last, first, finish, first, finish]:
+        assert accept_part(body, tmp_path, phone_platform='ios') == {
+            'stored': True, 'id': parse_part(body)[0]['id'], 'sha256': hashlib.sha256(body).hexdigest()
+        }
+    audio, = (tmp_path / 'listen-captures').glob('*/audio.wav')
+    with wave.open(str(audio)) as wav:
+        assert wav.readframes(wav.getnframes()) == pcm * 2
+    metadata = json.loads(audio.with_name('metadata.json').read_text())
+    assert metadata['source'] == 'apple_watch'
+    assert metadata['origin'] == {'phone_platform': 'ios'}
+    assert metadata['started_at'] == '2026-11-20T08:00:00+00:00'
+    assert metadata['conversation_group']['recording_id'] == recording
+    assert audio.parent.name == str(uuid.uuid5(uuid.UUID(recording), 'conversation:0'))
+
+
+def test_watch_rejects_unsupported_or_lossy_delivery_before_staging(tmp_path):
+    recording = str(uuid.uuid4())
+    for body in (
+        part(bytes(16), source='apple_watch'),
+        group_message(recording, 0, 0, bytes(16), source='apple_watch', silence=15),
+        group_message(recording, 0, 0, bytes(16), source='apple_watch', silence=0, codec='opus'),
+    ):
+        with pytest.raises(ValueError):
+            accept_part(body, tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
 def test_bad_neighbor_does_not_poison_group_and_disabled_splitting_preserves_silence(tmp_path):

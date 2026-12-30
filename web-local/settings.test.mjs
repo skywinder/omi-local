@@ -408,6 +408,87 @@ test('a provider can be tested directly without changing the active stage', asyn
   assert.equal(ui.root.querySelector('form'), null);
 });
 
+test('manual checks yield to newer observations, expire and clear on reload', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const ui = dom(t), state = serverState();
+  const settings = mountSettings(ui.root, {request: async path =>
+    path === '/probe' ? {state: 'ready'} : structuredClone(state)});
+  await settings.show();
+  const status = () => ui.category('summary').querySelector('.provider-health').textContent;
+  const report = {stale: false, checked_at: 100, summary: {status: 'unavailable', kind: 'openai-compatible', name: 'Local model'}};
+  settings.updateAvailability(report);
+  await ui.click('Test connection');
+  assert.equal(status(), 'Ready to connect');
+  settings.updateAvailability({...report, checked_at: 101});
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  t.mock.timers.tick(180000);
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  await ui.click('Refresh');
+  assert.equal(status(), 'Unavailable');
+  await ui.click('Test connection');
+  state.profiles[0].configuration_revision = 8;
+  await ui.click('Refresh');
+  assert.equal(status(), 'Connection not tested');
+});
+
+test('a slow manual check does not overwrite an observation received while it was running', async t => {
+  const ui = dom(t), state = serverState();
+  let finish;
+  const settings = mountSettings(ui.root, {request: async path => path === '/probe'
+    ? new Promise(resolve => { finish = resolve; }) : structuredClone(state)});
+  await settings.show();
+  const report = {stale: false, checked_at: 100,
+    summary: {status: 'ready', kind: 'openai-compatible', name: 'Local model'}};
+  settings.updateAvailability(report);
+  const pending = ui.click('Test connection');
+  settings.updateAvailability({stale: false, checked_at: 101, summary: {...report.summary, status: 'unavailable'}});
+  finish({state: 'ready'});
+  await pending;
+  assert.equal(ui.category('summary').querySelector('.provider-health').textContent, 'Unavailable');
+});
+
+test('a newer unversioned observation cannot verify a changed Live address with the same name', async t => {
+  const ui = dom(t), state = serverState();
+  const live = {...providerDefaults('live', 'external'), id: 'imported', name: 'Live'};
+  live.settings.url = 'wss://before.example/asr';
+  state.profiles.push(live);
+  state.active.live = live.id;
+  state.effective.live = structuredClone(live);
+  const settings = mountSettings(ui.root, {request: async () => structuredClone(state)});
+  await settings.show();
+  const status = () => ui.category('live').querySelector('.provider-health').textContent;
+  const report = {status: 'unavailable', name: live.name, kind: live.kind};
+  settings.updateAvailability({stale: false, checked_at: 100, live: report});
+  assert.equal(status(), 'Unavailable');
+  live.settings.url = 'wss://after.example/asr';
+  live.configuration_revision = ++state.revision;
+  state.effective.live = structuredClone(live);
+  await ui.click('Refresh');
+  settings.updateAvailability({stale: false, checked_at: 160, live: report});
+  assert.equal(status(), 'Connection not tested');
+  settings.updateAvailability({stale: false, checked_at: 220, live: {
+    ...report, status: 'ready', configuration_revision: live.configuration_revision,
+  }});
+  assert.equal(status(), 'Available');
+});
+
+test('automatic summary can report the loaded model for the applied revision', async t => {
+  const ui = dom(t), state = serverState();
+  delete state.profiles[0].settings.model;
+  state.profiles[0].configuration_revision = 3;
+  state.effective.summary = structuredClone(state.profiles[0]);
+  const settings = mountSettings(ui.root, {request: async () => structuredClone(state)});
+  await settings.show();
+  for (const [revision, status] of [[2, 'Connection not tested'], [3, 'Available']]) {
+    settings.updateAvailability({stale: false, checked_at: 100, summary: {
+      status: 'ready', configuration_revision: revision, kind: 'openai-compatible', name: 'Loaded model',
+    }});
+    assert.equal(ui.category('summary').querySelector('.provider-health').textContent, status);
+  }
+});
+
 test('switching a saved summary template updates the default and keeps the catalog', async t => {
   const ui = dom(t), requests = [], saved = {revision: 7, default_template_id: 'short',
     templates: [{id: 'short', name: 'Compact notes', prompt: 'Keep decisions.'},
@@ -444,6 +525,10 @@ test('all provider categories share one view and only matching active rows inher
   settings.updateAvailability(report);
   assert.equal(health[0].textContent, 'Available');
   assert.equal(health[1].textContent, 'Connection not tested');
+  settings.updateAvailability({...report, summary: {...report.summary, status: 'available'}});
+  assert.equal(health[0].textContent, 'Server responded');
+  settings.updateAvailability({...report, summary: {...report.summary, configuration_revision: 999}});
+  assert.equal(health[0].textContent, 'Connection not tested');
   ui.click('Edit', 'summary');
   const draft = ui.input('name', 'Unsaved name');
   settings.updateAvailability({...report, stale: true});

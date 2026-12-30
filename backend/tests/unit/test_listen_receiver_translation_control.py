@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils import local_conversation_groups, local_live_preview, offline_audio_capture
+from utils import local_audio_delivery, local_conversation_groups, local_live_preview, offline_audio_capture
 from utils.stt import speaker_identity
 
 
@@ -32,6 +32,7 @@ def listen_modules():
     The exercised normalization and speaker epoch helpers remain real too.
     """
     real_helpers = {
+        'utils.local_audio_delivery': local_audio_delivery,
         'utils.local_conversation_groups': local_conversation_groups,
         'utils.local_live_preview': local_live_preview,
         'utils.offline_audio_capture': offline_audio_capture,
@@ -145,6 +146,34 @@ def test_runtime_normalizes_language_and_updates_an_existing_preview(listen_modu
     assert runtime.live_translation_language is None
     assert runtime.live_translation_other_language is None
     assert calls == [(None, None, None), ('fr', None, None), ('es', 'ru', 2), (None, None, 3)]
+
+
+def test_watch_preview_delivers_pcm_without_writing_or_requesting_a_silence_cut(listen_modules):
+    _, module = listen_modules
+    runtime = module.ListenSessionRuntime.__new__(module.ListenSessionRuntime)
+    runtime.offline_runtime = True
+    runtime.session_id = str(uuid.uuid4())
+    # Even a stale phone cutoff must not split a complete watch memo.
+    headers = {
+        'x-omi-local-audio-outbox': '1',
+        'x-omi-local-recording-group': str(uuid.uuid4()),
+        'x-omi-local-group-silence': '15',
+    }
+    runtime.request = SimpleNamespace(
+        source='apple_watch', codec='pcm16', channels=1, sample_rate=16000,
+        websocket=SimpleNamespace(headers=headers),
+    )
+    runtime._initialize_local_audio_capture()
+    assert runtime.outbox_preview_only and runtime.capture_sink is None
+    assert runtime.group_silence_boundary is None
+    received = []
+    runtime.local_preview = SimpleNamespace(feed=received.append)
+    frames = [b'\x01\x00' * 2048, b'\x00\x00' * 160]
+    for pcm in frames:
+        runtime.capture_decoded_audio(encoded_bytes=len(pcm), pcm=pcm)
+    assert received == frames
+    assert runtime.outbox_preview_frames == 2
+    assert runtime.outbox_preview_pcm_bytes == len(b''.join(frames))
 
 
 def test_live_preview_runtime_preserves_original_pcm_capture(tmp_path, listen_modules):

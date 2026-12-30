@@ -242,13 +242,14 @@ def test_model_process_does_not_receive_backend_or_provider_credentials(monkeypa
     assert env['NLTK_DATA'] == '/tmp/nltk-data'
 
 
-def test_completed_capture_with_stale_metadata_is_accepted_but_active_pcm_is_not(tmp_path):
+@pytest.mark.parametrize('source', ['phone', 'apple_watch'])
+def test_completed_capture_with_stale_metadata_is_accepted_but_active_pcm_is_not(tmp_path, source):
     audio = audio_file(tmp_path)
     metadata = {'status': 'completed', 'decode_errors': 0, 'duration_seconds': 1,
-                'started_at': '2026-01-01T00:00:00Z', 'source': 'phone'}
+                'started_at': '2026-01-01T00:00:00Z', 'source': source}
     audio.with_name('metadata.json').write_text(json.dumps(metadata))
     audio.with_name('metadata.json.part').write_text('stale progress')
-    assert local_stt.inspect_audio(audio)['source'] == 'phone'
+    assert local_stt.inspect_audio(audio)['source'] == source
     audio.with_name('audio.pcm.part').write_bytes(b'\0\0')
     with pytest.raises(local_stt.TranscriptionError):
         local_stt.inspect_audio(audio)

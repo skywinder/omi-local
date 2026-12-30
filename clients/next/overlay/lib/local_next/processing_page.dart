@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+import 'accents.dart';
+import 'next_panel.dart';
 import 'processing.dart';
 import 'processing_editor.dart';
 import 'settings_labels.dart';
@@ -26,11 +30,26 @@ class LocalNextProcessingPage extends StatefulWidget {
   State<LocalNextProcessingPage> createState() => _ProcessingPageState();
 }
 
+typedef _Check = ({NextProcessingProbe? result, NextProcessingFailure? error, DateTime time});
+
 class _ProcessingPageState extends State<LocalNextProcessingPage> {
   NextProcessingSettings? _settings;
   final _selected = <NextProcessingStage, String>{};
   NextProcessingFailure? _failure;
   bool _busy = false;
+  bool _switchRejected = false;
+  NextProcessingProfile? _checking;
+  final _checks = <NextProcessingProfile, _Check>{};
+  final _expiry = <NextProcessingProfile, Timer>{};
+
+  void _clearChecks() {
+    for (final timer in _expiry.values) {
+      timer.cancel();
+    }
+    _expiry.clear();
+    _checks.clear();
+    _checking = null;
+  }
 
   @override
   void initState() {
@@ -57,6 +76,7 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
   @override
   void dispose() {
     widget.capture?.removeListener(_captureChanged);
+    _clearChecks();
     super.dispose();
   }
 
@@ -64,12 +84,14 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
 
   Future<void> _refresh() => _request(widget.client.fetch);
 
-  Future<void> _request(Future<NextProcessingSettings> Function() operation) async {
+  Future<void> _request(Future<NextProcessingSettings> Function() operation, {bool switching = false}) async {
     if (_busy) return;
     final client = widget.client;
     setState(() {
       _busy = true;
       _failure = null;
+      _switchRejected = false;
+      _clearChecks();
     });
     try {
       final settings = await operation();
@@ -86,6 +108,7 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
       if (!mounted || widget.client != client) return;
       setState(() {
         _failure = error is NextProcessingFailure ? error : NextProcessingFailure.unavailable;
+        _switchRejected = switching && _failure == NextProcessingFailure.conflict;
         // A lost write response can follow publication. Read before offering another write.
         _settings = null;
         _selected.clear();
@@ -99,7 +122,7 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
     final settings = _settings;
     final id = _selected[stage];
     if (_busy || settings == null || widget.isRecording() || !settings.canActivate(stage, id)) return;
-    await _request(() => widget.client.activate(settings, stage, id));
+    await _request(() => widget.client.activate(settings, stage, id), switching: true);
   }
 
   Future<void> _edit(NextProcessingSettings state, NextProcessingStage stage, [NextProcessingProfile? profile]) async {
@@ -144,6 +167,121 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
     await _request(() => client.delete(state, profile));
   }
 
+  Future<void> _probe(NextProcessingSettings state, NextProcessingProfile profile) async {
+    if (_busy || state != _settings || !profile.canProbe) return;
+    setState(() {
+      _busy = true;
+      _checking = profile;
+      _expiry.remove(profile)?.cancel();
+      _checks.remove(profile);
+    });
+    NextProcessingProbe? result;
+    NextProcessingFailure? failure;
+    try {
+      result = await widget.client.probeSaved(state, profile);
+    } on NextProcessingFailure catch (error) {
+      failure = error;
+    }
+    if (!mounted || _checking != profile) return;
+    setState(() {
+      _busy = false;
+      _checking = null;
+      if (failure == NextProcessingFailure.conflict || failure == NextProcessingFailure.unauthorized) {
+        _clearChecks();
+        _settings = null;
+        _selected.clear();
+        _failure = failure;
+        return;
+      }
+      _checks[profile] = (result: result, error: failure, time: DateTime.now());
+      _expiry[profile] = Timer(const Duration(minutes: 3), () {
+        setState(() {
+          _checks.remove(profile);
+          _expiry.remove(profile);
+        });
+      });
+    });
+  }
+
+  Widget _result(_Check check) {
+    final result = check.result;
+    final label = result != null
+        ? processingProbeLabel(context, result.state)
+        : check.error == NextProcessingFailure.unavailable
+        ? pairedSettingsLabel(context, 'processingCheckFailed')
+        : processingFailureLabel(context, check.error!);
+    final accent = switch (result?.state) {
+      NextProbeState.ready => NextAccent.green,
+      NextProbeState.available => NextAccent.amber,
+      _ => NextAccent.red,
+    };
+    final time = TimeOfDay.fromDateTime(check.time).format(context);
+    final parts = [
+      label,
+      if (result?.latencyMs case final ms?)
+        pairedSettingsLabel(context, 'processingLatency').replaceFirst('{ms}', '$ms'),
+      time,
+    ];
+    return Semantics(
+      liveRegion: true,
+      child: Text(parts.join(' · '), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: accent.of(context))),
+    );
+  }
+
+  WidgetStateProperty<Color?> get _radioColor => WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.selected) ? NextAccent.teal.of(context) : null,
+  );
+
+  Widget _choice(NextProcessingSettings state, NextProcessingProfile profile) {
+    final theme = Theme.of(context);
+    final canCheck = profile.canProbe;
+    final chosen = _selected[profile.stage] == profile.id;
+    final title = RadioListTile<String>(
+      fillColor: _radioColor,
+      contentPadding: EdgeInsets.zero,
+      value: profile.id,
+      enabled: !_busy,
+      title: Text(profile.name, style: chosen ? theme.textTheme.titleSmall : theme.textTheme.bodyMedium),
+      subtitle: profile.model == null || profile.model == profile.name
+          ? null
+          : Text(profile.model!, style: theme.textTheme.bodySmall),
+    );
+    final action = TextButton(
+      key: ValueKey('next-probe-${profile.id}'),
+      style: TextButton.styleFrom(foregroundColor: NextAccent.teal.of(context)),
+      onPressed: _busy ? null : () => _probe(state, profile),
+      child: Text(pairedSettingsLabel(context, _checking == profile ? 'nextCheckingServer' : 'processingCheck')),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (canCheck)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < MediaQuery.textScalerOf(context).scale(14) * 18) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, action]);
+              }
+              return Row(
+                children: [
+                  Expanded(child: title),
+                  action,
+                ],
+              );
+            },
+          )
+        else ...[
+          title,
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 56, bottom: 6),
+            child: Text(pairedSettingsLabel(context, 'processingCheckWeb'), style: theme.textTheme.bodySmall),
+          ),
+        ],
+        if (_checks[profile] case final check?)
+          Padding(padding: const EdgeInsetsDirectional.only(start: 56, bottom: 8), child: _result(check)),
+      ],
+    );
+  }
+
   Widget _stage(BuildContext context, NextProcessingSettings state, NextProcessingStage stage) {
     final l = context.l10n;
     final effective = state.active(stage);
@@ -154,53 +292,77 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
         effective != null &&
         selected != null &&
         explicitId == selected.id &&
-        effective.configurationRevision != null &&
         selected.configurationRevision != null &&
         effective.configurationRevision != selected.configurationRevision;
     final changed = explicitId != _selected[stage] || pending;
-    final enabled = !_busy && !widget.isRecording() && state.canActivate(stage, _selected[stage]);
+    final blocked = widget.isRecording() || !(widget.client.permitsActivation?.call() ?? true);
+    final enabled = !_busy && !blocked && state.canActivate(stage, _selected[stage]);
     final clearLabel = stage == NextProcessingStage.translation
         ? pairedSettingsLabel(context, 'processingUseSummaryModel')
         : l.off;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+    final pendingLabel = switch (stage) {
+      _ when pending => 'processingPending',
+      _ when selected != null => 'processingSelected',
+      NextProcessingStage.live => 'processingNoLive',
+      NextProcessingStage.diarization => 'processingNoSpeakers',
+      NextProcessingStage.summary => 'processingNoSummary',
+      _ => 'processingSelected',
+    };
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: NextPanel(
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(processingStageLabel(context, stage), style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text('${l.active} · ${effective?.name ?? l.off}', key: ValueKey('next-${stage.name}-active')),
-            if (effective != null) Text(effective.kind, style: Theme.of(context).textTheme.bodySmall),
+            Text(processingStageLabel(context, stage), style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              '${l.active} · ${effective?.name ?? l.off}',
+              key: ValueKey('next-${stage.name}-active'),
+              style: theme.textTheme.bodyMedium?.copyWith(color: NextAccent.teal.of(context)),
+            ),
+            if (effective?.model != null && (pending || effective!.inheritedFrom != null))
+              Text(effective.model!, style: theme.textTheme.bodySmall),
             if (effective?.inheritedFrom == NextProcessingStage.summary) Text('${l.defaultLabel} · ${l.summary}'),
             if (state.allowsProfileControl(stage)) ...[
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                key: ValueKey('next-${stage.name}-${state.revision}'),
-                initialValue: selected?.id ?? (stage.canClearSelection && _selected[stage] == null ? '' : null),
-                isExpanded: true,
-                decoration: InputDecoration(labelText: l.provider),
-                items: [
-                  if (stage.canClearSelection) DropdownMenuItem(value: '', child: Text(clearLabel)),
-                  for (final option in options)
-                    DropdownMenuItem(
-                      value: option.id,
-                      child: Text(option.name, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() {
-                        if (value == null || value.isEmpty) {
-                          _selected.remove(stage);
-                        } else {
-                          _selected[stage] = value;
-                        }
-                      }),
+              const Divider(height: 16),
+              RadioGroup<String>(
+                groupValue: _selected[stage] ?? '',
+                onChanged: (value) {
+                  if (_busy || value == null) return;
+                  setState(() {
+                    if (value.isEmpty) {
+                      _selected.remove(stage);
+                    } else {
+                      _selected[stage] = value;
+                    }
+                  });
+                },
+                child: Column(
+                  children: [
+                    for (final option in options) _choice(state, option),
+                    if (stage.canClearSelection)
+                      RadioListTile<String>(
+                        fillColor: _radioColor,
+                        contentPadding: EdgeInsets.zero,
+                        value: '',
+                        enabled: !_busy,
+                        title: Text(clearLabel, style: theme.textTheme.bodyMedium),
+                      ),
+                  ],
+                ),
               ),
-
-              if (changed) Text(pairedSettingsLabel(context, 'localProcessingPending')),
-              const SizedBox(height: 8),
+              if (changed)
+                for (final message in [pendingLabel, if (widget.isRecording() && !_busy) 'processingBlocked'])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      pairedSettingsLabel(context, message),
+                      style: theme.textTheme.bodySmall?.copyWith(color: NextAccent.amber.of(context)),
+                    ),
+                  ),
               Wrap(
                 spacing: 8,
                 children: [
@@ -225,6 +387,7 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
                   if (selected != null && state.canDelete(selected))
                     TextButton(
                       key: ValueKey('next-${stage.name}-delete'),
+                      style: TextButton.styleFrom(foregroundColor: NextAccent.red.of(context)),
                       onPressed: _busy ? null : () => _delete(state, selected),
                       child: Text(l.delete),
                     ),
@@ -244,49 +407,57 @@ class _ProcessingPageState extends State<LocalNextProcessingPage> {
     final state = _settings;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.initialStage == null
-              ? '${l.processing} · ${widget.serverLabel}'
-              : processingStageLabel(context, widget.initialStage!),
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text('${l.processing} · ${widget.serverLabel}', overflow: TextOverflow.ellipsis),
         actions: [IconButton(tooltip: l.refresh, onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh))],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (_busy) const LinearProgressIndicator(),
-          if (_failure case final failure?) ...[
-            Text(processingFailureLabel(context, failure)),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton(onPressed: _busy ? null : _refresh, child: Text(l.refresh)),
-            ),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (_busy && _checking == null) const LinearProgressIndicator(),
+            if (_failure case final failure?) ...[
+              Text(
+                _switchRejected
+                    ? pairedSettingsLabel(context, 'processingSwitchError')
+                    : processingFailureLabel(context, failure),
+                style: TextStyle(color: NextAccent.red.of(context)),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(onPressed: _busy ? null : _refresh, child: Text(l.refresh)),
+              ),
+            ],
+            if (state != null) ...[
+              Text(pairedSettingsLabel(context, 'processingCheckHint')),
+              const SizedBox(height: 4),
+              Text(
+                pairedSettingsLabel(context, 'localProcessingApplyHelp'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              if (widget.initialStage == null || widget.initialStage == NextProcessingStage.summary)
+                if (widget.client.summaryTemplatesRequest case final request?)
+                  ListTile(
+                    title: Text(l.summaryTemplate),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy
+                        ? null
+                        : () async {
+                            await Navigator.of(
+                              context,
+                            ).push<void>(MaterialPageRoute(builder: (_) => SummaryTemplatesPage(request: request)));
+                            if (mounted) await _refresh();
+                          },
+                  ),
+              for (final stage in NextProcessingStage.values)
+                if ((widget.initialStage == null || widget.initialStage == stage) && state.supports(stage))
+                  _stage(context, state, stage),
+              if (widget.initialStage != null && !state.supports(widget.initialStage!))
+                Text(pairedSettingsLabel(context, 'processingServerManaged')),
+            ],
           ],
-          if (state != null) ...[
-            Text(pairedSettingsLabel(context, 'localProcessingApplyHelp')),
-            const SizedBox(height: 8),
-            if (widget.initialStage == null || widget.initialStage == NextProcessingStage.summary)
-              if (widget.client.summaryTemplatesRequest case final request?)
-                ListTile(
-                  title: Text(l.summaryTemplate),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy
-                      ? null
-                      : () async {
-                          await Navigator.of(
-                            context,
-                          ).push<void>(MaterialPageRoute(builder: (_) => SummaryTemplatesPage(request: request)));
-                          if (mounted) await _refresh();
-                        },
-                ),
-            for (final stage in NextProcessingStage.values)
-              if ((widget.initialStage == null || widget.initialStage == stage) && state.supports(stage))
-                _stage(context, state, stage),
-            if (widget.initialStage != null && !state.supports(widget.initialStage!))
-              Text(pairedSettingsLabel(context, 'processingServerManaged')),
-          ],
-        ],
+        ),
       ),
     );
   }

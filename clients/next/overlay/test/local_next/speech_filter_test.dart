@@ -71,6 +71,39 @@ void main() {
     outbox.dispose();
   });
 
+  test('a retry preserves conflicting current and legacy drafts with one identity', () async {
+    final dir = await Directory.systemTemp.createTemp('held-speech');
+    addTearDown(() => dir.delete(recursive: true));
+    var uploads = 0;
+    final journal = LocalAudioJournal(
+      directory: dir,
+      speechMode: () => true,
+      filterSpeech: (_, __, ___, ____) async => throw StateError('Detector unavailable'),
+      upload: (bytes, owner) async {
+        uploads++;
+        return {};
+      },
+    );
+    addTearDown(journal.dispose);
+    await journal.initialize();
+    final recording = journal.beginForServer(source: 'phone', codec: 'pcm16', serverId: 'owner');
+    await recording.add([1, 2]);
+    await recording.stop();
+    await journal.drain();
+    final draft = dir.listSync().whereType<File>().single;
+    final original = await draft.readAsBytes();
+    final held = File(draft.path.replaceFirst(RegExp(r'\.vad$'), '.held'));
+    final second = Uint8List.fromList(original)..last = 3;
+    await held.writeAsBytes(second);
+    await journal.drain();
+    expect(uploads, 0);
+    expect(await draft.readAsBytes(), original);
+    expect(await held.readAsBytes(), second);
+    expect(journal.deliveryIssues, contains(LocalDeliveryIssue.localFile));
+    expect(journal.speechDrafts, 2);
+    expect(journal.readyParts, 0);
+  });
+
   for (final legacy in [false, true]) {
     test('ambiguous audio uploads with a durable receipt (legacy: $legacy)', () async {
       final dir = await Directory.systemTemp.createTemp('ambiguous-outbox');

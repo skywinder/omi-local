@@ -20,6 +20,42 @@ Map<String, dynamic> _receipt(Uint8List bytes) => {
 };
 
 void main() {
+  test('a matching receipt frees queue space before the next upload finishes', () async {
+    final directory = await Directory.systemTemp.createTemp('next-progress-');
+    addTearDown(() => directory.delete(recursive: true));
+    final sizes = <int>[];
+    final counts = <int>[];
+    late final LocalAudioJournal journal;
+    var offline = true;
+    journal = LocalAudioJournal(
+      directory: directory,
+      upload: (body, owner) async {
+        if (offline) throw LocalDeliveryIssue.connection;
+        sizes.add(journal.pendingBytes);
+        counts.add(journal.readyParts);
+        return counts.length == 1 ? _receipt(body) : {..._receipt(body), 'sha256': 'mismatch'};
+      },
+    );
+    addTearDown(journal.dispose);
+    await journal.initialize();
+    for (var i = 0; i < 2; i++) {
+      final recording = journal.beginForServer(source: 'phone', codec: 'pcm16', serverId: _owner);
+      await recording.add([1, 2]);
+      expect(journal.unsealedParts, 1);
+      expect(journal.readyParts, i);
+      await recording.stop();
+      await journal.drain();
+    }
+    offline = false;
+    await journal.drain();
+    expect(counts, [2, 1]);
+    expect(sizes.last, lessThan(sizes.first));
+    expect(journal.pendingBytes, sizes.last);
+    expect(journal.readyParts, 1);
+    expect(journal.deliveryIssues, contains(LocalDeliveryIssue.receipt));
+    expect(directory.listSync().single.path, endsWith('.ready'));
+  });
+
   test('checkpoint keeps a group open and sends finish only after Stop', () async {
     final directory = await Directory.systemTemp.createTemp('next-grouped-audio-');
     addTearDown(() => directory.delete(recursive: true));

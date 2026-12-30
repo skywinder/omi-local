@@ -2,15 +2,15 @@
 
 # omiloc
 
-**A self-hosted audio library for Omi CV1, iPhone, and Android.**
+**A self-hosted audio library for Apple Watch, Omi CV1, iPhone, and Android.**
 
-Record from an Omi CV1 or a phone microphone, browse transcripts, and play a recording
+Record from an Apple Watch, Omi CV1 or phone microphone, browse transcripts, and play a recording
 from any timestamped turn. The mobile app sends audio through Tailscale or an authenticated ngrok
 tunnel. The phone keeps queued parts until the server confirms storage.
-By default Next filters out audio classified as silence before queuing. Processing uses local engines or
+Next can filter quiet phone and CV1 audio before queuing. Watch dictations keep the full recording. Processing uses local engines or
 explicitly selected servers.
 
-[Release notes](docs/releases/v0.6.0.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[v0.7.0 release](docs/releases/v0.7.0.md) · [Apple Watch](docs/APPLE_WATCH.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
@@ -19,11 +19,12 @@ explicitly selected servers.
 
 ## Features
 
+- **Record on Apple Watch.** The watch saves a WAV even away from your phone. On iPhone, [open the watch controls](docs/APPLE_WATCH.md) to check battery and recording time, pause, resume, stop or open Live for text and translation. Play and share WAV and TXT files, choose a server for final transcription and read the returned text on the watch.
 - **Record from CV1 or the phone mic.** Start, stop and mute from the app. Next can split conversations after silence while CV1 keeps listening. CV1 auto-start respects explicit Stop and Mute. Auto-start and the on-device speech filter for Live and archive uploads default to on and can be disabled in Settings and diagnostics. Live shows the source, elapsed time, CV1 battery, device identity and connection diagnostics.
 - **Keep audio through connection loss.** The mobile outbox retains queued parts until the paired server confirms storage. It can deliver ordered parts as one conversation. Next can download finished audio and full transcripts for offline playback, manually or automatically. See [offline recordings](clients/next/README.md#offline-recordings) and [delivery guarantees and limits](docs/RECORDING_DURABILITY.md).
 - **Follow the live transcript.** Browse incoming text without losing your place. Choose speech and silence settings, show speaker labels where supported, and use live translation with a configured provider.
 - **Review and share saved recordings.** Search the archive and open the matching transcript. Jump to a timestamp, follow the active line, change playback speed, seek ten seconds at a time, and share audio or text. Edit supported recording fields, name speakers, and organize recordings into folders and emoji categories.
-- **See what happened during processing.** The archive shows pending recordings, stage outcomes, and failures with recovery guidance. Retry supported failures from the recording. Configure live transcription, final transcription, diarization and summaries separately.
+- **See what happened during processing.** The archive shows pending recordings, stage outcomes, and failures with recovery guidance. Retry supported failures from the recording. Configure live transcription, final transcription, diarization and summaries separately. [Check a saved provider](docs/PROVIDERS.md) before applying it.
 - **Recognize speakers.** Enroll voice samples from saved turns on a supported server, review matches and filter by person. See [voice profiles](clients/next/README.md#recognize-a-voice).
 - **Work with conversations.** Choose summary templates, ask a configured model about a recording or the archive, create tasks with links to source quotes, and work with daily recaps and goals. See the [Next client guide](clients/next/README.md) for server requirements and current limits.
 - **Host your own library.** Run on a Mac or with Docker on CPU or NVIDIA GPU. Pair by Tailscale or authenticated ngrok. A standalone WhisperLiveKit deployment can serve up to four configured sessions. The original Local iPhone client remains available for existing workflows.

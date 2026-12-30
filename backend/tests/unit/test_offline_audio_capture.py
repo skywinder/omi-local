@@ -118,6 +118,7 @@ def test_phone_pcm16_is_preserved_without_transcoding(tmp_path: Path) -> None:
     ('source', 'codec', 'sample_rate', 'channels'),
     [
         ('phone', 'opus', 16000, 1),
+        ('apple_watch', 'pcm16', 16000, 1),
         ('omi', 'pcm8', 16000, 1),
         ('omi', 'opus', 8000, 1),
         ('omi', 'opus', 16000, 2),

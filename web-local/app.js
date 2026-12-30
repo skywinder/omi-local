@@ -2,7 +2,7 @@ import {icon} from './icons.mjs';
 import {locale, mountLanguage, setAttributeLabel, setLabel, t} from './i18n.mjs';
 import {mountRecordingSummary, summaryStatus} from '/recording-summary.mjs';
 import {mountLiveTuning} from './live-tuning.mjs';
-import {formatTime, segmentAt, seekTo, playFrom, speakerBadge, findTurns} from '/player.mjs';
+import {formatTime, indexSegments, seekTo, playFrom, speakerBadge, findTurns} from '/player.mjs';
 import {mountLiveMonitor} from '/live.mjs';
 import {mountSettings, mountSummaryTemplates} from '/settings.mjs';
 import {processingFailure, renderProcessing} from '/recording-processing.mjs';
@@ -34,7 +34,7 @@ function showSettingsSection(section, {focus = false} = {}) {
   else providerSettings.show();
 }
 const state = {records: [], selected: null, detail: null, view: settingsSection === 'templates' ? 'settings' : mobile.matches ? 'library' : 'live', archived: false, favorites: false, ready: false, category: '', noteWrite: false, detailFailed: false,
-  waitingForParts: false, noteVersion: 0, request: 0, active: -1, loading: false, deleting: false, deleteId: null};
+  waitingForParts: false, noteVersion: 0, request: 0, loading: false, deleting: false, deleteId: null};
 const defaultVisibility = {minimumSeconds: 0, hideWithoutAudio: false, hideNoSpeech: false};
 const visibilityKey = 'omiloc.library.visibility';
 function readVisibility() {
@@ -64,7 +64,6 @@ const mobileDate = localDate({day: 'numeric', month: 'short', hour: '2-digit', m
 const timeFormat = localDate({hour: '2-digit', minute: '2-digit'});
 const isoDay = new Intl.DateTimeFormat('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit'});
 const day = value => dayFormat.format(new Date(value));
-const hour = value => timeFormat.format(new Date(value));
 function node(tag, cls, text) { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; }
 async function get(path) { const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(10000)}); if (!response.ok) throw new Error('Unavailable'); return response.json(); }
 function message(text = '') { setLabel($('player-message'), text); $('player-message').hidden = !text; }
@@ -186,6 +185,14 @@ mobile.addEventListener('change', () => {
   if (state.detail) renderRecordingInfo(state.detail);
 });
 
+function matchesSearch(record, query) {
+  if (!query) return true;
+  const date = new Date(record.started_at);
+  return [record.summary?.title, record.preview, dayFormat.en.format(date), timeFormat.format(date), isoDay.format(date),
+    dayFormat.ru.format(date), sourceLabel(record), record.source, categoryLabel(record.note?.category)]
+    .join(' ').toLocaleLowerCase('ru-RU').includes(query);
+}
+
 function renderList() {
   const focusedId = document.activeElement?.dataset?.recordingId;
   let replacement;
@@ -196,9 +203,7 @@ function renderList() {
     && (!visibility.hideWithoutAudio || (r.has_audio ?? r.status !== 'waiting_for_parts'))
     && (!visibility.hideNoSpeech || r.status !== 'no_speech')
     && (!state.category || r.note?.category === state.category)
-    && [r.summary?.title, r.preview, dayFormat.en.format(new Date(r.started_at)), hour(r.started_at), isoDay.format(new Date(r.started_at)),
-      dayFormat.ru.format(new Date(r.started_at)), sourceLabel(r), r.source, categoryLabel(r.note?.category)]
-      .join(' ').toLocaleLowerCase('ru-RU').includes(query));
+    && matchesSearch(r, query));
   $('count').textContent = items.length;
   const fragment = document.createDocumentFragment();
   let previous = '';
@@ -308,7 +313,8 @@ const turnQuery = $('turn-query');
 new ResizeObserver(([entry]) => {
   $('recording-detail').style.setProperty('--player-height', entry.target.offsetHeight + 'px');
 }).observe($('player'));
-let turnMatches = [], turnPosition = 0, turnButtons = [], highlightedPhrase;
+let turnMatches = [], turnPosition = 0, turnButtons = [], highlightedPhrase, activeTurn;
+let findSegment = indexSegments([]);
 
 function showTurnMatch(scroll) {
   if (highlightedPhrase) {
@@ -385,9 +391,9 @@ function renderTranscript(record) {
   $('transcript').replaceChildren(fragment);
   highlightedPhrase = null;
   turnButtons = $('transcript').querySelectorAll('.segment');
+  findSegment = indexSegments(record.segments);
   $('transcript-find').hidden = !turnButtons.length;
   updateTurnSearch(record.segments, false, turnMatches[turnPosition]?.index);
-  state.active = -1;
   syncPlayer();
 }
 
@@ -481,11 +487,13 @@ function syncPlayer() {
   seek.value = audio.currentTime;
   const fraction = seek.max > 0 ? Math.min(1, Number(seek.value) / seek.max) : 0;
   seek.style.setProperty('--played', 100 * fraction + '%');
-  const active = segmentAt(state.detail?.segments || [], audio.currentTime);
-  if (active !== state.active) {
-    const buttons = $('transcript').querySelectorAll('.segment');
-    buttons.forEach((button, i) => { button.classList.toggle('current', i === active); if (i === active) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
-    state.active = active;
+  const active = state.detail ? turnButtons[findSegment(audio.currentTime)] : undefined;
+  if (active !== activeTurn) {
+    activeTurn?.classList.remove('current');
+    activeTurn?.removeAttribute('aria-current');
+    active?.classList.add('current');
+    active?.setAttribute('aria-current', 'true');
+    activeTurn = active;
   }
 }
 

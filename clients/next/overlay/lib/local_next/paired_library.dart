@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'archive_cache.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
@@ -51,20 +52,37 @@ typedef ArchiveSearchHit = ({String id, String title, DateTime startedAt, List<T
 typedef ArchiveSearchPage = ({List<ArchiveSearchHit> hits, String? nextCursor});
 typedef PairedArchivePage = ({List<ServerConversation> rows, int consumed, bool partial, bool more});
 
-/// Reserves a quiet capture owner while its replacement is being committed.
+/// Prevents capture starts while the paired server or a processing profile is changing.
 /// Acquisition and capture entry points run synchronously on the same isolate.
 class NextOwnerChangeGate extends ChangeNotifier {
   bool _held = false;
   bool _closed = false;
-  bool Function()? _captureBusy;
+  // The phone/CV1 panel and Watch Live have independent lifetimes. Attaching
+  // either one must not replace the other source's activation guard.
+  final _sources = <bool Function(), Listenable?>{};
+  bool _lastBusy = false;
 
   bool get permitsCapture => !_held && !_closed;
-  bool get captureBusy => _captureBusy?.call() == true;
+  bool get captureBusy => _sources.keys.any((busy) => busy());
 
-  void attachCapture(bool Function() busy) => _captureBusy = busy;
+  void attachCapture(bool Function() busy, {Listenable? changes}) {
+    if (_closed) return;
+    _sources[busy]?.removeListener(_captureChanged);
+    _sources[busy] = changes;
+    changes?.addListener(_captureChanged);
+    _captureChanged();
+  }
+
+  void _captureChanged() {
+    final busy = captureBusy;
+    if (busy == _lastBusy) return;
+    _lastBusy = busy;
+    notifyListeners();
+  }
 
   void detachCapture(bool Function() busy) {
-    if (_captureBusy == busy) _captureBusy = null;
+    _sources.remove(busy)?.removeListener(_captureChanged);
+    _captureChanged();
   }
 
   bool tryHold() {
@@ -82,7 +100,10 @@ class NextOwnerChangeGate extends ChangeNotifier {
 
   void _close() {
     _closed = true;
-    _captureBusy = null;
+    for (final source in _sources.values) {
+      source?.removeListener(_captureChanged);
+    }
+    _sources.clear();
   }
 }
 
@@ -99,6 +120,9 @@ class PairedLibrary {
   bool audioPlayback = false;
   bool audioDelivery;
   bool conversationGroups = false;
+  bool watchRecordings = false;
+  bool watchLive = false;
+  String? watchLiveStatus;
   bool recordingEdits = false;
   bool recordingArchive = false;
   bool recordingCategories = false;
@@ -154,6 +178,9 @@ class PairedLibrary {
     verified = false;
     audioDelivery = false;
     conversationGroups = false;
+    watchRecordings = false;
+    watchLive = false;
+    watchLiveStatus = null;
     audioPlayback = false;
     recordingEdits = false;
     recordingArchive = false;
@@ -241,16 +268,17 @@ class PairedLibrary {
     try {
       // Revocation can detach the capture view while accepted bytes are still sealing.
       await _captureReleases[ownerId];
+      if (Platform.isIOS && documents == null) {
+        final retained = await const MethodChannel(
+          'org.omilocal.next/watch',
+        ).invokeMethod<bool>('retains', {'owner': ownerId});
+        if (retained != false) return true;
+      }
       final base = documents ?? await getApplicationDocumentsDirectory();
       final queue = Directory('${base.path}/outbox/$ownerId');
-      return await queue.list(followLinks: false).any((entry) {
-        return entry.path.endsWith('.part') ||
-            entry.path.endsWith('.ready') ||
-            entry.path.endsWith('.vad') ||
-            entry.path.endsWith('.held') ||
-            entry.path.endsWith('.finish') ||
-            entry.path.endsWith('.cv1');
-      });
+      return await queue
+          .list(followLinks: false)
+          .any((entry) => LocalJournalEntry.fromPath(entry.path) != null || entry.path.endsWith('.cv1'));
     } on PathNotFoundException {
       return false;
     } catch (_) {
@@ -328,6 +356,9 @@ class PairedLibrary {
     if (!verified) await verify();
     final audioOrigin = await _audioOrigin;
     if (_closed || !audioDelivery) throw LibraryFailure.unavailable;
+    if (source == 'apple_watch' && (!watchLive || silence != null || !ownerChange.permitsCapture)) {
+      throw LibraryFailure.unavailable;
+    }
     final client = _directClient();
     try {
       final socket = await upgradePairedPreview(
@@ -512,14 +543,22 @@ class PairedLibrary {
     );
   }
 
-  Future<Map<String, dynamic>> activateProcessing(Map<String, dynamic> body) => _processing(
-    '/activate',
-    body: body,
-    writes: true,
-    profileBound: true,
-    // The paired router allows preparation of a local provider for up to 700 seconds.
-    timeout: const Duration(seconds: 720),
-  );
+  Future<Map<String, dynamic>> activateProcessing(Map<String, dynamic> body) async {
+    // A CV1 button press can otherwise start a recording while the server prepares a model.
+    if (!ownerChange.tryHold()) throw NextProcessingFailure.conflict;
+    try {
+      return await _processing(
+        '/activate',
+        body: body,
+        writes: true,
+        profileBound: true,
+        // The paired router allows preparation of a local provider for up to 700 seconds.
+        timeout: const Duration(seconds: 720),
+      );
+    } finally {
+      ownerChange.release();
+    }
+  }
 
   Future<Map<String, dynamic>> requestProcessingDraft(
     NextDraftOperation operation,
@@ -565,20 +604,32 @@ class PairedLibrary {
     try {
       final payload = body == null ? null : Uint8List.fromList(utf8.encode(jsonEncode(body)));
       if (payload != null && payload.length > payloadLimit) throw NextProcessingFailure.invalid;
+      NextProcessingFailure failureFor(int status) => switch (status) {
+        404 when profileBound => NextProcessingFailure.conflict,
+        404 || 405 || 501 => NextProcessingFailure.unsupported,
+        409 => NextProcessingFailure.conflict,
+        400 || 403 || 413 || 422 => NextProcessingFailure.invalid,
+        _ => writes ? NextProcessingFailure.indeterminate : NextProcessingFailure.unavailable,
+      };
       final data = await _request(
         '/v1/local/processing$suffix',
-        (response) => _json(response, 2 * 1024 * 1024),
+        (response) async {
+          if (response.statusCode == 409) {
+            // Map only a known diagnostic. Never display the server's free-form error.
+            final error = await _json(response, 4096).catchError((Object _) => null);
+            if (error is Map && error['code'] == 'embedded_diarization') {
+              throw NextProcessingFailure.embeddedDiarization;
+            }
+          }
+          if (response.statusCode != 200) throw failureFor(response.statusCode);
+          return _json(response, 2 * 1024 * 1024);
+        },
         body: payload,
         bodyType: ContentType.json,
         method: method,
         overallTimeout: timeout,
-        statusFailure: (status) => switch (status) {
-          404 when profileBound => NextProcessingFailure.conflict,
-          404 || 405 || 501 => NextProcessingFailure.unsupported,
-          409 => NextProcessingFailure.conflict,
-          400 || 403 || 413 || 422 => NextProcessingFailure.invalid,
-          _ => writes ? NextProcessingFailure.indeterminate : NextProcessingFailure.unavailable,
-        },
+        statusFailure: failureFor,
+        readHttpErrors: suffix == '/activate',
       );
       if (_closed) throw NextProcessingFailure.unauthorized;
       if (data is! Map<String, dynamic>) throw LibraryFailure.malformed;
@@ -598,6 +649,12 @@ class PairedLibrary {
     verified = true;
     audioDelivery = data['local_audio_delivery_version'] == 2;
     conversationGroups = audioDelivery && data['local_conversation_group_version'] == 1;
+    watchRecordings = conversationGroups && data['local_watch_recording_version'] == 1;
+    watchLive = watchRecordings && data['local_watch_live_version'] == 1;
+    watchLiveStatus = switch (data['local_transcription']) {
+      {'live': {'status': final String status}} => status,
+      _ => null,
+    };
     audioPlayback = data['local_audio_playback_version'] == 1;
     recordingEdits = data['local_recording_edits_version'] == 1;
     recordingArchive = recordingEdits && data['local_recording_archive_version'] == 1;
@@ -1749,6 +1806,7 @@ class PairedLibrary {
     if (!verified) await verify();
     if (!audioDelivery || _closed) throw LibraryFailure.key;
     if (LocalAudioJournal.deliveryVersion(body) == 3 && !conversationGroups) throw LibraryFailure.unavailable;
+    if (!watchRecordings && LocalAudioJournal.isWatchPart(body)) throw LibraryFailure.unavailable;
     final result = await _request(
       '/v1/local/audio/parts',
       (r) => _json(r, 4096),

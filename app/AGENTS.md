@@ -46,7 +46,9 @@ Phone actions and failure feedback must follow the selected input and capture st
 Phone-microphone PCM16 must include `source=phone` on the initial listen socket
 as well as reconnects; the local capture sink uses that source to select WAV capture.
 Paired audio is journaled before live send and retained until an exact durable
-part receipt. Socket send is not proof of server storage. Saved pairings may start
+part receipt. Next imports Apple Watch WAVs through the same receipt check
+using one unfiltered v3 group per dictation. The iOS inbox owns the WAV
+independently of the streaming journal. Socket send is not proof of server storage. Saved pairings may start
 phone journaling offline; capability and socket requests must not delay capture.
 With phone VAD enabled in Next, keep unclassified drafts local. Only confirmed
 speech may enter Live. The durable upload queue also accepts whole drafts classified

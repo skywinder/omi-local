@@ -62,8 +62,10 @@ def probe(cfg, profile, *, key='', models=False):
         if stage == 'live':
             base = transport.validate_url(settings['url'], websocket=True)
             parsed = urlsplit(base)
+            # WLK's paired /asr/omi socket shares /health with /asr and Live tuning.
+            prefix = '' if parsed.path == '/asr/omi' else parsed.path.rsplit('/', 1)[0]
             endpoint = urlunsplit(('https' if parsed.scheme == 'wss' else 'http', parsed.netloc,
-                                  parsed.path.rsplit('/', 1)[0] + '/health', '', ''))
+                                  prefix + '/health', '', ''))
         else:
             base = transport.validate_url(settings['base_url'])
             endpoint = base + '/ready'
@@ -71,6 +73,9 @@ def probe(cfg, profile, *, key='', models=False):
             response = transport.metadata_get(client, endpoint)
             if stage == 'diarization' and response.status_code in {404, 405}:
                 response = transport.metadata_get(client, base + '/health')
+            if stage == 'live' and response.status_code in {404, 405} and parsed.path == '/asr/omi':
+                # Older external adapters expose the health check under the socket's parent.
+                response = transport.metadata_get(client, endpoint.removesuffix('/health') + '/asr/health')
             if stage == 'live' and response.status_code in {404, 405}:
                 return result('available', 'Server reachable without a /health endpoint. The protocol will be checked on connection.')
             if response.status_code == 503:

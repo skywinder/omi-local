@@ -237,6 +237,7 @@ def test_note_actions_resolve_an_opaque_token_and_leave_playback_available(libra
 @pytest.mark.parametrize(('source', 'origin', 'expected_source', 'expected_phone'), [
     ('phone', {'phone_platform': 'android', 'phone_model': 'Test Pixel'}, 'Phone microphone', 'Android · Test Pixel'),
     ('phone', {}, 'Phone microphone', ''),
+    ('apple_watch', {'phone_platform': 'ios'}, 'Apple Watch', 'iPhone'),
     ('omi', {'phone_platform': 'ios', 'phone_model': 'iPhone Test', 'wearable_name': 'Upstairs'}, 'Omi · Upstairs', 'iPhone Test'),
 ])
 def test_catalogue_and_detail_include_recording_origin(library, source, origin, expected_source, expected_phone):
@@ -460,6 +461,97 @@ def test_identical_audio_preserves_shared_transcript_until_last_copy(library, mo
     assert library.scan()[0]['status'] == 'ready'
     deletion.delete_recording(cfg, duplicate / 'audio.wav', delete_database=lambda *a: calls.append(a))
     assert len(calls) == 1 and not manifest.exists()
+
+
+def test_rescan_forgets_the_id_and_digest_of_an_incomplete_capture(library):
+    saved, = library.scan()
+    assert library.scan() == [saved]
+    audio = library.get(saved['id'])['audio']
+    part = audio.with_name('audio.pcm.part')
+    part.touch()
+    assert library.scan() == []
+
+    # Even if the file stamp is reused, the old transcript must not reappear.
+    stamp = audio.stat()
+    with audio.open('r+b') as stream:
+        stream.seek(44)
+        stream.write(b'\1\0')
+    os.utime(audio, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    part.unlink()
+    restored, = library.scan()
+    assert restored['id'] != saved['id']
+    assert restored['status'] == 'unavailable'
+    assert request(library, '/api/recordings/' + saved['id'])[0] == 404
+
+
+def test_catalogue_reuses_unchanged_files_but_observes_replacements_and_recovery(library, monkeypatch):
+    from dev_harness import local_library
+
+    reads = []
+    original = local_library.read_json
+
+    def track(path):
+        value = original(path)
+        reads.append(path.name)
+        return value
+
+    monkeypatch.setattr(local_library, 'read_json', track)
+    saved, = library.scan()
+    assert sorted(reads) == ['audio.json', 'manifest.json', 'metadata.json']
+    reads.clear()
+    assert library.scan() == [saved]
+    assert not reads
+
+    raw = library.transcripts / 'result/audio.json'
+    stamp = raw.stat()
+    replacement = raw.with_suffix('.new')
+    edited = json.loads(raw.read_text())
+    edited['segments'][0]['start'] = 0
+    replacement.write_text(json.dumps(edited))
+    assert replacement.stat().st_size == stamp.st_size
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(raw)
+    assert library.scan() == [saved]
+    assert library.get(saved['id'])['segments'][0]['start'] == 0
+    assert reads == ['audio.json']
+
+    raw.write_text('{')
+    assert library.scan()[0]['status'] == 'failed'
+    raw.write_text(json.dumps({'segments': [{'start': 0, 'end': 2, 'text': 'Repaired'}]}))
+    assert library.scan()[0]['preview'] == 'Repaired'
+    manifest = raw.with_name('manifest.json')
+    manifest.write_text(json.dumps({'audio_sha256': 'f' * 64}))
+    assert library.scan()[0]['status'] == 'unavailable'
+    metadata = next(library.captures.glob('*/metadata.json'))
+    metadata.write_text('{"status":"recording"}')
+    assert library.scan() == []
+
+
+def test_catalogue_cache_counts_reused_files_and_skips_unstable_reads(tmp_path, monkeypatch):
+    from dev_harness import local_library
+
+    first, second = tmp_path / 'first.json', tmp_path / 'second.json'
+    first.write_text('{"n":1}')
+    second.write_text('{"n":2}')
+    cache = local_library._CatalogueFiles({})
+    cache.read(first)
+    scan = local_library._CatalogueFiles(cache.current, budget=first.stat().st_size)
+    assert scan.read(first) == scan.read(first) == {'n': 1}
+    assert scan.read(second) == {'n': 2}
+    assert list(scan.current) == [first]
+
+    original = local_library.read_json
+
+    def replace_during_read(path):
+        value = original(path)
+        path.write_text('{"n":100}')
+        return value
+
+    monkeypatch.setattr(local_library, 'read_json', replace_during_read)
+    scan = local_library._CatalogueFiles({})
+    assert scan.read(second) == {'n': 2}
+    assert not scan.current
+    assert scan.read(second) == {'n': 100}
 
 
 def test_wave_content_change_does_not_reuse_old_transcript(library):

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/local_next/capture.dart';
 import 'package:omi/local_next/capture_panel.dart';
+import 'package:omi/local_next/watch_recordings.dart';
 import 'package:omi/local_next/next_panel.dart';
 import 'package:omi/local_next/cv1_capture.dart';
 import 'package:omi/local_next/cv1_resume.dart';
@@ -205,6 +206,11 @@ Widget _controlsScaffold(NextCaptureInputs inputs) => Scaffold(
 class _Journal extends LocalAudioJournal {
   _Journal({super.clock, super.groupSilence})
     : super(directory: Directory('unused-panel-fixture'), upload: (bytes, owner) => throw StateError('no upload'));
+  int drafts = 0;
+  @override
+  int get speechDrafts => drafts;
+  @override
+  int get readyParts => pendingParts - drafts;
   Set<LocalDeliveryIssue> issues = {};
   @override
   Set<LocalDeliveryIssue> get deliveryIssues => issues;
@@ -1319,6 +1325,73 @@ void main() {
     }
   });
 
+  testWidgets('the paired watch appears alongside phone and CV1 without starting either input', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final journal = _Journal();
+    final wire = _Wire();
+    final preview = NextLivePreview(
+      'fixture',
+      (owner, source, codec, {silence}) async => throw StateError('no preview'),
+    );
+    final inputs = NextCaptureInputs(NextPhoneCapture(journal, 'fixture', _Microphone(), preview: preview), wire);
+    final inbox = WatchRecordings();
+    var opened = 0;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: LocalNextCaptureControls(inputs: inputs, watch: inbox, openWatch: () => opened++),
+          ),
+        ),
+      );
+      final device = find.byKey(const ValueKey('watch-source'));
+      expect(device, findsNothing);
+      inbox.pairing = WatchPairing.installed;
+      inbox.device.reachable = true;
+      inbox.device.update({
+        'version': 1,
+        'phase': 'recording',
+        'timestamp': 1,
+        'samples': 160000,
+        'files': 1,
+        'pending': 1,
+        'bytes': 320044,
+        'id': '00000000-0000-4000-8000-000000000001',
+        'battery': 87,
+        'allowLive': true,
+      }, direct: true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('next-phone-capture')), findsOneWidget);
+      expect(find.byKey(const ValueKey('next-live-strip')), findsNothing);
+      expect(find.text('87%'), findsOneWidget);
+      expect(find.textContaining('0:10'), findsOneWidget);
+      await tester.tap(device);
+      expect(opened, 1);
+      await tester.tap(find.byKey(const ValueKey('next-connect-cv1')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(BottomSheet), matching: device), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: device));
+      await tester.pumpAndSettle();
+      expect(opened, 2);
+      expect(inputs.isRecording, isFalse);
+      expect(wire.selected, isNull);
+      inbox.device.connection(false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('next-live-strip')), findsOneWidget);
+      expect(find.text('87%'), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      inbox.dispose();
+      final closing = inputs.close();
+      await tester.pump();
+      await closing;
+      inputs.dispose();
+      journal.dispose();
+    }
+  });
+
   testWidgets('Bluetooth shares the capture row and identifies identically named pendants', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 720);
@@ -1484,12 +1557,19 @@ void main() {
       final pending = find.byKey(const ValueKey('next-delivery-warning'));
       expect(pending, findsNothing);
       journal.pendingParts = 4;
+      journal.pendingBytes = 1024;
       journal.showIssue(null);
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('next-delivery-queue')));
       await tester.pumpAndSettle();
       expect(find.text('Waiting for confirmation'), findsOneWidget);
       expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('4')), findsOneWidget);
+      expect(find.text('1.0 KiB / 512.0 MiB'), findsOneWidget);
+      journal.drafts = 1;
+      journal.showIssue(null);
+      await tester.pump();
+      expect(find.text('Awaiting speech detection'), findsOneWidget);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('3')), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();

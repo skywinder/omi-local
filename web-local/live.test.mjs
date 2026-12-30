@@ -156,11 +156,12 @@ test('diarization distinguishes service readiness, labels, degradation and lost 
   assert.doesNotMatch(ui.root.textContent, /Labels received|Service ready/);
 });
 
-test('live source distinguishes two internal microphones and an attached CV1', async () => {
+test('live source distinguishes internal microphones, CV1 and Apple Watch', async () => {
   const {liveSourceLabel} = await import('./live.mjs');
   assert.equal(liveSourceLabel({source: 'phone', origin: {phone_platform: 'ios'}}), 'iPhone · Built-in microphone');
   assert.equal(liveSourceLabel({source: 'phone', origin: {phone_model: 'Pixel 5a'}}), 'Pixel 5a · Built-in microphone');
   assert.equal(liveSourceLabel({source: 'omi', origin: {phone_model: 'iPhone Air'}}), 'iPhone Air · Omi CV1');
+  assert.equal(liveSourceLabel({source: 'apple_watch', origin: {phone_platform: 'ios'}}), 'iPhone · Apple Watch');
   assert.equal(liveSourceLabel({source: 'phone'}), 'Built-in microphone');
 });
 
@@ -218,11 +219,12 @@ test('parallel inputs keep independent activity and update speaker turns without
 test('sidebar and service badges share monitor observations and discard expired evidence', async t => {
   const observations = [];
   const ui = monitor(t, {onSources: (labels, activity) => observations.push({labels, activity})});
-  const stages = {stale: false, summary: {status: 'ready', name: 'Demo'}};
+  const stages = {stale: false, summary: {status: 'ready', name: 'Demo'}, stt: {status: 'available', name: 'STT'}};
   ui.requests[0].reply('Синтетическая речь', {}, [{source: 'omi'}], stages);
   await settle();
   assert.deepEqual(observations[0].labels, ['Omi CV1']);
   assert.match(ui.root.textContent, /Summary modelAvailable · Demo/);
+  assert.match(ui.root.textContent, /Server responded · STT/);
   ui.tick(); ui.requests[1].reply('', {}, [], {...stages, stale: true});
   await settle();
   assert.match(ui.root.textContent, /last provider check is out of date/);

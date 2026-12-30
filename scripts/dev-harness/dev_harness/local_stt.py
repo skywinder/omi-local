@@ -241,7 +241,7 @@ def inspect_audio(path: Path) -> dict:
         data = json.loads(metadata.read_text())
         if data.get('status') != 'completed' or data.get('decode_errors') != 0 or path.with_name('audio.pcm.part').exists():
             raise TranscriptionError('Capture is unfinished or has decode errors')
-        if abs(data['duration_seconds'] - duration) > 0.001 or data['source'] not in {'omi', 'phone'}:
+        if abs(data['duration_seconds'] - duration) > 0.001 or data['source'] not in {'omi', 'phone', 'apple_watch'}:
             raise TranscriptionError('Capture metadata does not match WAV')
         started, source = data['started_at'], data['source']
         group = data.get('conversation_group')

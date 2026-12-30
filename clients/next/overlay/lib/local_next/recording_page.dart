@@ -78,6 +78,7 @@ String recordingInput(BuildContext context, ServerConversation row, {bool compac
   final phone = recordingPhone(row);
   final input = switch (row.source?.name) {
     'omi' => 'CV1',
+    'apple_watch' => 'Apple Watch',
     'phone' when !compact => pairedSettingsLabel(context, 'nextPhoneInput'),
     'phone' when phone.isEmpty => context.l10n.phone,
     _ => '',

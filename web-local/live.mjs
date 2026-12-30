@@ -19,7 +19,8 @@ export function audioActivity(current, previous, now, lastProgress) {
 }
 
 export function liveSourceLabel(session) {
-  const input = session.source === 'omi' ? 'Omi CV1' : session.source === 'phone' ? 'Built-in microphone' : 'Other input';
+  const input = session.source === 'apple_watch' ? 'Apple Watch'
+    : session.source === 'omi' ? 'Omi CV1' : session.source === 'phone' ? 'Built-in microphone' : 'Other input';
   const platform = {ios: 'iPhone', android: 'Android'}[session.origin?.phone_platform];
   const phone = session.origin?.phone_model || platform;
   return [phone, t(input)].filter(Boolean).join(' · ');
@@ -154,7 +155,7 @@ export function mountLiveMonitor(root, {refreshControls = () => {}, controls = n
     for (const {id, item, status} of stages) {
       const stage = report?.stale === false ? report[id] : null;
       const state = stage?.status ?? 'unknown';
-      const label = {ready: 'Available', disabled: 'Disabled', unavailable: 'Unavailable',
+      const label = {ready: 'Available', available: 'Server responded', disabled: 'Disabled', unavailable: 'Unavailable',
         misconfigured: 'Check configuration'}[state] || 'Unknown';
       item.dataset.state = state;
       setLabel(status, () => stage?.name ? `${t(label)} · ${stage.name}` : t(label));

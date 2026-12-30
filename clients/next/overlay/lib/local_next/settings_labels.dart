@@ -17,6 +17,7 @@ String liveLabeledSegments(BuildContext context, int count) =>
 String processingFailureLabel(BuildContext context, NextProcessingFailure failure) => switch (failure) {
   NextProcessingFailure.unsupported => pairedSettingsLabel(context, 'localProcessingUnsupported'),
   NextProcessingFailure.unauthorized => context.l10n.invalidKey,
+  NextProcessingFailure.embeddedDiarization => pairedSettingsLabel(context, 'processingEmbeddedDiarization'),
   NextProcessingFailure.conflict => pairedSettingsLabel(context, 'processingConflict'),
   NextProcessingFailure.indeterminate => pairedSettingsLabel(context, 'processingIndeterminate'),
   NextProcessingFailure.invalid => pairedSettingsLabel(context, 'providerMisconfigured'),
@@ -34,3 +35,10 @@ String processingStageLabel(BuildContext context, NextProcessingStage stage) {
     NextProcessingStage.translation => pairedSettingsLabel(context, 'liveTranslation'),
   };
 }
+
+String processingProbeLabel(BuildContext context, NextProbeState state) => pairedSettingsLabel(context, switch (state) {
+  NextProbeState.ready => 'processingReady',
+  NextProbeState.available => 'processingResponded',
+  NextProbeState.misconfigured => 'providerMisconfigured',
+  NextProbeState.unavailable => 'providerUnavailable',
+});

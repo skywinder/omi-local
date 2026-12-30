@@ -11,6 +11,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import threading
@@ -158,6 +159,38 @@ def safe_file(path, root):
     return path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root.resolve())
 
 
+class _CatalogueFiles:
+    """Reuse read-only JSON from the last scan, bounded by aggregate source bytes."""
+
+    def __init__(self, previous, budget=16 * 1024 * 1024):
+        self.previous = previous
+        self.current = {}
+        self.remaining = budget
+
+    @staticmethod
+    def _stamp(path):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Invalid library file')
+        return info.st_size, info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+    def read(self, path):
+        stamp = self._stamp(path)
+        cached = self.current.pop(path, None)
+        if cached is not None:
+            previous_stamp, _ = cached
+            self.remaining += previous_stamp[0]
+        else:
+            cached = self.previous.get(path)
+        unchanged = cached is not None and cached[0] == stamp
+        value = cached[1] if unchanged else read_json(path)
+        size = stamp[0]
+        if size <= self.remaining and (unchanged or self._stamp(path) == stamp):
+            self.current[path] = (stamp, value)
+            self.remaining -= size
+        return value
+
+
 def card_summary(structured):
     if (isinstance(structured, dict)
             and isinstance(structured.get('title'), str) and len(structured['title']) <= 500
@@ -199,7 +232,7 @@ def recording_origin_labels(metadata):
     platform = {'android': 'Android', 'ios': 'iPhone'}.get(str(origin.get('phone_platform')), '')
     model = display_label('phone_model')
     phone = model if model and model.startswith(platform) else ' · '.join(filter(None, (platform, model)))
-    source = 'Phone microphone'
+    source = 'Apple Watch' if metadata.get('source') == 'apple_watch' else 'Phone microphone'
     if metadata.get('source') == 'omi':
         wearable = display_label('wearable_name')
         source = f'Omi · {wearable}' if wearable else 'Omi CV1'
@@ -222,6 +255,7 @@ class Library:
         self.lock = threading.RLock()
         self.tokens = {}
         self.digests = {}
+        self._catalogue_files = {}
         self.records = {}
 
     def open_folder(self, name):
@@ -235,13 +269,14 @@ class Library:
     def scan(self):
         """Match exact WAV content to the newest completed model result in memory."""
         with self.lock:
+            files = _CatalogueFiles(self._catalogue_files)
             results = {}
             for folder in self.transcripts.glob('*'):
                 manifest = folder / 'manifest.json'
                 if folder.is_symlink() or not safe_file(manifest, self.transcripts):
                     continue
                 try:
-                    data = read_json(manifest)
+                    data = files.read(manifest)
                     digest = data['audio_sha256']
                     candidates = [folder / name for name in ('audio.json', 'diarized.json', 'asr.json')]
                     raw = next((p for p in candidates if safe_file(p, self.transcripts)), None)
@@ -265,7 +300,7 @@ class Library:
                 if folder.is_symlink() or not all(safe_file(p, self.captures) for p in (audio, metadata)):
                     continue
                 try:
-                    meta = read_json(metadata)
+                    meta = files.read(metadata)
                     if meta.get('status') != 'completed' or (folder / 'audio.pcm.part').exists():
                         continue
                     stamp = audio.stat()
@@ -285,7 +320,7 @@ class Library:
                     started = datetime.fromisoformat(meta['started_at'].replace('Z', '+00:00'))
                     if started.tzinfo is None:
                         continue
-                    token = self.tokens.setdefault(audio, secrets.token_urlsafe(18))
+                    token = self.tokens.get(audio) or secrets.token_urlsafe(18)
                     capture_key = hashlib.sha256(folder.name.encode()).hexdigest()
                     result_id = transcript_identity(digest, meta.get('conversation_group'), capture_key)
                     job = queue.get(capture_key, {})
@@ -296,7 +331,7 @@ class Library:
                     if result_id in results:
                         try:
                             raw_path, progress_path, _stamp = results[result_id]
-                            transcript = read_json(raw_path) if raw_path else {}
+                            transcript = files.read(raw_path) if raw_path else {}
                             progress = (read_json(progress_path) if safe_file(progress_path, self.transcripts)
                                         else transcript.get('processing', {}))
                             if isinstance(progress, dict):
@@ -353,8 +388,9 @@ class Library:
                 except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error):
                     continue
             self.records = records
-            self.digests = {p: value for p, value in self.digests.items() if p in {r['audio'] for r in records.values()}}
-            self.tokens = {p: token for p, token in self.tokens.items() if token in records}
+            self._catalogue_files = files.current
+            self.tokens = {record['audio']: token for token, record in records.items()}
+            self.digests = {audio: self.digests[audio] for audio in self.tokens}
             rows = [self.public(r, detail=False) for r in records.values()]
             rows.extend(self.waiting_rows())
             return sorted(rows, key=lambda r: datetime.fromisoformat(r['started_at']), reverse=True)
@@ -373,7 +409,7 @@ class Library:
                 row = progress['waiting_row']
                 started = datetime.fromisoformat(row['started_at'])
                 duration = row['duration_seconds']
-                if (started.tzinfo is None or row['source'] not in {'phone', 'omi'}
+                if (started.tzinfo is None or row['source'] not in {'phone', 'omi', 'apple_watch'}
                         or type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
                     continue
                 yield {'id': 'waiting-' + hashlib.sha256(path.parent.name.encode()).hexdigest(),
@@ -597,7 +633,10 @@ def handler(library, assets, delete=None, runtime=None, settings=None, access=No
                 else:
                     self.send_json(controls.dispatch(self.command, self.path, body))
             except SettingsError as error:
-                self.send_json({'error': str(error), **({'field': error.field} if error.field else {})}, error.status)
+                result = {'error': str(error), **({'field': error.field} if error.field else {})}
+                if phone and error.diagnostic_code == 'embedded_diarization':
+                    result['code'] = error.diagnostic_code
+                self.send_json(result, error.status)
             except ActivationIndeterminate:
                 self.send_json({'error': 'Live STT change unconfirmed. Refresh settings and check server status.',
                                 'outcome': 'indeterminate'}, 503)
