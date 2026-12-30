@@ -23,6 +23,13 @@ final class NextWatch: NSObject, WCSessionDelegate {
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self else { return reply(FlutterMethodNotImplemented) }
+      if call.method == "reconnectWatch" {
+        // Only an explicit refresh can retry an activation that never completed.
+        if WCSession.isSupported(), WCSession.default.activationState == .notActivated {
+          self.activate()
+        }
+        return reply(nil)
+      }
       if call.method == "watchControl" {
         self.control(call.arguments as? [String: Any] ?? [:], reply: reply)
         return
@@ -148,6 +155,8 @@ final class NextWatch: NSObject, WCSessionDelegate {
     case "snapshot":
       let settings = try inbox.settings()
       let session = active
+      let pairing = WatchPairing(supported: WCSession.isSupported(), paired: session?.isPaired,
+                                 installed: session?.isWatchAppInstalled)
       let scan = try inbox.inventory()
       let rows = scan.items.map { item -> [String: Any] in
         let memo = item.memo
@@ -162,7 +171,7 @@ final class NextWatch: NSObject, WCSessionDelegate {
         return row
       }
       var result: [String: Any] = [
-        "paired": session?.isPaired == true, "installed": session?.isWatchAppInstalled == true,
+        "pairing": pairing.rawValue,
         "reachable": session?.isReachable == true,
         "sendText": settings.sendText, "issue": receiveIssue, "damaged": scan.damaged, "items": rows
       ]

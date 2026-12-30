@@ -1,5 +1,18 @@
 import Foundation
 
+// A missing active session says nothing about the user's pairing. In particular,
+// do not read isPaired or isWatchAppInstalled while the system is activating.
+enum WatchPairing: String {
+  case checking, unsupported, unpaired, unconfirmed, installed
+
+  init(supported: Bool, paired: Bool?, installed: Bool?) {
+    guard supported else { self = .unsupported; return }
+    guard let paired else { self = .checking; return }
+    guard paired else { self = .unpaired; return }
+    self = installed == true ? .installed : .unconfirmed
+  }
+}
+
 // All access goes through NextWatch's serial queue, including delivery when the
 // Flutter engine has not started yet. Never bind old files to a newly selected key.
 struct WatchInbox {

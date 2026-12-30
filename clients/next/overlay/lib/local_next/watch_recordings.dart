@@ -104,6 +104,8 @@ class WatchRecording {
 
 enum WatchIssue { storage, update, delivery, receipt, processing, noSpeech }
 
+enum WatchPairing { checking, unsupported, unpaired, unconfirmed, installed }
+
 class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   WatchRecordings({this.channel = const MethodChannel('org.omilocal.next/watch')}) : device = WatchDevice(channel) {
     WidgetsBinding.instance.addObserver(this);
@@ -115,12 +117,22 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
         case 'watchFrame':
           return device.frame(call.arguments);
         case 'watchState':
-          device.update(call.arguments);
-          unawaited(device.refresh());
+          if (pairing == WatchPairing.installed) {
+            device.update(call.arguments);
+            unawaited(device.refresh());
+          } else {
+            unawaited(refresh());
+          }
         case 'watchReset':
+          pairing = WatchPairing.checking;
           device.reset();
+          _changed();
         case 'watchReachable':
-          device.connection(call.arguments == true);
+          if (pairing == WatchPairing.installed) {
+            device.connection(call.arguments == true);
+          } else if (call.arguments == true) {
+            unawaited(refresh());
+          }
       }
       return null;
     });
@@ -143,7 +155,8 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   VoidCallback? onArchived;
   List<WatchRecording> items = const [];
   String? autoOwner;
-  bool sendText = true, paired = false, installed = false, receiveIssue = false;
+  WatchPairing pairing = WatchPairing.checking;
+  bool sendText = true, receiveIssue = false;
   bool loading = true, storageIssue = false;
   String? uploading;
   int confirmed = 0;
@@ -216,9 +229,11 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
     final rows = (snapshot['items'] as List).cast<Map>().map(WatchRecording.fromMap).toList();
     if (_disposed) return;
     items = rows;
-    paired = snapshot['paired'] == true;
-    installed = snapshot['installed'] == true;
-    if (paired && installed) {
+    pairing = WatchPairing.values.firstWhere(
+      (value) => value.name == snapshot['pairing'],
+      orElse: () => WatchPairing.checking,
+    );
+    if (pairing == WatchPairing.installed) {
       device.connection(snapshot['reachable'] == true, context: snapshot['watchState']);
     } else {
       device.reset();
@@ -239,6 +254,13 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   // Pull-to-refresh can discover an updated server before there is an outbox
   // entry. Never bind a file just to discover the server's capabilities.
   Future<void> recheck() async {
+    if (pairing == WatchPairing.checking) {
+      try {
+        await channel.invokeMethod<void>('reconnectWatch');
+      } on PlatformException {
+        // The next snapshot still exposes saved recordings during a connection failure.
+      }
+    }
     final active = _library;
     if (active != null &&
         (!canAssign || !active.watchLive || active.watchLiveStatus != 'ready') &&
