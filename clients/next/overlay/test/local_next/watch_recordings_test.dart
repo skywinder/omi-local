@@ -78,6 +78,7 @@ void main() {
         final args = call.arguments as Map?;
         if (call.method == 'snapshot') {
           return {
+            'pairing': 'unpaired',
             'items': [row],
           };
         }
@@ -248,6 +249,7 @@ void main() {
       messenger.setMockMethodCallHandler(_channel, (call) async {
         if (call.method == 'snapshot') {
           return {
+            'pairing': 'unpaired',
             'items': [_row()],
           };
         }
@@ -327,8 +329,7 @@ void main() {
         expect(call.method, 'snapshot');
         return {
           'items': [row],
-          'paired': true,
-          'installed': true,
+          'pairing': 'installed',
           'sendText': true,
         };
       });

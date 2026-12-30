@@ -27,6 +27,11 @@ enum WatchStoreTests {
     defer { try? files.removeItem(at: root) }
     let watch = WatchLibrary(root: root.appendingPathComponent("watch"))
     let phone = WatchInbox(root: root.appendingPathComponent("phone"))
+    precondition(WatchPairing(supported: true, paired: nil, installed: nil) == .checking)
+    precondition(WatchPairing(supported: false, paired: nil, installed: nil) == .unsupported)
+    precondition(WatchPairing(supported: true, paired: false, installed: false) == .unpaired)
+    precondition(WatchPairing(supported: true, paired: true, installed: false) == .unconfirmed)
+    precondition(WatchPairing(supported: true, paired: true, installed: true) == .installed)
     try MemoFiles.makeFolder(phone.root)
     let peer = UUID()
     let a = String(repeating: "a", count: 64)

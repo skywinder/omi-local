@@ -45,6 +45,11 @@ on the watch before opening the microphone. Pause, resume and stop apply only to
 the recording shown. If the watch stops responding, controls lock and the inbox
 labels cached statistics with the time of their last update.
 
+If iPhone shows **Waiting for Apple Watch**, open Omi Next on both devices
+and refresh the watch inbox. This retries the connection and keeps existing
+recordings available. Pairing instructions appear only after iOS confirms
+that there is no paired watch.
+
 ## Live text and translation
 
 <p>
@@ -109,8 +114,8 @@ select to finish an upload or check for text.
 - Update the paired server and enable [final transcription](LOCAL_STT.md).
   The profile must advertise `local_watch_recording_version=1`, grouped
   delivery and audio delivery v2. Existing provider and language settings apply.
-  A watch recording keeps all pauses and appears as one Apple Watch recording
-  in the archive.
+  Natural silence stays in the WAV. Tapping **Pause** stops recording until
+  **Resume**. The archive keeps the whole session as one Apple Watch recording.
 - **On server** means all audio and the finish request have matching durable
   receipts. Processing can still be pending or fail. Open the recording in
   the archive to check processing. Use **Check for text** on the watch to

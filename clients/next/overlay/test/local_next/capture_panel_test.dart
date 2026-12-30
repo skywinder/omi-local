@@ -1343,7 +1343,7 @@ void main() {
       );
       final device = find.byKey(const ValueKey('watch-source'));
       expect(device, findsNothing);
-      inbox.paired = inbox.installed = true;
+      inbox.pairing = WatchPairing.installed;
       inbox.device.reachable = true;
       inbox.device.update({
         'version': 1,

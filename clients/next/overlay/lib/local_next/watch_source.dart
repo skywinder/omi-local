@@ -23,7 +23,18 @@ class WatchSource extends StatelessWidget {
 
   String _status(BuildContext context, WatchState? state) {
     String label(String key) => pairedSettingsLabel(context, key);
-    if (!inbox.installed) return label(inbox.paired ? 'watchInstall' : 'watchPair');
+    switch (inbox.pairing) {
+      case WatchPairing.checking:
+        return label('watchConnecting');
+      case WatchPairing.unsupported:
+        return label('watchUnsupported');
+      case WatchPairing.unpaired:
+        return label('watchPair');
+      case WatchPairing.unconfirmed:
+        return label('watchInstall');
+      case WatchPairing.installed:
+        break;
+    }
     if (device.failed && !device.confirmed) return label('watchControlsFailed');
     if (!device.reachable) return label('watchOpenApp');
     if (device.linkIssue) return label('watchLinkIssue');
@@ -65,7 +76,12 @@ class WatchSource extends StatelessWidget {
     listenable: Listenable.merge([inbox, device]),
     builder: (context, _) {
       final compact = openInbox != null;
-      if (compact && !inbox.paired) return const SizedBox.shrink();
+      final showSource = switch (inbox.pairing) {
+        WatchPairing.installed || WatchPairing.unconfirmed => true,
+        WatchPairing.checking => inbox.items.isNotEmpty,
+        WatchPairing.unpaired || WatchPairing.unsupported => false,
+      };
+      if (compact && !showSource) return const SizedBox.shrink();
       String label(String key) => pairedSettingsLabel(context, key);
       final state = device.state;
       final active = state != null && state.recording && device.ready;
@@ -165,7 +181,7 @@ class WatchSource extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header(),
-          if (inbox.installed)
+          if (inbox.pairing == WatchPairing.installed)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
               child: Column(

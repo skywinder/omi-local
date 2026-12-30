@@ -24,6 +24,8 @@ final _messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMesse
 
 class _Companion {
   String phase = 'recording', id = _id;
+  String pairing = 'installed';
+  int reconnects = 0;
   int revision = 100, samples = 16000 * 62;
   bool pending = false, allowLive = true, reachable = true, refuse = false;
   final commands = <Map>[];
@@ -46,8 +48,12 @@ class _Companion {
   };
 
   Future<Object?> handle(MethodCall call) async {
+    if (call.method == 'reconnectWatch') {
+      reconnects++;
+      return null;
+    }
     if (call.method == 'snapshot') {
-      return {'items': [], 'paired': true, 'installed': true, 'reachable': reachable, 'watchState': state};
+      return {'items': [], 'pairing': pairing, 'reachable': reachable, 'watchState': state};
     }
     expect(call.method, 'watchControl');
     final message = call.arguments as Map;
@@ -102,6 +108,50 @@ void main() {
   tearDown(() {
     inbox.dispose();
     _messenger.setMockMethodCallHandler(_channel, null);
+  });
+
+  testWidgets('activation delay never instructs the user to pair again or enables stale controls', (tester) async {
+    watch.pairing = 'checking';
+    await inbox.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        home: Scaffold(
+          body: WatchSource(inbox: inbox, serverName: 'Studio'),
+        ),
+      ),
+    );
+    expect(find.textContaining('Waiting for Apple Watch'), findsOneWidget);
+    expect(find.textContaining('Pair an Apple Watch'), findsNothing);
+    await _event('watchReachable', true);
+    await _event('watchState', watch.state);
+    await tester.pump();
+    expect(inbox.device.state, isNull);
+    expect(watch.commands, isEmpty);
+    expect(watch.reconnects, 0);
+
+    watch.pairing = 'unpaired';
+    await inbox.recheck();
+    await tester.pump();
+    expect(watch.reconnects, 1);
+    expect(find.textContaining('Pair an Apple Watch'), findsOneWidget);
+    watch.pairing = 'unconfirmed';
+    await inbox.recheck();
+    await tester.pump();
+    expect(watch.reconnects, 1);
+    expect(find.textContaining('Open Omi Next on your watch'), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-stop')), findsNothing);
+    watch.pairing = 'installed';
+    await _event('watchReachable', true);
+    await tester.pumpAndSettle();
+    expect(inbox.device.ready, isTrue);
+    expect(find.byKey(const ValueKey('watch-stop')), findsOneWidget);
+    await _event('watchReset', false);
+    await tester.pump();
+    expect(find.textContaining('Waiting for Apple Watch'), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-stop')), findsNothing);
   });
 
   test('unconfirmed context cannot control a watch, and cancellation clears the start request', () async {
