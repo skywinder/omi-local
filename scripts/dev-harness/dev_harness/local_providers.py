@@ -622,8 +622,10 @@ class Registry:
                             raise SettingsError(result['message'], status=409)
                     self._publish_prepared(publish)
             except Exception:
-                # Restore the previous selection and observation without discarding a draft.
-                rollback()
+                # Live owns its rollback while both publication guards are held.
+                # Retrying here would race an already admitted recording.
+                if prepare or stage != 'live':
+                    rollback()
                 raise
         return self.read()
 

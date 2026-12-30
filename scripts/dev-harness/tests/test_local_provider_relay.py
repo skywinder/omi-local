@@ -546,11 +546,12 @@ def test_failed_backend_attachment_never_publishes_a_provisional_selection(cfg, 
     assert events == ['start'] and 'private' not in str(error.value)
 
 
-def test_in_place_proxy_switch_restores_worker_and_selection_under_both_gates(cfg, monkeypatch):
+@pytest.mark.parametrize('failed_rollback', [False, True])
+def test_in_place_proxy_switch_restores_worker_and_selection_under_both_gates(cfg, monkeypatch, failed_rollback):
     from dev_harness.local_providers import Registry as RealRegistry
 
     previous = profile(diarization={'enabled': True, 'port': 18091, 'python': '/synthetic/python'})
-    candidate = profile('wss://other.example/asr', diarization=previous['settings']['diarization'])
+    candidate = profile('wss://other.example/asr', diarization={**previous['settings']['diarization'], 'port': 18092})
     monkeypatch.setattr(services, 'live_settings', lambda _: services.snapshot_settings(previous))
     monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
     monkeypatch.setattr(RealRegistry, 'key', lambda *a: '')
@@ -572,12 +573,202 @@ def test_in_place_proxy_switch_restores_worker_and_selection_under_both_gates(cf
             guarded('publish')
             raise OSError('write failed')
 
+        def rollback():
+            guarded('rollback')
+            if failed_rollback:
+                raise OSError('private restore failure')
+
+        def start(*args, **kwargs):
+            if kwargs.get('start_proxy', True):
+                guarded(kwargs['live_override']['url'])
+
         monkeypatch.setattr(relay, 'probe', probe)
-        monkeypatch.setattr(services, 'start_configured', lambda *a, **kw: guarded(kw['live_override']['url']))
-        with pytest.raises(OSError, match='write failed'):
-            services.activate(cfg, candidate, publish=publish, rollback=lambda: guarded('rollback'))
+        monkeypatch.setattr(services, 'start_configured', start)
+        error = services.ActivationIndeterminate if failed_rollback else OSError
+        with pytest.raises(error, match='indeterminate' if failed_rollback else 'write failed') as result:
+            services.activate(cfg, candidate, publish=publish, rollback=rollback)
+        assert 'private' not in str(result.value)
         assert events == ['probe', candidate['settings']['url'], 'publish', 'rollback', previous['settings']['url']]
         fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+
+@pytest.fixture
+def managed(cfg, monkeypatch):
+    """Use real startup commands, replacing only the process and network boundaries."""
+    from dev_harness import cli, config, safety
+
+    cfg.layout.services_dir = cfg.repo_root / 'services'
+    cfg.layout.process_manifest = cfg.repo_root / 'processes.json'
+    python = cfg.repo_root / 'python'
+    python.touch()
+    target = {'stage': 'live', 'kind': 'whisperlivekit', 'name': 'Managed',
+              'settings': {'url': 'ws://127.0.0.1:18090/asr', 'python': str(python),
+                           'model_dir': str(cfg.repo_root)}}
+    records, events = {}, []
+
+    def start(_cfg, name, command, *, port, **kwargs):
+        events.append(('start', name, port))
+        records[name] = {'service': name, 'port': port, 'pid': len(events) + 100, 'command': command}
+
+    def stop(_cfg, record):
+        events.append(('stop', record['service'], record['port']))
+        assert records.pop(record['service']) == record
+
+    monkeypatch.setattr(config, 'child_env_for', lambda _: {})
+    monkeypatch.setattr(cli, '_service_record', lambda _, name: records.get(name))
+    monkeypatch.setattr(cli, '_start_process', start)
+    monkeypatch.setattr(cli, '_stop_single_service', stop)
+    monkeypatch.setattr(safety, 'validate_owned_pid', lambda pid, *, service, **kw: records[service])
+    monkeypatch.setattr(services, 'health', lambda *a: (True, 'ready'))
+    monkeypatch.setattr(services, '_capture_status', lambda _: {'live_transcript': {'configurable': True}})
+    return SimpleNamespace(target=target, records=records, events=events)
+
+
+@pytest.mark.parametrize('legacy_proxy', [False, True])
+def test_independent_worker_with_shared_proxy_leaves_recording_and_relay_open(cfg, managed, monkeypatch, legacy_proxy):
+    from dev_harness import cli
+    from dev_harness.local_providers import Registry as RealRegistry, SettingsError
+
+    speakers = {'enabled': True, 'port': 18091, 'python': managed.target['settings']['python']}
+    previous = services.snapshot_settings(profile('ws://127.0.0.1:18094/asr', diarization=speakers))
+    (cfg.layout.state_root / 'live-stt.json').write_text(json.dumps(previous))
+    registry = RealRegistry(cfg)
+    if legacy_proxy:
+        services.start_configured(cfg, start_relay=False)
+    managed.target['settings']['diarization'] = speakers
+    saved = registry.save({'revision': 0, 'profile': managed.target})
+    if not legacy_proxy:
+        services.start_configured(cfg, start_relay=False)
+    assert list(managed.records) == ['live-diarization']
+    original = managed.records['live-diarization']
+    start = cli._start_process
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def start_candidate(*args, **kwargs):
+            fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with relay.session_gate(cfg):
+                start(*args, **kwargs)
+
+        async def probe(*args, **kwargs):
+            with relay.session_gate(cfg):
+                assert services.live_settings(cfg) == previous
+                managed.events.append('probe')
+
+        monkeypatch.setattr(cli, '_start_process', start_candidate)
+        monkeypatch.setattr(relay, 'probe', probe)
+        with pytest.raises(SettingsError, match='Stop recording') as conflict:
+            registry.activate({'stage': 'live', 'id': saved['profiles'][-1]['id'], 'revision': 1})
+        assert conflict.value.status == 409
+    assert managed.events[-1] == 'probe'
+    assert managed.records['live-diarization'] == original
+    assert registry.read() == saved
+    monkeypatch.setattr(cli, '_start_process', start)
+    registry.activate({'stage': 'live', 'id': saved['profiles'][-1]['id'], 'revision': 1})
+    proxy = managed.records['live-diarization']
+    assert (proxy != original) == legacy_proxy
+    assert 'ws://127.0.0.1:20004/upstream' in proxy['command']
+
+
+@pytest.mark.parametrize('outcome', ['recording', 'probe_failure', 'unverifiable', 'restore_failure', 'success'])
+def test_external_address_served_by_managed_worker_is_protected_across_port_change(
+        cfg, managed, monkeypatch, outcome):
+    from dev_harness import cli, local_provider_health as health, local_providers as providers
+    from dev_harness.local_providers import Registry as RealRegistry, SettingsError
+
+    worker = services.snapshot_settings(managed.target)
+    services.start_configured(cfg, live_override=worker, start_relay=False)
+    original = managed.records['live-stt']
+    alias = services.snapshot_settings(profile(worker['url'].replace('127.0.0.1', 'localhost')))
+    (cfg.layout.state_root / 'live-stt.json').write_text(json.dumps(alias))
+    registry = RealRegistry(cfg)
+    managed.target['settings']['url'] = 'ws://127.0.0.1:18095/asr'
+    saved = registry.save({'revision': 0, 'profile': managed.target})
+    body = {'stage': 'live', 'id': saved['profiles'][-1]['id'], 'revision': 1}
+    stop = cli._stop_single_service
+    with (cfg.layout.state_root / 'provider-capture.lock').open('a') as capture:
+        def protected_stop(*args):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with pytest.raises(relay.RelayError):
+                with relay.session_gate(cfg):
+                    pass
+            stop(*args)
+
+        async def probe(*args, **kw):
+            assert managed.records['live-stt']['port'] == 18095
+            if outcome == 'probe_failure':
+                raise relay.RelayError('bad protocol')
+
+        monkeypatch.setattr(cli, '_stop_single_service', protected_stop)
+        monkeypatch.setattr(relay, 'probe', probe)
+        if outcome == 'recording':
+            fcntl.flock(capture, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            with pytest.raises(SettingsError, match='Stop recording'):
+                registry.activate(body)
+            assert managed.records['live-stt'] == original
+        elif outcome == 'probe_failure':
+            with pytest.raises(relay.RelayError, match='bad protocol'):
+                registry.activate(body)
+            assert managed.records['live-stt']['command'] == original['command']
+            assert managed.records['live-stt']['port'] == original['port']
+        elif outcome == 'unverifiable':
+            original['command'].append('--unsupported')
+            with pytest.raises(services.ServiceError, match='Cannot verify'):
+                registry.activate(body)
+            assert managed.events == [('start', 'live-stt', 18090)]
+        elif outcome == 'restore_failure':
+            health.atomic_json(health.path(cfg), {'stages': {'live': {'status': 'ready'}}})
+            atomic = health.atomic_json
+            writes = []
+
+            def fail_commit(path, state):
+                writes.append('commit')
+                raise OSError('private registry error')
+
+            def fail_restore(path, report):
+                if 'live' in report['stages']:
+                    writes.append('restore')
+                    raise OSError('private report error')
+                atomic(path, report)
+
+            monkeypatch.setattr(providers, 'atomic_json', fail_commit)
+            monkeypatch.setattr(health, 'atomic_json', fail_restore)
+            with pytest.raises(services.ActivationIndeterminate) as result:
+                registry.activate(body)
+            assert 'private' not in str(result.value)
+            assert writes == ['commit', 'restore']
+            assert managed.records['live-stt']['command'] == original['command']
+        else:
+            registry.activate(body)
+            assert managed.records['live-stt']['port'] == 18095
+            assert registry.snapshot('live')['id'] == body['id']
+            return
+    assert registry.read() == saved
+
+
+def test_managed_rename_skips_streaming_probe_but_credential_change_still_checks(cfg, managed, monkeypatch):
+    from dev_harness.local_providers import Registry as RealRegistry
+
+    worker = services.snapshot_settings(managed.target)
+    services.start_configured(cfg, live_override=worker, start_relay=False)
+    (cfg.layout.state_root / 'live-stt.json').write_text(json.dumps(worker))
+    registry = RealRegistry(cfg)
+    card = registry.snapshot('live')
+    card['name'] = 'New display name'
+    probes = []
+
+    async def probe(*args, key):
+        probes.append(bool(key))
+
+    monkeypatch.setattr(relay, 'probe', probe)
+    registry.save({'revision': 0, 'profile': card})
+    registry.activate({'revision': 1, 'stage': 'live', 'id': card['id']})
+    assert registry.snapshot('live')['name'] == card['name']
+    assert managed.events == [('start', 'live-stt', 18090)]
+    assert not probes
+    registry.save({'revision': 2, 'profile': card, 'api_key': 'synthetic-test-key'})
+    registry.activate({'revision': 3, 'stage': 'live', 'id': card['id']})
+    assert probes == [True]
+    assert managed.events == [('start', 'live-stt', 18090)]
 
 
 @pytest.mark.anyio

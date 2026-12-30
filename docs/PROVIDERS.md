@@ -219,9 +219,14 @@ before applying STT again.
 On paired transports the backend holds a shared capture lock from before
 listen registration through finalization, including silence detection with
 Live off. Socket cancellation waits for the WAV writer to finish.
-Probing an independent endpoint leaves both capture and the serving relay
-available. Apply excludes registration before locking the relay for
-publication, in-place replacement of a managed worker, or rollback.
+Probing an independent recognizer leaves both capture and the serving relay
+available, even with a shared speaker proxy. Renaming a healthy managed
+WhisperLiveKit profile reuses its listener without opening a stream.
+An external address can point to a managed listener. The harness verifies
+how to restore that listener before replacing it. Apply excludes registration
+before locking the relay for publication, in-place worker replacement or
+rollback. It tries to restore the settings, observation and workers even
+if a restoration step fails. An incomplete rollback is reported as unconfirmed.
 If capture starts first, Apply returns a conflict and keeps the current
 profile. If publication starts first, registration waits up to five seconds
 before asking the client to retry. The relay separately protects stream drain.
