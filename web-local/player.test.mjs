@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatTime, segmentAt, playFrom, seekTo, speakerBadge, findTurns} from './player.mjs';
+import {formatTime, segmentAt, indexSegments, playFrom, seekTo, speakerBadge, findTurns} from './player.mjs';
 
 test('finds one literal phrase per turn and preserves the displayed character offsets', () => {
   const turns = [{text: '🎙 [Тест]+ ещё [тест]+'}, {text: 'без совпадения'}, {text: '[теСт]+ в конце'}];
@@ -31,6 +31,16 @@ test('highlight follows timestamp boundaries and silence', () => {
   const segments = [{start: 1, end: 2}, {start: 3, end: 4}];
   assert.deepEqual([0, 1, 1.9, 2, 3, 4].map(t => segmentAt(segments, t)), [-1, 0, 0, -1, 1, -1]);
   assert.equal(formatTime(3661), '1:01:01');
+});
+test('indexed seeks preserve the first matching turn across overlaps, gaps and unsorted edits', () => {
+  const turns = [{start: 0, end: 4}, {start: 1, end: 2}, {start: 1, end: 6},
+    {start: 7, end: 7}, {start: 7, end: 9}];
+  for (const segments of [turns, [...turns].reverse(), [], [{start: 1, end: 1}]]) {
+    const lookup = indexSegments(segments);
+    for (const time of [1, 4, 2, 7, 9, 0, 5.9, 6, -1, NaN]) {
+      assert.equal(lookup(time), segmentAt(segments, time));
+    }
+  }
 });
 test('playback rejection reaches the UI error handler', async () => {
   await assert.rejects(playFrom({async play() { throw new Error('media unavailable'); }}, 0, 20), /media unavailable/);

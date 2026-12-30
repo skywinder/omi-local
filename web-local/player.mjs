@@ -8,6 +8,30 @@ export function segmentAt(segments, time) {
   return segments.findIndex(s => time >= s.start && time < s.end);
 }
 
+// The first prefix ending after the playhead contains the earliest possible match,
+// even when a long turn spans several shorter ones.
+export function indexSegments(segments) {
+  const latestEnd = new Float64Array(segments.length);
+  let previousStart = -Infinity;
+  for (let i = 0; i < segments.length; i++) {
+    const {start, end} = segments[i];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < previousStart) {
+      return time => segmentAt(segments, time);
+    }
+    previousStart = start;
+    latestEnd[i] = i ? Math.max(latestEnd[i - 1], end) : end;
+  }
+  return time => {
+    let low = 0, high = latestEnd.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (latestEnd[mid] > time) high = mid;
+      else low = mid + 1;
+    }
+    return low < segments.length && segments[low].start <= time ? low : -1;
+  };
+}
+
 // Keep one location per turn even when a common word occurs hundreds of times.
 export function findTurns(segments, query) {
   const literal = query.trim();
