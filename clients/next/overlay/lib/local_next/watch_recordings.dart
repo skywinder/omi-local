@@ -251,8 +251,8 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
     return _schedule();
   }
 
-  // Pull-to-refresh can discover an updated server before there is an outbox
-  // entry. Never bind a file just to discover the server's capabilities.
+  // A stored memo may never get a transcript. Refresh capabilities independently
+  // of the outbox, without binding any files.
   Future<void> recheck() async {
     if (pairing == WatchPairing.checking) {
       try {
@@ -262,9 +262,7 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     final active = _library;
-    if (active != null &&
-        (!canAssign || !active.watchLive || active.watchLiveStatus != 'ready') &&
-        !items.any((row) => row.owner == active.audioOwnerId && row.result == null)) {
+    if (active != null && (!canAssign || !active.watchLive || active.watchLiveStatus != 'ready')) {
       try {
         await active.verify();
       } catch (_) {

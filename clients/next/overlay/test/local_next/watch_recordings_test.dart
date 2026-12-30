@@ -223,6 +223,66 @@ void main() {
   );
 
   test(
+    'explicit refresh discovers Live while a stored no-speech recording has no transcript',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final library = PairedLibrary('http://127.0.0.1:${server.port}', _key);
+      addTearDown(library.close);
+      final inbox = WatchRecordings();
+      addTearDown(inbox.dispose);
+      final row = _row(owner: library.audioOwnerId)..['nextPart'] = 3;
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        expect(call.method, 'snapshot');
+        return {
+          'pairing': 'unpaired',
+          'items': [row],
+        };
+      });
+      var live = 'disabled';
+      server.listen((request) async {
+        expect(request.headers.value(HttpHeaders.authorizationHeader), 'Bearer $_key');
+        final response = request.response..headers.contentType = ContentType.json;
+        switch (request.uri.path) {
+          case '/v1/users/profile':
+            response.write(
+              jsonEncode({
+                'uid': 'alice',
+                'local_audio_delivery_version': 2,
+                'local_conversation_group_version': 1,
+                'local_watch_recording_version': 1,
+                'local_watch_live_version': 1,
+                'local_transcription': {
+                  'live': {'status': live},
+                },
+              }),
+            );
+          case final path when path == '/v1/conversations/$_group':
+            response.write(
+              jsonEncode({
+                ..._conversation(_group, 'completed'),
+                'external_data': {
+                  'local_recording': {'group': true, 'status': 'no_speech'},
+                },
+              }),
+            );
+          default:
+            fail(request.uri.path);
+        }
+        await response.close();
+      });
+      await inbox.bind(library);
+      expect(library.watchLiveStatus, 'disabled');
+      expect(inbox.issues[_id], WatchIssue.noSpeech);
+      live = 'ready';
+      await inbox.recheck();
+      expect(library.watchLiveStatus, 'ready');
+      expect(inbox.items.single.stored, isTrue);
+      expect(inbox.items.single.result, isNull);
+    }, _Loopback()),
+  );
+
+  test(
     'manual and automatic delivery wait for a compatible profile before binding local audio',
     () => HttpOverrides.runWithHttpOverrides(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
