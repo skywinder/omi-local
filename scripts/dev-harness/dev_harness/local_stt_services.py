@@ -193,13 +193,17 @@ def _whisper_command(cfg, live):
             '--runtime-revision', live_runtime_revision(cfg)]
 
 
-def _proxy_command(cfg, live, *, via_relay):
+def _relay_upstream(cfg):
     from .local_provider_relay import url
+    return url(cfg).removesuffix('/asr') + '/upstream'
+
+
+def _proxy_command(cfg, live, *, via_relay):
     diarization = diarization_settings(live)
     python = Path(diarization['python']).expanduser().absolute()
     if not python.is_file():
         raise ServiceError('Live diarization Python is unavailable')
-    upstream = url(cfg).removesuffix('/asr') + '/upstream' if via_relay else live['url']
+    upstream = _relay_upstream(cfg) if via_relay else live['url']
     return [str(python), '-m', 'local_live_preview.diarization_proxy',
             '--upstream', upstream, '--port', str(diarization['port']),
             '--model', diarization.get('model', 'pyannote/speaker-diarization-3.1'),
@@ -394,6 +398,37 @@ def _running(cfg, role, command, live):
     return bool(record and record.get('command') == command and health(cfg, role, live)[0])
 
 
+def _check_proxy_route(cfg, live):
+    """A probe through our own proxy could pass by reaching the previous selection."""
+    from . import cli
+    port = _loopback_port(live)
+    if not port or live.get('provider') != 'external':
+        return
+    proxy = cli._service_record(cfg, 'live-diarization')
+    if not proxy or proxy.get('port') != port:
+        return
+    command = proxy.get('command')
+    try:
+        upstream = command[command.index('--upstream') + 1] if isinstance(command, list) else None
+    except (ValueError, IndexError):
+        upstream = None
+    if not upstream or upstream == _relay_upstream(cfg) or diarization_settings(live):
+        raise ServiceError('The Live speaker proxy cannot be its own recognizer. Choose the recognizer address.')
+
+
+def _release_listener(cfg, role, port, command=None):
+    """Release only the owned listener whose port is changing roles."""
+    from . import cli
+    record = cli._service_record(cfg, role)
+    if not record or record.get('port') != port:
+        return
+    if command is not None and record.get('command') != command:
+        raise ServiceError('The Live listener changed during recovery.')
+    cli._stop_single_service(cfg, record)
+    if cli._service_record(cfg, role):
+        raise ServiceError('The owned Live listener did not stop.')
+
+
 def _serving_worker(cfg, previous, live):
     """Return the configuration needed to restore a worker the new recognizer could stop."""
     from . import cli, safety
@@ -449,6 +484,7 @@ def activate(cfg, snapshot, *, publish, rollback=None):
             endpoints.append(live['diarization']['port'])
         if port(cfg) in endpoints:
             raise ServiceError('Live provider ports conflict with its relay')
+        _check_proxy_route(cfg, live)
     registry = Registry(cfg)
     status = _capture_status(cfg)
     drained = _legacy_drain_idle(cfg, status)
@@ -493,9 +529,15 @@ def activate(cfg, snapshot, *, publish, rollback=None):
 
     # The protocol probe talks directly to the recognizer. Keep it independent
     # of any replacement of the speaker proxy, even if the two share a card.
-    if live and not worker:
+    # A port may move from the recognizer to the proxy, or back when
+    # reselecting the old card. Prepare only independent listeners now.
+    takes_proxy_port = bool(previous_proxy and live and live['provider'] != 'external'
+                            and _loopback_port(live) == previous_proxy['port'])
+    takes_worker_port = bool(start_proxy and worker and proxy['port'] == _loopback_port(worker))
+    guarded_proxy = start_proxy and (bool(previous_proxy) or takes_worker_port)
+    if live and not (worker or takes_proxy_port):
         prepare_recognizer()
-    if start_proxy and not previous_proxy:
+    if start_proxy and not guarded_proxy:
         start(live, proxy=True)
     status = _capture_status(cfg)
     _legacy_drain_idle(cfg, status, drained)
@@ -505,12 +547,22 @@ def activate(cfg, snapshot, *, publish, rollback=None):
     with registry.publication():
         recovery = ExitStack()
         try:
-            if worker and not reuse:
-                if not running:
-                    recovery.callback(start, worker)
-                prepare_recognizer()
-            if start_proxy and previous_proxy:
+            if takes_proxy_port:
                 recovery.callback(start, previous, proxy=True)
+                _release_listener(cfg, 'live-diarization', previous_proxy['port'])
+            if (worker or takes_proxy_port) and not reuse:
+                if worker and not running:
+                    recovery.callback(start, worker)
+                elif takes_proxy_port:
+                    role = 'live-stt' if live['provider'] == 'whisperlivekit' else 'live-preview'
+                    recovery.callback(_release_listener, cfg, role, previous_proxy['port'])
+                prepare_recognizer()
+            if guarded_proxy:
+                if previous_proxy and not takes_proxy_port:
+                    recovery.callback(start, previous, proxy=True)
+                if takes_worker_port:
+                    recovery.callback(_release_listener, cfg, 'live-diarization', proxy['port'],
+                                      _proxy_command(cfg, live, via_relay=True))
                 start(live, proxy=True)
             if rollback is not None:
                 recovery.callback(rollback)

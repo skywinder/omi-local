@@ -222,10 +222,14 @@ Live off. Socket cancellation waits for the WAV writer to finish.
 Probing an independent recognizer leaves both capture and the serving relay
 available, even with a shared speaker proxy. Renaming a healthy managed
 WhisperLiveKit profile reuses its listener without opening a stream.
-An external address can point to a managed listener. The harness verifies
-how to restore that listener before replacing it. Apply excludes registration
-before locking the relay for publication, in-place worker replacement or
-rollback. It tries to restore the settings, observation and workers even
+An external address can point to a managed recognizer. The harness verifies
+how to restore that listener before replacing it. A speaker proxy feeding
+back into the relay cannot itself be selected as the recognizer. When a
+port changes roles, the old listener releases it first. If the change fails,
+the harness stops the new listener before restoring the old one.
+Apply excludes registration before locking the relay for publication,
+in-place worker replacement or rollback. The harness tries to restore
+the settings, observation and workers even
 if a restoration step fails. An incomplete rollback is reported as unconfirmed.
 If capture starts first, Apply returns a conflict and keeps the current
 profile. If publication starts first, registration waits up to five seconds
@@ -364,10 +368,11 @@ using loopback and does not receive external server keys. The first Live
 activation attaches the relay by restarting only the stack-owned backend while
 idle. A direct listener configured in `live-preview.json` is imported as the
 current external profile. If an older registry does not match the running
-listener, the harness refuses to disconnect it. The replacement still serves the previous selection while the harness
-waits for startup confirmation. A new recording can register during that wait
-and prevent the switch. Later switches and disabling Live require neither a backend restart nor a
-new iPhone build. Existing local live diarization is preserved through the same relay.
+listener, the harness refuses to disconnect it. The replacement still serves
+the previous selection while the harness waits for startup confirmation.
+A new recording can register during that wait and prevent the switch.
+Later switches and disabling Live require neither a backend restart nor a
+new iPhone build. Existing local live diarization uses the same relay.
 
 ## Published summary provenance
 
