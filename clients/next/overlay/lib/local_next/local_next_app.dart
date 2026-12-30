@@ -43,6 +43,7 @@ import 'voice_index_page.dart';
 import 'settings_labels.dart';
 import 'watch_recordings.dart';
 import 'watch_recordings_page.dart';
+import 'watch_source.dart';
 
 class LocalNextApp extends StatelessWidget {
   const LocalNextApp({super.key, this.session, this.shortcuts});
@@ -426,7 +427,9 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
     actions.publish(library.audioOwnerId, labels);
     switch (actions.take(library.audioOwnerId, labels.keys.toSet())) {
       case NextHomeAction.device:
-        unawaited(showNextDevices(context, inputs!, library: library));
+        unawaited(
+          showNextDevices(context, inputs!, library: library, watch: widget.watch, openWatch: widget.openWatch),
+        );
       case NextHomeAction.task:
         unawaited(createLocalTask(context, library));
       case NextHomeAction.mute || NextHomeAction.unmute:
@@ -584,7 +587,15 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
                   link: _inputs?.connection,
                   openDevices: _inputs == null
                       ? null
-                      : () => unawaited(showNextDevices(context, _inputs!, library: library)),
+                      : () => unawaited(
+                          showNextDevices(
+                            context,
+                            _inputs!,
+                            library: library,
+                            watch: widget.watch,
+                            openWatch: widget.openWatch,
+                          ),
+                        ),
                 ),
                 if (widget.openServers != null)
                   Row(
@@ -681,7 +692,11 @@ class _LibraryPageState extends State<LocalNextLibraryPage> with WidgetsBindingO
               onDelivered: _archive.refreshAfterRecording,
               onInputsReady: _bindInputs,
               openServers: widget.openServers,
-            ),
+              watch: widget.watch,
+              openWatch: widget.openWatch,
+            )
+          else if (widget.watch != null && widget.openWatch != null)
+            WatchSource(inbox: widget.watch!, serverName: serverName, openInbox: widget.openWatch),
           if (selection != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),

@@ -101,6 +101,8 @@ class PairedLibrary {
   bool audioDelivery;
   bool conversationGroups = false;
   bool watchRecordings = false;
+  bool watchLive = false;
+  String? watchLiveStatus;
   bool recordingEdits = false;
   bool recordingArchive = false;
   bool recordingCategories = false;
@@ -157,6 +159,8 @@ class PairedLibrary {
     audioDelivery = false;
     conversationGroups = false;
     watchRecordings = false;
+    watchLive = false;
+    watchLiveStatus = null;
     audioPlayback = false;
     recordingEdits = false;
     recordingArchive = false;
@@ -337,6 +341,9 @@ class PairedLibrary {
     if (!verified) await verify();
     final audioOrigin = await _audioOrigin;
     if (_closed || !audioDelivery) throw LibraryFailure.unavailable;
+    if (source == 'apple_watch' && (!watchLive || silence != null || !ownerChange.permitsCapture)) {
+      throw LibraryFailure.unavailable;
+    }
     final client = _directClient();
     try {
       final socket = await upgradePairedPreview(
@@ -608,6 +615,11 @@ class PairedLibrary {
     audioDelivery = data['local_audio_delivery_version'] == 2;
     conversationGroups = audioDelivery && data['local_conversation_group_version'] == 1;
     watchRecordings = conversationGroups && data['local_watch_recording_version'] == 1;
+    watchLive = watchRecordings && data['local_watch_live_version'] == 1;
+    watchLiveStatus = switch (data['local_transcription']) {
+      {'live': {'status': final String status}} => status,
+      _ => null,
+    };
     audioPlayback = data['local_audio_playback_version'] == 1;
     recordingEdits = data['local_recording_edits_version'] == 1;
     recordingArchive = recordingEdits && data['local_recording_archive_version'] == 1;

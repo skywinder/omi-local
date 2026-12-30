@@ -10,6 +10,7 @@ import 'package:omi/services/capture/local_audio_journal.dart';
 import 'package:uuid/uuid.dart';
 
 import 'paired_library.dart';
+import 'watch_device.dart';
 
 class WatchRecording {
   WatchRecording.fromMap(Map row)
@@ -104,14 +105,29 @@ class WatchRecording {
 enum WatchIssue { storage, update, delivery, receipt, processing, noSpeech }
 
 class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
-  WatchRecordings({this.channel = const MethodChannel('org.omilocal.next/watch')}) {
+  WatchRecordings({this.channel = const MethodChannel('org.omilocal.next/watch')}) : device = WatchDevice(channel) {
     WidgetsBinding.instance.addObserver(this);
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'changed') unawaited(refresh());
+      if (_disposed) return null;
+      switch (call.method) {
+        case 'changed':
+          unawaited(refresh());
+        case 'watchFrame':
+          return device.frame(call.arguments);
+        case 'watchState':
+          device.update(call.arguments);
+          unawaited(device.refresh());
+        case 'watchReset':
+          device.reset();
+        case 'watchReachable':
+          device.connection(call.arguments == true);
+      }
+      return null;
     });
   }
 
   final MethodChannel channel;
+  final WatchDevice device;
   PairedLibrary? _library;
   PairedLibrary? get library => _library;
   bool get canAssign {
@@ -142,6 +158,7 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
     _library?.connection.removeListener(_changed);
     _library?.ownerChange.removeListener(_changed);
     _library = library;
+    device.bind(library);
     library?.connection.addListener(_changed);
     library?.ownerChange.addListener(_changed);
     issues.clear();
@@ -149,11 +166,13 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _changed() {
+    device.checkAccess();
     if (!_disposed) notifyListeners();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    device.foreground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) unawaited(refresh());
   }
 
@@ -199,6 +218,11 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
     items = rows;
     paired = snapshot['paired'] == true;
     installed = snapshot['installed'] == true;
+    if (paired && installed) {
+      device.connection(snapshot['reachable'] == true, context: snapshot['watchState']);
+    } else {
+      device.reset();
+    }
     sendText = snapshot['sendText'] == true;
     receiveIssue = snapshot['issue'] == true;
     autoOwner = snapshot['autoOwner'] as String?;
@@ -216,14 +240,16 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
   // entry. Never bind a file just to discover the server's capabilities.
   Future<void> recheck() async {
     final active = _library;
-    if (active != null && !canAssign && !items.any((row) => row.owner == active.audioOwnerId && row.result == null)) {
+    if (active != null &&
+        (!canAssign || !active.watchLive || active.watchLiveStatus != 'ready') &&
+        !items.any((row) => row.owner == active.audioOwnerId && row.result == null)) {
       try {
         await active.verify();
       } catch (_) {
         // The connection notifier carries the failure. Keep the inbox usable offline.
       }
     }
-    await refresh();
+    await Future.wait([refresh(), device.refresh()]);
   }
 
   Future<void> _schedule() {
@@ -399,6 +425,7 @@ class WatchRecordings extends ChangeNotifier with WidgetsBindingObserver {
     _library?.ownerChange.removeListener(_changed);
     _retry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    device.dispose();
     channel.setMethodCallHandler(null);
     super.dispose();
   }

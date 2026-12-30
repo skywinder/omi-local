@@ -14,6 +14,7 @@ import 'recording_page.dart';
 import 'recording_player_bar.dart';
 import 'settings_labels.dart';
 import 'watch_recordings.dart';
+import 'watch_source.dart';
 
 String _date(BuildContext context, WatchRecording row) {
   final at = row.startedAt.toLocal();
@@ -119,19 +120,7 @@ class WatchRecordingsPage extends StatelessWidget {
                         NextPanel(
                           child: Column(
                             children: [
-                              ListTile(
-                                leading: Icon(Icons.watch_outlined, color: NextAccent.teal.of(context)),
-                                title: Text(
-                                  label(
-                                    inbox.installed
-                                        ? 'watchInstalled'
-                                        : inbox.paired
-                                        ? 'watchInstall'
-                                        : 'watchPair',
-                                  ),
-                                ),
-                                subtitle: inbox.installed ? Text(label('watchIntro')) : null,
-                              ),
+                              WatchSource(inbox: inbox, serverName: server),
                               const Divider(height: 1),
                               SwitchListTile.adaptive(
                                 title: Text(label('watchAutomatic')),

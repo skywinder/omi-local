@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/local_next/capture.dart';
 import 'package:omi/local_next/capture_panel.dart';
+import 'package:omi/local_next/watch_recordings.dart';
 import 'package:omi/local_next/next_panel.dart';
 import 'package:omi/local_next/cv1_capture.dart';
 import 'package:omi/local_next/cv1_resume.dart';
@@ -1311,6 +1312,73 @@ void main() {
       expect(inputs.phone.active, isFalse);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      final closing = inputs.close();
+      await tester.pump();
+      await closing;
+      inputs.dispose();
+      journal.dispose();
+    }
+  });
+
+  testWidgets('the paired watch appears alongside phone and CV1 without starting either input', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final journal = _Journal();
+    final wire = _Wire();
+    final preview = NextLivePreview(
+      'fixture',
+      (owner, source, codec, {silence}) async => throw StateError('no preview'),
+    );
+    final inputs = NextCaptureInputs(NextPhoneCapture(journal, 'fixture', _Microphone(), preview: preview), wire);
+    final inbox = WatchRecordings();
+    var opened = 0;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: LocalNextCaptureControls(inputs: inputs, watch: inbox, openWatch: () => opened++),
+          ),
+        ),
+      );
+      final device = find.byKey(const ValueKey('watch-source'));
+      expect(device, findsNothing);
+      inbox.paired = inbox.installed = true;
+      inbox.device.reachable = true;
+      inbox.device.update({
+        'version': 1,
+        'phase': 'recording',
+        'timestamp': 1,
+        'samples': 160000,
+        'files': 1,
+        'pending': 1,
+        'bytes': 320044,
+        'id': '00000000-0000-4000-8000-000000000001',
+        'battery': 87,
+        'allowLive': true,
+      }, direct: true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('next-phone-capture')), findsOneWidget);
+      expect(find.byKey(const ValueKey('next-live-strip')), findsNothing);
+      expect(find.text('87%'), findsOneWidget);
+      expect(find.textContaining('0:10'), findsOneWidget);
+      await tester.tap(device);
+      expect(opened, 1);
+      await tester.tap(find.byKey(const ValueKey('next-connect-cv1')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(BottomSheet), matching: device), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: device));
+      await tester.pumpAndSettle();
+      expect(opened, 2);
+      expect(inputs.isRecording, isFalse);
+      expect(wire.selected, isNull);
+      inbox.device.connection(false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('next-live-strip')), findsOneWidget);
+      expect(find.text('87%'), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      inbox.dispose();
       final closing = inputs.close();
       await tester.pump();
       await closing;

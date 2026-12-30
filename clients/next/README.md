@@ -8,8 +8,12 @@ Keychain. The existing app owns its pending phone recordings.
 Next starts in English. Use **App Language** on the pairing or server management screen to save another interface language. Speech recognition and translation have separate settings.
 
 The iOS build includes [Omi Next for Apple Watch](../../docs/APPLE_WATCH.md).
-Record on the watch without a nearby phone. On iPhone, use the Apple Watch card before pairing or
-**Conversations → More options → Apple Watch** to play, export or upload recordings.
+Record without a nearby phone. The Apple Watch row on iPhone shows the recorder,
+duration and charge. Open it for device controls, transfers and export. On a server
+advertising `local_watch_live_version=1`, tap **Live** during a recording for
+text and translation. This requires a reachable watch and a foreground viewer.
+Completed recordings still use the file inbox and durable server receipts.
+Before pairing a server you can play and export WAVs from the Apple Watch card.
 
 On iOS, restored CV1 links wait for Bluetooth to become ready. A restored pending
 connection or stalled GATT discovery times out and returns to the saved-device

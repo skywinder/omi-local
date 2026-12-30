@@ -42,6 +42,8 @@ class LocalNextLiveButton extends StatefulWidget {
     required this.serverLabel,
     this.library,
     this.cv1,
+    this.launcher,
+    this.canStop,
   });
 
   final NextLivePreview preview;
@@ -49,6 +51,7 @@ class LocalNextLiveButton extends StatefulWidget {
   final bool Function() isRecording;
   final LiveMuteState Function()? muteState;
   final Future<void> Function() onStop;
+  final bool Function()? canStop;
   final String? Function(BuildContext)? inputNotice;
   final Widget? Function(BuildContext)? recordingTime;
   final List<Widget> Function(BuildContext)? captureControls;
@@ -58,6 +61,7 @@ class LocalNextLiveButton extends StatefulWidget {
   final String serverLabel;
   final PairedLibrary? library;
   final Cv1Connection? cv1;
+  final Widget Function(BuildContext, Future<void> Function())? launcher;
 
   @override
   State<LocalNextLiveButton> createState() => _LocalNextLiveButtonState();
@@ -109,7 +113,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   void initState() {
     super.initState();
     widget.capture.addListener(_captureChanged);
-    _restore();
+    if (widget.launcher == null) _restore();
   }
 
   Future<void> _restore() async {
@@ -181,7 +185,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
     }
     if (oldWidget.preview != widget.preview) {
       _endRoute();
-      _restore();
+      if (widget.launcher == null) _restore();
     } else {
       _captureChanged();
     }
@@ -198,6 +202,7 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   Future<void> _open() async {
     if (_route != null) return;
     final view = widget;
+    if (view.launcher != null) unawaited(_restore());
     _routeHadCapture = view.isRecording();
     late final MaterialPageRoute<void> route;
     route = _route = MaterialPageRoute<void>(
@@ -214,7 +219,9 @@ class _LocalNextLiveButtonState extends State<LocalNextLiveButton> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => widget.launcher?.call(context, _open) ?? _strip();
+
+  Widget _strip() => ListenableBuilder(
     listenable: Listenable.merge([widget.capture, widget.preview]),
     builder: (context, _) {
       final preview = widget.preview;
@@ -326,6 +333,7 @@ class _LivePage extends StatefulWidget {
 }
 
 class _LivePageState extends State<_LivePage> {
+  final _pages = GlobalKey<NavigatorState>();
   bool _stopping = false;
   Future<void> _stop() async {
     if (_stopping) return;
@@ -579,8 +587,18 @@ class _LivePageState extends State<_LivePage> {
     );
   }
 
+  // The recorder can stop remotely while a language picker or tuning sheet
+  // is open. Keep those routes inside the viewer so they leave with it.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => NavigatorPopHandler<Object?>(
+    onPopWithResult: (_) => _pages.currentState?.maybePop(),
+    child: Navigator(
+      key: _pages,
+      onGenerateRoute: (settings) => MaterialPageRoute<void>(settings: settings, builder: _content),
+    ),
+  );
+
+  Widget _content(BuildContext context) {
     final view = widget.view;
     final preview = view.preview;
     final l = context.l10n;
@@ -596,6 +614,7 @@ class _LivePageState extends State<_LivePage> {
         );
         return Scaffold(
           appBar: AppBar(
+            leading: BackButton(onPressed: () => Navigator.of(this.context).maybePop()),
             title: Cv1HeaderTitle(title: l.liveTranscript, link: view.cv1),
             actions: [
               _translationButton(context, view),
@@ -654,7 +673,7 @@ class _LivePageState extends State<_LivePage> {
                                   minimumSize: const Size(136, 48),
                                   backgroundColor: NextAccent.red.of(context),
                                 ),
-                                onPressed: _stopping ? null : _stop,
+                                onPressed: _stopping || view.canStop?.call() == false ? null : _stop,
                                 icon: const Icon(Icons.stop),
                                 label: Text(l.stop),
                               ),

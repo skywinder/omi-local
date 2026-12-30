@@ -33,6 +33,8 @@ import 'server_status_page.dart';
 import 'settings_labels.dart';
 import 'voice_profiles_page.dart';
 import 'voice_index_page.dart';
+import 'watch_recordings.dart';
+import 'watch_source.dart';
 
 String _storageSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -75,6 +77,8 @@ class LocalNextCapturePanel extends StatefulWidget {
     this.onDelivered,
     this.onInputsReady,
     this.openServers,
+    this.watch,
+    this.openWatch,
     super.key,
   });
   final PairedLibrary library;
@@ -82,6 +86,8 @@ class LocalNextCapturePanel extends StatefulWidget {
   final VoidCallback? onDelivered;
   final ValueChanged<NextCaptureInputs>? onInputsReady;
   final VoidCallback? openServers;
+  final WatchRecordings? watch;
+  final VoidCallback? openWatch;
 
   @override
   State<LocalNextCapturePanel> createState() => NextCapturePanelState();
@@ -284,6 +290,8 @@ class NextCapturePanelState extends State<LocalNextCapturePanel> with WidgetsBin
   LocalNextCaptureControls _controls(NextCaptureInputs inputs) => LocalNextCaptureControls(
     inputs: inputs,
     serverLabel: widget.serverName,
+    watch: widget.watch,
+    openWatch: widget.openWatch,
     hasCv1: _hasCv1,
     openServers: widget.openServers,
     library: widget.library,
@@ -707,6 +715,8 @@ class LocalNextCaptureControls extends StatelessWidget {
     this.doubleTap = Cv1DoubleTapAction.checkpoint,
     this.onDoubleTap,
     this.openServers,
+    this.watch,
+    this.openWatch,
     super.key,
   });
   final NextCaptureInputs inputs;
@@ -720,6 +730,8 @@ class LocalNextCaptureControls extends StatelessWidget {
   final Cv1DoubleTapAction doubleTap;
   final Future<bool> Function(Cv1DoubleTapAction)? onDoubleTap;
   final VoidCallback? openServers;
+  final WatchRecordings? watch;
+  final VoidCallback? openWatch;
 
   Widget _boundaries(PairedLibrary paired) =>
       _ConversationBoundaryTile(seconds: groupSilence!, paired: paired, save: onGroupSilence!);
@@ -984,7 +996,15 @@ class LocalNextCaptureControls extends StatelessWidget {
                             onTap: link.importingStorage
                                 ? null
                                 : () {
-                                    unawaited(showNextDevices(context, inputs, library: library));
+                                    unawaited(
+                                      showNextDevices(
+                                        context,
+                                        inputs,
+                                        library: library,
+                                        watch: watch,
+                                        openWatch: openWatch,
+                                      ),
+                                    );
                                   },
                           ),
                           ListTile(
@@ -1194,7 +1214,7 @@ class LocalNextCaptureControls extends StatelessWidget {
           style: sourceStyle(stop: false, secondary: true),
           onPressed: inputs.connection.importingStorage
               ? null
-              : () => showNextDevices(context, inputs, library: library),
+              : () => showNextDevices(context, inputs, library: library, watch: watch, openWatch: openWatch),
           icon: const Icon(Icons.bluetooth, size: 18),
           label: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1370,10 +1390,12 @@ class LocalNextCaptureControls extends StatelessWidget {
     final journal = capture.journal;
     final l = context.l10n;
     return ListenableBuilder(
-      listenable: Listenable.merge([captureState, journal]),
+      listenable: Listenable.merge([captureState, journal, watch?.device]),
       builder: (context, _) => Column(
         children: [
           _recordingActions(context),
+          if (watch != null && openWatch != null)
+            WatchSource(inbox: watch!, serverName: serverLabel, openInbox: openWatch),
           if (cv1.active && inputs.preview == null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
@@ -1399,7 +1421,8 @@ class LocalNextCaptureControls extends StatelessWidget {
               CaptureProblem.empty => pairedSettingsLabel(context, 'nextMicNoSavedAudio'),
               CaptureProblem.micStalled => pairedSettingsLabel(context, 'nextMicStalled'),
             }, permission: capture.problem == CaptureProblem.permission),
-          if (inputs.preview case final preview?)
+          if (inputs.preview case final preview?
+              when inputs.isRecording || !(watch?.device.ready == true && watch?.device.state?.recording == true))
             LocalNextLiveButton(
               preview: preview,
               capture: captureState,
@@ -1695,7 +1718,15 @@ void _openDiagnostics(BuildContext context, NextCaptureInputs inputs, {PairedLib
   );
 }
 
-Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {PairedLibrary? library}) async {
+enum _DeviceDestination { diagnostics, watch }
+
+Future<void> showNextDevices(
+  BuildContext context,
+  NextCaptureInputs inputs, {
+  PairedLibrary? library,
+  WatchRecordings? watch,
+  VoidCallback? openWatch,
+}) async {
   final connection = inputs.connection;
   if (connection.phase == Cv1LinkPhase.idle) unawaited(connection.scan());
   BuildContext? picker;
@@ -1708,9 +1739,9 @@ Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {Pa
   }
 
   connection.addListener(closeWhenReady);
-  bool? openDiagnostics;
+  _DeviceDestination? destination;
   try {
-    openDiagnostics = await showModalBottomSheet<bool>(
+    destination = await showModalBottomSheet<_DeviceDestination>(
       context: context,
       builder: (context) => SafeArea(
         child: ListenableBuilder(
@@ -1731,6 +1762,13 @@ Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {Pa
             return ListView(
               shrinkWrap: true,
               children: [
+                if (watch != null && openWatch != null)
+                  WatchSource(
+                    inbox: watch,
+                    serverName: '',
+                    picker: true,
+                    openInbox: () => Navigator.pop(context, _DeviceDestination.watch),
+                  ),
                 if (selected)
                   ListTile(
                     leading: cv1DeviceIcon(connection),
@@ -1776,7 +1814,7 @@ Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {Pa
                     leading: const Icon(Icons.graphic_eq),
                     title: Text(pairedSettingsLabel(context, 'gainDiagnosticsShortcut')),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.pop(context, true),
+                    onTap: () => Navigator.pop(context, _DeviceDestination.diagnostics),
                   ),
                 if (connection.permissionDenied)
                   Padding(
@@ -1805,8 +1843,11 @@ Future<void> showNextDevices(BuildContext context, NextCaptureInputs inputs, {Pa
   } finally {
     connection.removeListener(closeWhenReady);
   }
-  if (openDiagnostics == true && context.mounted && !inputs._closed) {
+  if (!context.mounted || inputs._closed) return;
+  if (destination == _DeviceDestination.diagnostics) {
     _openDiagnostics(context, inputs, library: library);
+  } else if (destination == _DeviceDestination.watch) {
+    openWatch?.call();
   }
 }
 

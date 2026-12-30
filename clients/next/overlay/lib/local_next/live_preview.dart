@@ -12,7 +12,8 @@ import 'package:omi/utils/hard_secret_detector.dart';
 import 'speech_filter.dart';
 
 bool _supported(String source, String codec) =>
-    source == 'phone' && codec == 'pcm16' || source == 'omi' && (codec == 'opus' || codec == 'opus_fs320');
+    (source == 'phone' || source == 'apple_watch') && codec == 'pcm16' ||
+    source == 'omi' && (codec == 'opus' || codec == 'opus_fs320');
 
 final _upgraded = Expando<Socket>();
 typedef PreviewSilence = ({String recordingId, int seconds});
@@ -567,7 +568,8 @@ class NextLivePreview extends ChangeNotifier {
     }
   }
 
-  /// The capture owner calls this only inside LocalAudioRecording.afterPersisted.
+  /// Phone/CV1 supply flushed journal frames. Watch frames come from the
+  /// already-written portion of the recorder's private WAV.
   void addPersisted(
     String recordingId,
     String source,
