@@ -10,7 +10,7 @@ tunnel. The phone keeps queued parts until the server confirms storage.
 Next can filter quiet phone and CV1 audio before queuing. Watch dictations keep the full recording. Processing uses local engines or
 explicitly selected servers.
 
-[v0.7.0 candidate](docs/releases/v0.7.0.md) · [v0.6.0 release](docs/releases/v0.6.0.md) · [Apple Watch](docs/APPLE_WATCH.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
+[v0.7.0 release](docs/releases/v0.7.0.md) · [Apple Watch](docs/APPLE_WATCH.md) · [Mac quick start](#quick-start) · [Docker quick start](#docker-on-cpu-or-nvidia-gpu) · [Development](#development) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 > **Status: local MVP.** Clean-machine installation and recording reliability
 > during connection loss are not yet fully verified.
